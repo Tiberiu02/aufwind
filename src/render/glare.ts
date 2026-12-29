@@ -89,8 +89,8 @@ export class Glare {
       this.asking = false;
     }
     const e = camera.matrixWorldInverse.elements, x = e[0] * s.x + e[4] * s.y + e[8] * s.z, y = e[1] * s.x + e[5] * s.y + e[9] * s.z, z = e[2] * s.x + e[6] * s.y + e[10] * s.z;
-    const e = camera.projectionMatrix.elements, front = z < -0.05, u = (x * e[0]) / -z - e[8], v = (y * e[5]) / -z - e[9];
-    this.tan.value.set(1 / e[0], 1 / e[5], e[8], e[9]);
+    const P = camera.projectionMatrix.elements, front = z < -0.05, u = (x * P[0]) / -z - P[8], v = (y * P[5]) / -z - P[9];
+    this.tan.value.set(1 / P[0], 1 / P[5], P[8], P[9]);
     const inside = front && Math.abs(u) < 1.02 && Math.abs(v) < 1.02;
     this.disc.visible = inside;
     // Just outside the picture the sun still shines onto the lens; nobody can ask the card then.
