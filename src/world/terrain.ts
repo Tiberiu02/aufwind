@@ -82,7 +82,8 @@ export class Terrain {
 
   constructor(readonly opt: TerrainOptions) {
     const { geo, imagery, cells } = opt;
-    this.maxZ = Math.min(18, Math.max(imagery.maxZoom - 1, Math.min(opt.elevationMax + Math.log2(512 / cells), imagery.maxZoom + 2)));
+    const paint = !!(imagery as ImagerySource).paint;
+    this.maxZ = paint ? 17 : Math.min(18, Math.max(imagery.maxZoom - 1, Math.min(opt.elevationMax + Math.log2(512 / cells), imagery.maxZoom + 2)));
     this.grid = makeGrid(cells);
     this.material = sharedMaterial({
       vertexShader: TERRAIN_VERT,
@@ -100,7 +101,7 @@ export class Terrain {
     for (let i = 0; i < opt.workers; i++) {
       const w = new Worker(new URL('../workers/terrain.worker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
-      const init: ToWorker = { type: 'init', imageryUrl: imagery.url, imageryMax: imagery.maxZoom, elevationUrl: ELEVATION.url, elevationMax: opt.elevationMax, cells };
+      const init: ToWorker = { type: 'init', imageryUrl: imagery.url, imageryMax: imagery.maxZoom, paint, elevationUrl: ELEVATION.url, elevationMax: opt.elevationMax, cells };
       w.postMessage(init);
       this.workers.push(w);
     }

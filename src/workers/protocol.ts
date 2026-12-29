@@ -4,6 +4,8 @@ export interface InitMsg {
   type: 'init';
   imageryUrl: string;
   imageryMax: number;
+  /** Draw OpenStreetMap features over the pictures. */
+  paint: boolean;
   elevationUrl: string;
   elevationMax: number;
   /** Cells along one side of a terrain node. */

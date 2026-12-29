@@ -370,7 +370,8 @@ export class Scenery {
         M.compose(P, Q, S.set(hl + (isGable ? 0.7 : 0), isGable ? rise : 0.35, hw + (isGable ? 0.7 : 0)));
         T.setMatrixAt(k, M);
         const pick = palette[(hash2(i, t.y, 7) * palette.length) | 0], col = t.data!.houseColor[i];
-        const w: V3 = col >= 0 ? (lin('#' + col.toString(16).padStart(6, '0'))) : pick;
+        let w: V3 = pick;
+        if (col >= 0) { const c = lin('#' + col.toString(16).padStart(6, '0')), k2 = Math.max(...c) < 0.2 ? 0.6 : 0.2; w = [lerp(c[0], pick[0], k2), lerp(c[1], pick[1], k2), lerp(c[2], pick[2], k2)]; } // mapped colours tend to be extreme
         const dim = 0.8 + 0.3 * hash2(i, t.x, 9);
         tw.set([w[0] * dim, w[1] * dim, w[2] * dim, 1], k * 4);
         if (this.terrain.colorAt(x, z, rgb)) {

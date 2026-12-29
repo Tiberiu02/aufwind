@@ -41,7 +41,8 @@ out vec4 fragColor;
 
 vec3 grade(vec3 c) {
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  c = max(vec3(0.0), mix(vec3(l), c, uGrade.x));
+  float hi = max(c.r, max(c.g, c.b)), sat = (hi - min(c.r, min(c.g, c.b))) / max(hi, 1e-3);
+  c = max(vec3(0.0), mix(vec3(l), c, mix(uGrade.x, 0.8, smoothstep(0.45, 0.95, sat)))); // vivid lawns are calmed, pale pastures lifted
   return pow(c * uGrade.z, vec3(uGrade.y)) ;
 }
 

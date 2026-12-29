@@ -4,6 +4,7 @@
  * samples heights with exact tile-to-tile continuity, computes normals and finds water.
  */
 import { fill } from '../world/sources';
+import { paintMap } from './mapPaint';
 import type { FromWorker, GridRequest, InitMsg, NodeRequest, ToWorker } from './protocol';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -225,6 +226,7 @@ async function buildImage(m: NodeRequest, signal: AbortSignal) {
     any = await drawTile(g, z - 1, m.x, m.y, 0, 0, IMG, signal);
   }
   if (!any) return { image: null, colors: null };
+  if (cfg.paint) await paintMap(g, m.z, m.x, m.y, IMG, m.size);
   if (!thumb) {
     thumb = new OffscreenCanvas(64, 64).getContext('2d', { willReadFrequently: true })!;
     thumb.imageSmoothingQuality = 'medium';

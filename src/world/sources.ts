@@ -9,6 +9,8 @@ export interface ImagerySource {
   link: string;
   /** Colour treatment so that different surveys sit together: [saturation, contrast, brightness]. */
   grade: [number, number, number];
+  /** Coarse pictures get roads, roofs and land cover painted on from map data. */
+  paint?: boolean;
 }
 
 export const IMAGERY = {
@@ -46,7 +48,7 @@ export const IMAGERY = {
     id: 'sentinel',
     url: 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg',
     maxZoom: 14, credit: 'Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2020), CC BY-NC-SA 4.0', link: 'https://s2maps.eu',
-    grade: [1.0, 0.92, 1.45],
+    grade: [1.0, 0.92, 1.45], paint: true,
   },
 } satisfies Record<string, ImagerySource>;
 

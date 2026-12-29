@@ -273,16 +273,20 @@ export class Weather {
       // The house thermal: the warmest ground a little below take-off, where a pilot arrives with height to spare.
       const L = s.launch, y0 = c.height(L.x, L.z), hd = L.heading * DEG;
       let best = -1, bx = 0, bz = 0;
-      for (let a = -1.2; a <= 1.21; a += 0.2) for (let d = 260; d <= 1000; d += 60) {
-        const x = L.x + Math.sin(hd + a) * d, z = L.z - Math.cos(hd + a) * d, drop = y0 - c.height(x, z);
+      for (let a = -1.2; a <= 1.21; a += 0.2) for (let d = 260; d <= 2600; d += 90) {
+        const x = L.x + Math.sin(hd + a) * d, z = L.z - Math.cos(hd + a) * d, room = y0 - d / 8 - c.height(x, z);
         const i = Math.round((x - c.ox) / cell), j = Math.round((z - c.oz) / cell);
-        if (!(drop > 60) || i < 0 || j < 0 || i >= n || j >= n) continue;
-        const v = (pot[j * n + i] + 0.05) * Math.exp(-(((drop - 170) / 130) ** 2)) * (1.25 - d / 1300) * (1 - 0.25 * Math.abs(a));
+        if (!(room > 60) || i < 0 || j < 0 || i >= n || j >= n) continue;
+        const v = (pot[j * n + i] + 0.05) * Math.exp(-(((room - 190) / 110) ** 2)) * (1.15 - d / 3000) * (1 - 0.25 * Math.abs(a));
         if (v > best) { best = v; bx = x; bz = z; }
       }
       if (best > 0) push(bx, bz, 0.7, true);
     }
-    for (const hs of s.hotspots) if (!this.thermals.some((t) => Math.hypot(t.x - hs.x, t.z - hs.z) < 800)) push(hs.x, hs.z, hs.strength, true);
+    // Mapped trigger points, except those right at take-off that nobody could reach with height to spare.
+    for (const hs of s.hotspots) {
+      if (s.launch && !s.coastal && Math.hypot(s.launch.x - hs.x, s.launch.z - hs.z) < 900) continue;
+      if (!this.thermals.some((t) => Math.hypot(t.x - hs.x, t.z - hs.z) < 800)) push(hs.x, hs.z, hs.strength, true);
+    }
     let first = 0;
     for (let q = 0; q < 110; q++) {
       let best = -1, v = 0;
