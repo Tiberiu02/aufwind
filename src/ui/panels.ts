@@ -152,7 +152,7 @@ export class Menu {
       ),
       h('footer', {},
         h('button', { class: 'go', onclick: () => this.hooks.fly('free') }, 'Fly'),
-        h('button', { class: `plain ${set.taught ? '' : 'first'}`, onclick: () => this.hooks.fly('lesson') }, set.taught ? 'With lesson' : 'First time? With lesson'),
+        h('button', { class: `plain ${set.taught ? '' : 'first'}`, onclick: () => this.hooks.fly('lesson') }, 'First flight lesson'),
         h('button', { class: 'plain', onclick: () => this.hooks.fly('race') }, 'Race to goal'),
         this.status));
   }
@@ -195,6 +195,7 @@ export class Menu {
 export function dialog(parent: HTMLElement, cls: string, ...children: (Node | null)[]) {
   const box = h('div', { class: `box ${cls}`, role: 'dialog', 'aria-modal': 'true' }, ...children);
   const veil = h('div', { class: 'veil' }, box);
+  if (/settings|credits/.test(cls)) veil.addEventListener('pointerdown', (e) => { if (e.target === veil) veil.remove(); });
   parent.append(veil);
   (box.querySelector('button.go, button') as HTMLElement | null)?.focus({ preventScroll: true });
   return { close: () => veil.remove(), box, veil };
@@ -232,7 +233,7 @@ export function settingsPanel(parent: HTMLElement, store: Store, tiltSupported: 
   return d;
 }
 
-export function pausePanel(parent: HTMLElement, touch: boolean, hooks: { resume(): void; restart(): void; settings(): void; leave(): void }) {
+export function pausePanel(parent: HTMLElement, touch: boolean, fast: boolean, hooks: { resume(): void; restart(): void; fast(): void; settings(): void; leave(): void }) {
   const key = (k: string, t: string) => [h('dt', {}, k), h('dd', {}, t)];
   const keys = touch
     ? h('dl', { class: 'keys' }, ...[['Left or right side, pull down', 'Brake that side to turn'], ['Both sides down', 'Slow down, and flare to land'], ['Slide a thumb sideways', 'Shift your weight'], ['Middle of the screen, drag', 'Look around'], ['Speed bar', 'Faster, half or full']].flatMap(([a, b]) => key(a, b)))
@@ -241,6 +242,7 @@ export function pausePanel(parent: HTMLElement, touch: boolean, hooks: { resume(
     h('div', { class: 'acts' },
       h('button', { class: 'go', onclick: () => { d.close(); hooks.resume(); } }, 'Keep flying'),
       h('button', { class: 'plain', onclick: () => { d.close(); hooks.restart(); } }, 'Back to launch'),
+      h('button', { class: 'plain', onclick: () => { d.close(); hooks.fast(); hooks.resume(); } }, fast ? 'Back to normal time' : 'Speed up time four times'),
       h('button', { class: 'plain', onclick: () => hooks.settings() }, 'Settings'),
       h('button', { class: 'plain', onclick: () => { d.close(); hooks.leave(); } }, 'Choose another site')),
     keys);

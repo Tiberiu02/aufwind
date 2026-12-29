@@ -78,6 +78,7 @@ export class Input {
     if (a && !e.repeat) { this.onAction(a); return; }
     if (!this.enabled) return;
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+    this.touchMode = false;
     this.keys.add(e.code);
   };
   private readonly up = (e: KeyboardEvent) => {

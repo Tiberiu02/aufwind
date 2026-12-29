@@ -116,8 +116,8 @@ input[role=switch]:checked::before { transform: translateX(20px); }
 .wing span { grid-area: t; }
 .wing small { grid-area: b; font-size: 14px; color: var(--quiet); }
 .log { font-size: 14.5px; }
-.sheet footer { padding: 12px 22px 14px; display: flex; flex-wrap: wrap; gap: 2px 18px; align-items: center; border-top: 1px solid #cfd3d1; }
-.go { position: relative; isolation: isolate; font-weight: 700; font-size: 19px; line-height: 1; padding: 14px 42px 13px 22px; }
+.sheet footer { padding: 12px 22px 14px; display: flex; flex-wrap: wrap; gap: 2px 15px; align-items: center; border-top: 1px solid #cfd3d1; }
+.go { position: relative; isolation: isolate; font-weight: 700; font-size: 19px; line-height: 1; padding: 14px 38px 13px 20px; }
 .go::before, .go::after { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--sign); clip-path: polygon(0 0, calc(100% - 20px) 0, 100% 50%, calc(100% - 20px) 100%, 0 100%); }
 .go::after { z-index: -2; background: none; }
 .go:hover::before { background: var(--sign-lit); }
@@ -126,6 +126,7 @@ input[role=switch]:checked::before { transform: translateX(20px); }
 .plain { font-size: 16px; padding: 9px 0; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .plain:hover { text-decoration-thickness: 3px; }
 .plain.first { font-weight: 700; }
+.sheet footer .plain { font-size: 15.5px; }
 .status { font-size: 14px; color: var(--quiet); flex-basis: 100%; min-height: 0; }
 .status:empty { display: none; }
 .corner { position: absolute; right: calc(26px + var(--safe-r)); bottom: calc(20px + var(--safe-b)); display: flex; align-items: center; gap: 12px; }
@@ -278,7 +279,9 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
   .notice { top: calc(120px + var(--safe-t)); width: auto; max-width: calc(100% - 128px); left: 12px; transform: translateY(-14px); text-align: left; }
   .notice.show { transform: none; }
   .bigmap { top: calc(116px + var(--safe-t)); }
-  .pause { grid-template-columns: 1fr; row-gap: 18px; }
+  .pause { grid-template-columns: 1fr; row-gap: 14px; }
+  .keys { grid-template-columns: 1fr; gap: 0; }
+  .keys dt { padding-top: 5px; }
   .report { padding: 18px 16px; }
   .plots { grid-template-columns: 1fr; }
 }

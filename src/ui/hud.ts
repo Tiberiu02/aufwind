@@ -40,6 +40,7 @@ export class Hud {
   private timer = 0;
   private mapTimer = 0;
   private noticeUntil = 0;
+  private quietUntil = 0;
   private sticky = '';
   private bigScale = 1;
   /** What the navigation arrow points to instead of the landing field, with the distance left in the race. */
@@ -85,18 +86,26 @@ export class Hud {
       this.soundBtn);
 
     this.launchBtn = h('button', { class: 'run', 'aria-label': 'Hold to run' }, 'Hold to run');
-    const press = (v: boolean) => (e: Event) => { e.preventDefault(); input.launchButton = v; this.launchBtn.classList.toggle('on', v); };
-    this.launchBtn.addEventListener('pointerdown', press(true));
-    for (const e of ['pointerup', 'pointercancel', 'pointerleave']) this.launchBtn.addEventListener(e, press(false));
+    this.launchBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); input.launchButton = true; this.launchBtn.classList.add('on'); });
+    // In the air the speed bar takes this button's place, so lifting the thumb must not count as a tap on it.
+    for (const e of ['pointerup', 'pointercancel', 'blur']) addEventListener(e, () => {
+      if (!input.launchButton) return;
+      input.launchButton = false;
+      this.launchBtn.classList.remove('on');
+      this.quietUntil = performance.now() + 1000;
+    });
     this.barBtn = h('button', { class: 'barbtn', 'aria-label': 'Speed bar', onclick: () => this.stepBar() }, svg(ICON.foot, 24), h('span', {}, 'Speed bar'));
     const toggle = (side: 0 | 1) => h('div', { class: `brake b${side}` }, h('div', { class: 'cord' }), h('div', { class: 'grip' }, svg('<path d="M12 2v5"/><path d="M7 7h10l2 4v7a3 3 0 01-3 3H8a3 3 0 01-3-3v-7z" fill="currentColor" fill-opacity=".95"/><path d="M9 12h6v4a1 1 0 01-1 1h-4a1 1 0 01-1-1z" fill="#000" stroke="none"/>', 54, 'stroke-width="1.6"')));
     this.toggles = [toggle(0), toggle(1)];
 
     this.root = h('div', { class: 'hud', hidden: true }, ...this.toggles, lcd, this.notice, this.mapCanvas, tools, h('div', { class: 'pedals' }, this.barBtn, this.launchBtn), this.attrib = h('p', { class: 'attrib' }), this.bigMap);
+    // A button that keeps the focus would react to the space bar, which is for running.
+    this.root.addEventListener('click', () => (document.activeElement as HTMLElement | null)?.blur());
     parent.append(this.root);
   }
 
   private stepBar() {
+    if (this.input.launchButton || performance.now() < this.quietUntil) return;
     const v = this.input.barButton >= 1 ? 0 : this.input.barButton >= 0.5 ? 1 : 0.5;
     this.input.barButton = v;
     this.barBtn.dataset.step = String(v);

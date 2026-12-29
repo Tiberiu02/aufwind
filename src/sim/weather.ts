@@ -483,12 +483,12 @@ export class Weather {
     let s = 0.1 + 0.1 * this.cond.thermals * this.heating();
     // mechanical turbulence over rough ground
     s += u * 0.07 * Math.exp(-agl / 90) * (this.s.coastal ? 0.35 : 1);
-    s += this.rotor * u * 0.24;
+    s += this.rotor * u * 0.21;
     // the edge of a thermal is where rising and sinking air meet
     for (const q of this.near) {
       const l = this.lean(q, y), r = q.radius * (0.55 + 0.75 * Math.pow(clamp((y - q.ground) / (q.top - q.ground), 0.02, 1), 0.45));
       const d = Math.hypot(x - q.x - l.x, z - q.z - l.z) / r;
-      s += q.strength * q.active * 0.17 * Math.exp(-(((d - 0.85) / 0.5) ** 2)) * (1 - smoothstep(1, 1.05, (y - q.ground) / (q.top - q.ground)));
+      s += q.strength * q.active * 0.14 * Math.exp(-(((d - 0.85) / 0.5) ** 2)) * (1 - smoothstep(1, 1.05, (y - q.ground) / (q.top - q.ground)));
     }
     this.roughness = s * this.cond.turbulence;
     return this.roughness;

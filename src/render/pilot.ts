@@ -11,6 +11,11 @@ import { ball, box, cut, ellipsoid, lin, limb, merge, mesh, tint, union, type Pa
 
 const V = THREE.Vector3;
 
+/** Colour a below the edge, b above it. The border is a little wider than a mesh cell, or it would look torn. */
+const seam = (a: V3, b: V3, v: number, edge: number, w: number): V3 => {
+  const t = smoothstep(edge - w, edge + w, v);
+  return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+};
 const flat = (c: V3, gloss = 0): Paint => () => [c[0], c[1], c[2], gloss];
 
 export interface PilotColors {
@@ -33,8 +38,8 @@ function helmet(c: PilotColors): THREE.BufferGeometry {
     union(0.02, ellipsoid([0, -0.005, -0.15], [0.105, 0.052, 0.11]), ellipsoid([0, -0.17, 0.02], [0.1, 0.09, 0.11])),
   );
   const shellMesh = mesh(hull, [-0.17, -0.16, -0.2], [0.17, 0.2, 0.2], 0.013, (x, y, z) => {
-    const stripe = Math.abs(Math.abs(x) - 0.045) < 0.012 && y > 0.02;
-    return stripe ? [acc[0], acc[1], acc[2], 0.5] : [col[0], col[1], col[2], 0.55];
+    const k = y > 0.0 ? seam(acc, col, Math.abs(Math.abs(x) - 0.045), 0.014, 0.008) : col;
+    return [k[0], k[1], k[2], 0.52];
   });
   const visor = mesh(cut(ellipsoid([0, 0.008, -0.012], [0.118, 0.125, 0.139]), box([0, 0, 0.09], [0.2, 0.2, 0.13])), [-0.14, -0.08, -0.17], [0.14, 0.09, 0.0], 0.013, flat([0.02, 0.022, 0.03], 1));
   return merge([shellMesh, visor]);
@@ -49,7 +54,7 @@ function torso(c: PilotColors): THREE.BufferGeometry {
   );
   return mesh(f, [-0.3, -0.6, -0.16], [0.3, 0.24, 0.36], 0.02, (_x, y, z) => {
     if (y > 0.125) return [s[0], s[1], s[2], 0];
-    const k = y > -0.03 && z > 0 ? a : j;
+    const k = seam(j, a, Math.min(y + 0.03, z), 0, 0.014);
     const d = 0.82 + 0.18 * smoothstep(-0.5, 0.05, y);
     return [k[0] * d, k[1] * d, k[2] * d, 0.05];
   });
@@ -65,8 +70,7 @@ function harness(c: PilotColors): THREE.BufferGeometry {
     limb([0, -0.62, 0.14], [0, -0.6, -0.2], 0.1, 0.07),
   );
   const body = mesh(f, [-0.34, -0.86, -0.36], [0.34, 0.04, 0.5], 0.022, (x, y, z) => {
-    const band = Math.abs(Math.abs(x) - 0.12) < 0.022 && z > 0.2;
-    const k = band ? a : h, d = 0.7 + 0.3 * smoothstep(-0.8, -0.1, y);
+    const k = z > 0.18 ? seam(a, h, Math.abs(Math.abs(x) - 0.12), 0.024, 0.015) : h, d = 0.7 + 0.3 * smoothstep(-0.8, -0.1, y);
     return [k[0] * d, k[1] * d, k[2] * d, 0.06];
   });
   return merge([body, straps(c)]);
@@ -84,7 +88,7 @@ function pod(c: PilotColors): THREE.BufferGeometry {
   const open = cut(f, ellipsoid([0, -0.08, -0.02], [0.21, 0.32, 0.30]), 0.03);
   const body = mesh(open, [-0.32, -0.84, -1.16], [0.32, 0.02, 0.72], 0.026, (x, y, z) => {
     const st = y + 0.52 - Math.abs(z + 0.2) * 0.06;
-    const k = Math.abs(st) < 0.035 ? a : h, d = 0.72 + 0.28 * smoothstep(-0.75, -0.3, y);
+    const k = seam(a, h, Math.abs(st), 0.036, 0.018), d = 0.72 + 0.28 * smoothstep(-0.75, -0.3, y);
     return [k[0] * d, k[1] * d, k[2] * d, 0.12 + 0 * x];
   });
   return merge([body, straps(c)]);
@@ -109,13 +113,13 @@ function straps(c: PilotColors): THREE.BufferGeometry {
 function forearm(c: PilotColors): THREE.BufferGeometry {
   const j = lin(c.jacket), g = lin('#23262b');
   const f = union(0.02, limb([0, 0, 0], [0, 0.23, 0], 0.05, 0.036), ellipsoid([0, 0.28, -0.005], [0.036, 0.058, 0.046]), limb([0.012, 0.25, -0.03], [0.026, 0.29, -0.052], 0.016, 0.013));
-  return mesh(f, [-0.08, -0.07, -0.09], [0.08, 0.36, 0.07], 0.012, (_x, y) => (y > 0.2 ? [g[0], g[1], g[2], 0.08] : [j[0], j[1], j[2], 0.05]));
+  return mesh(f, [-0.08, -0.07, -0.09], [0.08, 0.36, 0.07], 0.012, (_x, y) => [...seam(j, g, y, 0.2, 0.008), 0.06]);
 }
 
 function shin(c: PilotColors): THREE.BufferGeometry {
   const t = lin(c.trousers), b = lin('#3a2c22'), s = lin('#1a1a1c');
   const f = union(0.03, limb([0, 0, 0], [0, 0.38, 0], 0.066, 0.05), limb([0, 0.43, 0.03], [0, 0.45, -0.13], 0.052, 0.042));
-  return mesh(f, [-0.09, -0.09, -0.2], [0.09, 0.53, 0.11], 0.015, (_x, y) => (y > 0.465 ? [s[0], s[1], s[2], 0] : y > 0.33 ? [b[0], b[1], b[2], 0.1] : [t[0], t[1], t[2], 0]));
+  return mesh(f, [-0.09, -0.09, -0.2], [0.09, 0.53, 0.11], 0.015, (_x, y) => [...(y > 0.4 ? seam(b, s, y, 0.465, 0.01) : seam(t, b, y, 0.33, 0.01)), 0.05]);
 }
 
 /** Webbing between carabiner and lines. */

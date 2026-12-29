@@ -47,8 +47,11 @@ export class Labels {
     this.items.push({ name, sub: peak && ele ? this.units.altText(ele) : '', x, y: ele, z, weight, peak, alpha: 0, seen: false, check: Math.random() * 0.5 });
   }
 
-  /** @param clear world position and radius in metres that names must not cover (the glider) */
-  update(dt: number, cam: THREE.PerspectiveCamera, clear?: { x: number; y: number; z: number; r: number }) {
+  /**
+   * @param clear world position and radius in metres that names must not cover (the glider)
+   * @param left pixels at the left edge that are covered by panels, `right` likewise
+   */
+  update(dt: number, cam: THREE.PerspectiveCamera, clear?: { x: number; y: number; z: number; r: number }, left = 0, right = 0) {
     const { canvas: c, g, world } = this;
     const pr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
     if (c.width !== Math.round(W * pr) || c.height !== Math.round(H * pr)) { c.width = Math.round(W * pr); c.height = Math.round(H * pr); }
@@ -99,7 +102,7 @@ export class Labels {
       g.font = `700 ${size}px "Istok Web", sans-serif`;
       const w = Math.max(g.measureText(s.i.name).width, 30) + 12, lift = s.i.peak ? 26 : 16, y = s.sy - lift, hh = s.i.sub ? size * 2.4 : size * 1.4;
       const b: [number, number, number, number] = [s.sx - w / 2, y - hh, s.sx + w / 2, y + 4];
-      if (b[1] < 4 || boxes.some((q) => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1])) continue;
+      if (b[1] < 4 || (left && b[0] < left + 6) || (right && b[2] > W - right - 6) || boxes.some((q) => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1])) continue;
       boxes.push(b);
       n++;
       const a = s.i.alpha * clamp01(1.25 - s.d / (s.i.peak ? 60000 : 16000)) ;

@@ -46,6 +46,7 @@ export class App {
   private last = performance.now();
   private time = 0;
   private reportDelay = 0;
+  private waiting = 0;
   private loadingSince = 0;
   private menuOffset = { x: 0, y: 0 };
   private menuYaw = 0;
@@ -133,9 +134,9 @@ export class App {
     s.onEvent = (e) => {
       if (this.mode === 'menu') return;
       if (e === 'inflate') this.sound.event('inflate');
-      else if (e === 'touchdown') this.sound.event('touchdown');
-      else if (e === 'crash') this.sound.event(s.phase === 'water' ? 'water' : 'crash');
-      else if (e === 'collapse') { this.sound.event('collapse'); this.hud.say('Collapse! Hands up, keep your course, let it reopen', 3.5); }
+      else if (e === 'touchdown') { this.sound.event('touchdown'); navigator.vibrate?.(35); }
+      else if (e === 'crash') { this.sound.event(s.phase === 'water' ? 'water' : 'crash'); navigator.vibrate?.([90, 40, 140]); }
+      else if (e === 'collapse') { this.sound.event('collapse'); navigator.vibrate?.([40, 30, 40]); this.hud.say('Collapse! Hands up, keep your course, let it reopen', 3.5); }
       else if (e === 'reopen') this.sound.event('reopen');
       else if (e === 'stall') this.hud.say('Stalled. Raise both hands and wait for the wing to surge', 3.5);
     };
@@ -193,7 +194,7 @@ export class App {
     this.hud.begin(this.world);
     this.input.enabled = true;
     this.input.recentreTilt();
-    this.lesson = new Lesson(this.lessonMode, () => this.input.touchMode, (v) => `${this.units.speed(v)} ${this.units.speedUnit}`);
+    this.lesson = new Lesson(this.lessonMode, !this.store.settings.taught, !!this.world.site.coastal, () => this.input.touchMode, (v) => `${this.units.speed(v)} ${this.units.speedUnit}`);
     this.reportDelay = 0;
     this.stage.camera.clearViewOffset();
   }
@@ -204,7 +205,7 @@ export class App {
     this.input.enabled = false;
     this.input.release();
     this.sound.suspend();
-    this.dialog = pausePanel(this.ui, this.input.touchMode, { resume: () => this.resume(), restart: () => this.restart(), settings: () => this.settings(), leave: () => this.leave() });
+    this.dialog = pausePanel(this.ui, this.input.touchMode, this.warp > 1, { fast: () => { this.warp = this.warp > 1 ? 1 : 4; }, resume: () => this.resume(), restart: () => this.restart(), settings: () => this.settings(), leave: () => this.leave() });
   }
 
   private resume() {
@@ -293,6 +294,11 @@ export class App {
 
   private act(a: Action) {
     const s = this.store.settings;
+    if (a === 'pause') {
+      // Escape first closes what lies on top
+      const top = [...this.ui.querySelectorAll<HTMLElement>('.veil')].pop();
+      if (top?.querySelector('.settings, .credits')) { top.remove(); return; }
+    }
     if (a === 'mute') { this.sound.muted = !this.sound.muted; this.hud.setMuted(this.sound.muted); return; }
     if (a === 'labels') { s.labels = !s.labels; this.labels.enabled = s.labels; this.store.save(); return; }
     if (this.mode === 'paused' && a === 'pause') { this.dialog?.close(); this.resume(); return; }
@@ -326,6 +332,10 @@ export class App {
     let s = this.session;
     const inp = this.input.update(dt);
 
+    if (!world.ready && (mode === 'menu' || mode === 'loading')) {
+      this.waiting += dt;
+      if (this.waiting > 9) this.menu.setStatus(world.terrain.failures > 3 ? 'The map servers do not answer. Check the connection and reload the page.' : 'Loading the terrain');
+    } else if (this.waiting > 0) { this.waiting = 0; if (mode === 'menu') this.menu.setStatus(''); }
     if (mode === 'menu') {
       if (!s && world.ready) { this.demo(); s = this.session; }
       if (s && this.auto) {
@@ -384,7 +394,8 @@ export class App {
     }
     stage.render(this.time);
     const p = s?.g.pos;
-    this.labels.update(dt, stage.camera, p && this.rig.mode !== 'pilot' ? s!.phase === 'fly' ? { x: p[0], y: p[1] + 2.6, z: p[2], r: 5.4 } : { x: p[0], y: p[1], z: p[2], r: 1.6 } : undefined);
+    const edge = mode !== 'menu' ? { left: 0, right: 0 } : innerWidth < 760 ? { left: innerWidth, right: 0 } : this.menu.covered();
+    this.labels.update(dt, stage.camera, p && this.rig.mode !== 'pilot' ? s!.phase === 'fly' ? { x: p[0], y: p[1] + 2.6, z: p[2], r: 5.4 } : { x: p[0], y: p[1], z: p[2], r: 1.6 } : undefined, edge.left, edge.right);
     if (this.frames === 3) stage.canvas.classList.add('lit');
   }
 
