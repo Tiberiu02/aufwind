@@ -8,7 +8,7 @@ const two = (n: number) => String(Math.floor(n)).padStart(2, '0');
 export function toIgc(site: Site, geo: GeoFrame, track: readonly TrackPoint[], glider: string, solarStart: number, date = new Date()): string {
   const utc0 = ((solarStart - site.launch.lon / 15) * 3600 + 86400) % 86400;
   const lines = [
-    'AXAW001 Aufwind paragliding simulator',
+    'AXXXAUFWIND Aufwind paragliding simulator',
     `HFDTEDATE:${two(date.getDate())}${two(date.getMonth() + 1)}${two(date.getFullYear() % 100)},01`,
     'HFPLTPILOTINCHARGE:Simulated flight',
     `HFGTYGLIDERTYPE:${glider}`,
