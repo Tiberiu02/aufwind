@@ -1,0 +1,114 @@
+/** Settings and the logbook, kept in the browser. */
+import type { QualityName } from '../render/stage';
+import type { CameraMode } from './camera';
+
+export interface Settings {
+  quality: 'auto' | QualityName;
+  volume: number;
+  vario: boolean;
+  units: 'metric' | 'feet';
+  /** Relaxed flying: no collapses, brakes stop before the stall. */
+  relaxed: boolean;
+  camera: CameraMode;
+  labels: boolean;
+  lift: boolean;
+  tilt: boolean;
+  wing: string;
+  site: string;
+  traffic: boolean;
+  taught: boolean;
+}
+
+const DEFAULTS: Settings = {
+  quality: 'auto', volume: 0.8, vario: true, units: 'metric', relaxed: true, camera: 'chase', labels: true, lift: false, tilt: false,
+  wing: 'kite', site: 'interlaken', traffic: true, taught: false,
+};
+
+export interface Best {
+  flights: number;
+  airtime: number;
+  duration: number;
+  gain: number;
+  distance: number;
+  /** Closest landing to the target, m. */
+  spot: number | null;
+  /** Best time around the turnpoints, s. */
+  race: number | null;
+}
+
+const read = <T>(key: string, fallback: T): T => {
+  try {
+    const v = localStorage.getItem(key);
+    return v ? { ...fallback, ...(JSON.parse(v) as Partial<T>) } : { ...fallback };
+  } catch {
+    return { ...fallback };
+  }
+};
+const write = (key: string, v: unknown) => {
+  try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* private mode: play on without saving */ }
+};
+
+export class Store {
+  readonly settings: Settings = read('aufwind.settings', DEFAULTS);
+  private readonly log: Record<string, Best> = read<Record<string, Best>>('aufwind.log', {});
+
+  save() {
+    write('aufwind.settings', this.settings);
+  }
+
+  best(site: string): Best {
+    return this.log[site] ?? { flights: 0, airtime: 0, duration: 0, gain: 0, distance: 0, spot: null, race: null };
+  }
+
+  /** Adds a flight; returns which records it broke. */
+  record(site: string, f: { duration: number; gain: number; distance: number; spot: number | null; race: number | null }): (keyof Best)[] {
+    const b = { ...this.best(site) }, first = b.flights === 0, broke: (keyof Best)[] = [];
+    b.flights++;
+    b.airtime += f.duration;
+    for (const k of ['duration', 'gain', 'distance'] as const) if (f[k] > b[k]) { b[k] = f[k]; if (!first) broke.push(k); }
+    if (f.spot !== null && (b.spot === null || f.spot < b.spot)) { if (b.spot !== null) broke.push('spot'); b.spot = f.spot; }
+    if (f.race !== null && (b.race === null || f.race < b.race)) { broke.push('race'); b.race = f.race; }
+    this.log[site] = b;
+    write('aufwind.log', this.log);
+    return broke;
+  }
+
+  get totals() {
+    const v = Object.values(this.log);
+    return { flights: v.reduce((s, b) => s + b.flights, 0), airtime: v.reduce((s, b) => s + b.airtime, 0), sites: v.length };
+  }
+}
+
+export class Units {
+  constructor(private readonly s: Settings) {}
+  private get ft() {
+    return this.s.units === 'feet';
+  }
+  alt(m: number) {
+    return this.ft ? Math.round(m * 3.28084) : Math.round(m);
+  }
+  get altUnit() {
+    return this.ft ? 'ft' : 'm';
+  }
+  altText(m: number) {
+    return `${this.alt(m)} ${this.altUnit}`;
+  }
+  speed(ms: number) {
+    return Math.round(this.ft ? ms * 2.23694 : ms * 3.6);
+  }
+  get speedUnit() {
+    return this.ft ? 'mph' : 'km/h';
+  }
+  vario(ms: number) {
+    const v = this.ft ? ms * 196.85 : ms;
+    const t = this.ft ? String(Math.abs(Math.round(v / 10) * 10)) : Math.abs(v).toFixed(1);
+    return `${Number(t) === 0 ? '' : v > 0 ? '+' : '−'}${t}`;
+  }
+  get varioUnit() {
+    return this.ft ? 'ft/min' : 'm/s';
+  }
+  dist(m: number) {
+    if (this.ft) return m < 300 ? `${Math.round(m * 3.28084)} ft` : `${(m / 1609.34).toFixed(1)} mi`;
+    return m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(m < 10000 ? 1 : 0)} km`;
+  }
+}

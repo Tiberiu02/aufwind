@@ -1,0 +1,340 @@
+/** Signpost menu, site sheet, pause, settings and the flight report. */
+import { clamp } from '../core/math';
+import type { Session } from '../game/session';
+import { SITES, type Site } from '../game/sites';
+import type { Best, Settings, Store, Units } from '../game/store';
+import type { World } from '../game/world';
+import { defaultConditions } from '../game/world';
+import type { Conditions } from '../sim/weather';
+import { WINGS } from '../sim/wings';
+import { ELEVATION, IMAGERY, VECTOR } from '../world/sources';
+import { ICON, clock, compass, duration, h, svg } from './dom';
+import { MapView, climbColor } from './map';
+
+
+
+export const thermalWord = (t: number) => (t < 0.05 ? 'no thermals' : t < 0.45 ? 'weak thermals' : t < 0.85 ? 'good thermals' : t < 1.2 ? 'strong thermals' : 'rough thermals');
+
+export interface MenuHooks {
+  select(site: Site): void;
+  weather(c: Conditions): void;
+  fly(lesson: boolean): void;
+  settings(): void;
+  credits(): void;
+}
+
+// ------------------------------------------------------------------------ menu
+
+export class Menu {
+  readonly root: HTMLElement;
+  private readonly boards = new Map<string, HTMLElement>();
+  private readonly sheet: HTMLElement;
+  private readonly post: HTMLElement;
+  private site: Site = SITES[0];
+  private cond: Conditions = defaultConditions(SITES[0]);
+  private profile: HTMLCanvasElement | null = null;
+  private status: HTMLElement | null = null;
+
+  constructor(parent: HTMLElement, private readonly store: Store, private readonly units: Units, private readonly hooks: MenuHooks) {
+    const board = (s: Site) => {
+      const b = h('button', { class: `board l${s.level}`, 'data-id': s.id, onclick: () => { this.pick(s); this.root.classList.add('open'); } },
+        h('span', { class: 'face' }, h('span', { class: 'nm' }, s.name), h('span', { class: 'pl' }, s.swiss ? s.place : `${s.place}, ${s.country}`), h('span', { class: 'al' }, units.altText(s.launch.altitude))));
+      this.boards.set(s.id, b);
+      return b;
+    };
+    this.post = h('nav', { class: 'post', 'aria-label': 'Flying sites' },
+      h('div', { class: 'plate title' }, h('h1', {}, 'Aufwind'), h('p', {}, 'Paragliding over the real Alps, and beyond')),
+      h('h2', { class: 'plate' }, 'Switzerland'), ...SITES.filter((s) => s.swiss).map(board),
+      h('h2', { class: 'plate' }, 'Further afield'), ...SITES.filter((s) => !s.swiss).map(board),
+      h('div', { class: 'plate legend' }, h('p', {}, h('i', { class: 'k l1' }), 'relaxed'), h('p', {}, h('i', { class: 'k l2' }), 'some experience'), h('p', {}, h('i', { class: 'k l3' }), 'demanding')));
+    this.sheet = h('section', { class: 'sheet', 'aria-live': 'polite' });
+    this.root = h('main', { class: 'menu' },
+      h('div', { class: 'scroll' }, this.post), this.sheet,
+      h('div', { class: 'corner' },
+        h('button', { class: 'tool', 'aria-label': 'Settings', title: 'Settings', onclick: () => hooks.settings() }, svg(ICON.gear)),
+        h('button', { class: 'text', onclick: () => hooks.credits() }, 'About and credits')));
+    parent.append(this.root);
+  }
+
+  get conditions() {
+    return this.cond;
+  }
+
+  pick(site: Site, tell = true) {
+    const changed = site !== this.site;
+    this.site = site;
+    if (changed || !tell) this.cond = defaultConditions(site);
+    for (const [id, b] of this.boards) b.classList.toggle('on', id === site.id);
+    this.render();
+    if (tell && changed) this.hooks.select(site);
+  }
+
+  show(v: boolean) {
+    this.root.hidden = !v;
+    if (v) { this.render(); this.boards.get(this.site.id)?.scrollIntoView({ block: 'nearest' }); }
+  }
+
+  /** Width covered by the panels, so that the view can centre on what is left. */
+  covered() {
+    if (innerWidth < 760) return { left: 0, right: 0 };
+    return { left: this.post.getBoundingClientRect().right, right: innerWidth - this.sheet.getBoundingClientRect().left };
+  }
+
+  private changed() {
+    this.hooks.weather({ ...this.cond });
+    this.summary();
+  }
+
+  private sum: HTMLElement | null = null;
+  private summary() {
+    const c = this.cond, u = this.units;
+    if (this.sum) this.sum.textContent = `${clock(c.time)}, wind ${compass(c.windDir)} ${u.speed(c.windSpeed / 3.6)} ${u.speedUnit}, ${thermalWord(c.thermals)}, cloud base ${u.altText(c.base)}`;
+  }
+
+  private render() {
+    const { site: s, units: u, store } = this, set = store.settings, c = this.cond, b = store.best(s.id);
+    const drop = s.launch.altitude - s.landing.altitude;
+    this.profile = h('canvas', { class: 'profile', width: 760, height: 190, role: 'img', 'aria-label': `Terrain between ${s.launch.name} and ${s.landing.name}` });
+    this.sum = h('p', { class: 'sum' });
+    this.summary();
+    const slider = (label: string, min: number, max: number, step: number, get: () => number, put: (v: number) => void, text: (v: number) => string) => {
+      const out = h('output', {}, text(get()));
+      const i = h('input', { type: 'range', min: String(min), max: String(max), step: String(step), 'aria-label': label });
+      i.value = String(get());
+      i.addEventListener('input', () => { put(Number(i.value)); out.textContent = text(Number(i.value)); this.summary(); });
+      i.addEventListener('change', () => this.changed());
+      return h('label', { class: 'slider' }, h('span', {}, label), out, i);
+    };
+    const preset = (name: string, f: (d: Conditions) => void) => h('button', { class: 'chip', onclick: () => { this.cond = defaultConditions(s); f(this.cond); this.changed(); this.render(); } }, name);
+    const weather = h('details', { class: 'fold' }, h('summary', {}, h('span', { class: 'lb' }, 'Weather'), this.sum),
+      h('div', { class: 'chips' },
+        preset('Typical day', () => {}),
+        preset('Calm morning', (d) => { d.time = 8.5; d.thermals = Math.min(0.2, d.thermals); d.windSpeed = Math.min(d.windSpeed, s.coastal ? 14 : 5); }),
+        preset('Strong thermals', (d) => { d.thermals = 1.2; d.time = 14; d.base += 250; }),
+        preset('Windy', (d) => { d.windSpeed = Math.max(22, d.windSpeed + 9); d.thermals *= 0.6; }),
+        preset('Evening light', (d) => { d.time = 19; d.thermals = 0.15; d.windSpeed = Math.min(d.windSpeed, s.coastal ? 18 : 6); })),
+      slider('Time of day', 6, 20.5, 0.25, () => c.time, (v) => (c.time = v), clock),
+      slider('Wind speed', 0, 40, 1, () => c.windSpeed, (v) => (c.windSpeed = v), (v) => `${u.speed(v / 3.6)} ${u.speedUnit}`),
+      slider('Wind from', 0, 350, 10, () => c.windDir, (v) => (c.windDir = v), (v) => compass(v)),
+      slider('Thermals', 0, 1.5, 0.05, () => c.thermals, (v) => (c.thermals = v), thermalWord),
+      slider('Cloud base', Math.ceil((s.launch.altitude + 150) / 50) * 50, 4800, 50, () => c.base, (v) => (c.base = v), (v) => u.altText(v)));
+    const wingSum = h('p', { class: 'sum' });
+    const wingText = () => { const w = WINGS.find((x) => x.id === set.wing)!; wingSum.textContent = `${w.name}, ${w.cls.replace(' · ', ', ')}`; };
+    wingText();
+    const wings = h('details', { class: 'fold' }, h('summary', {}, h('span', { class: 'lb' }, 'Glider'), wingSum),
+      h('div', { class: 'wings', role: 'radiogroup' }, ...WINGS.map((w) => {
+        const r = h('input', { type: 'radio', name: 'wing', value: w.id });
+        r.checked = w.id === set.wing;
+        r.addEventListener('change', () => { set.wing = w.id; store.save(); wingText(); });
+        return h('label', { class: 'wing' }, r, h('i', { style: { background: `linear-gradient(90deg, ${w.colors.top} 0 55%, ${w.colors.accent} 55% 88%, ${w.colors.accent2} 88%)` } }),
+          h('b', {}, w.name), h('span', {}, `${w.cls.replace(' · ', ', ')}. ${u.speed(w.trimSpeed / 3.6)} to ${u.speed(w.topSpeed / 3.6)} ${u.speedUnit}, glides ${w.trimGlide.toFixed(1)} to 1`), h('small', {}, w.blurb));
+      })));
+    const real = h('input', { type: 'checkbox', role: 'switch' });
+    real.checked = !set.relaxed;
+    real.addEventListener('change', () => { set.relaxed = !real.checked; store.save(); });
+    const records: string[] = [];
+    if (b.flights) {
+      records.push(`${b.flights} ${b.flights === 1 ? 'flight' : 'flights'}`, `longest ${duration(b.duration)}`, `best climb ${u.altText(b.gain)}`);
+      if (b.spot !== null) records.push(`closest landing ${u.dist(b.spot)}`);
+    }
+    this.status = h('p', { class: 'status' });
+    this.sheet.replaceChildren(
+      h('button', { class: 'tool back', 'aria-label': 'Back to the list', onclick: () => this.root.classList.remove('open') }, svg(ICON.back)),
+      h('div', { class: 'body' },
+        h('header', {}, h('h2', {}, s.name), h('p', {}, `${s.place}, ${s.country}`)),
+        h('p', { class: 'blurb' }, s.blurb),
+        h('figure', {}, this.profile, h('figcaption', {}, `Launch ${u.altText(s.launch.altitude)}, landing ${s.landing.name} ${u.altText(s.landing.altitude)}, ${u.altText(drop)} of height to fly down`)),
+        h('p', { class: 'tip' }, h('b', {}, 'Local knowledge '), s.tip),
+        weather, wings,
+        h('label', { class: 'fold switch' }, h('span', { class: 'lb' }, 'Real air'), h('span', { class: 'sum' }, 'Collapses, stalls and full turbulence'), real),
+        records.length ? h('p', { class: 'log' }, h('b', {}, 'Your logbook here '), records.join(', ')) : null,
+      ),
+      h('footer', {},
+        h('button', { class: 'go', onclick: () => this.hooks.fly(false) }, 'Fly'),
+        h('button', { class: `plain ${set.taught ? '' : 'first'}`, onclick: () => this.hooks.fly(true) }, set.taught ? 'Fly with lesson' : 'First time? Fly with lesson'),
+        this.status));
+  }
+
+  setStatus(t: string) {
+    if (this.status && this.status.textContent !== t) this.status.textContent = t;
+  }
+
+  /** Cross-section of the terrain from launch to landing, with the glide the wing can make. */
+  drawProfile(world: World) {
+    const cv = this.profile;
+    if (!cv || world.site !== this.site) return;
+    const g = cv.getContext('2d')!, W = cv.width, H = cv.height, a = world.launch, b = world.landing;
+    const L = Math.hypot(b.x - a.x, b.z - a.z), n = 150, e0 = -0.09, e1 = 1.09, hs: number[] = [];
+    for (let i = 0; i <= n; i++) { const t = e0 + ((e1 - e0) * i) / n; hs.push(world.heightAt(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t)); }
+    const y0 = world.heightAt(a.x, a.z), lo = Math.min(...hs), hi = Math.max(...hs, y0 + 40), pad = 22;
+    const X = (t: number) => ((t - e0) / (e1 - e0)) * W, Y = (y: number) => pad + 14 + (1 - (y - lo) / Math.max(60, hi - lo)) * (H - pad - 34);
+    g.clearRect(0, 0, W, H);
+    g.beginPath();
+    hs.forEach((y, i) => { const t = e0 + ((e1 - e0) * i) / n; if (i) g.lineTo(X(t), Y(y)); else g.moveTo(X(t), Y(y)); });
+    g.lineTo(W, H); g.lineTo(0, H); g.closePath();
+    g.fillStyle = '#c9cfc4'; g.fill();
+    g.beginPath();
+    hs.forEach((y, i) => { const t = e0 + ((e1 - e0) * i) / n; if (i) g.lineTo(X(t), Y(y)); else g.moveTo(X(t), Y(y)); });
+    g.strokeStyle = '#000'; g.lineWidth = 2.5; g.stroke();
+    // straight glide with the chosen wing
+    const w = WINGS.find((q) => q.id === this.store.settings.wing)!, yl = y0 - L / w.trimGlide, stop = yl < lo ? (y0 - lo) / (y0 - yl) : 1;
+    g.beginPath(); g.moveTo(X(0), Y(y0 + 2)); g.lineTo(X(stop), Y(Math.max(lo, yl)));
+    g.setLineDash([11, 8]); g.strokeStyle = '#d52b1e'; g.lineWidth = 3; g.stroke(); g.setLineDash([]);
+    g.font = '400 19px "Istok Web", sans-serif'; g.fillStyle = '#000';
+    g.textAlign = 'left'; g.fillText(this.site.launch.name.split(',')[0], Math.max(4, X(0) - 20), Y(y0) - 14);
+    g.textAlign = 'right';
+    g.fillText(`${this.units.dist(L)} away`, W - 8, 20);
+    for (const [t, y] of [[0, y0], [1, world.heightAt(b.x, b.z)]] as const) { g.beginPath(); g.arc(X(t), Y(y), 6, 0, 7); g.fillStyle = '#f5c400'; g.fill(); g.lineWidth = 2; g.strokeStyle = '#000'; g.stroke(); }
+  }
+}
+
+// ------------------------------------------------------------------------ dialogs
+
+export function dialog(parent: HTMLElement, cls: string, ...children: (Node | null)[]) {
+  const box = h('div', { class: `box ${cls}`, role: 'dialog', 'aria-modal': 'true' }, ...children);
+  const veil = h('div', { class: 'veil' }, box);
+  parent.append(veil);
+  (box.querySelector('button.go, button') as HTMLElement | null)?.focus({ preventScroll: true });
+  return { close: () => veil.remove(), box, veil };
+}
+
+export function settingsPanel(parent: HTMLElement, store: Store, tiltSupported: boolean, apply: (k: keyof Settings) => void | Promise<void>, close: () => void) {
+  const s = store.settings;
+  const save = (k: keyof Settings) => { store.save(); void apply(k); };
+  const toggle = (k: 'vario' | 'labels' | 'lift' | 'tilt' | 'traffic', label: string, note: string) => {
+    const i = h('input', { type: 'checkbox', role: 'switch' });
+    i.checked = s[k];
+    i.addEventListener('change', () => { s[k] = i.checked; save(k); });
+    return h('label', { class: 'row' }, h('span', {}, label, h('small', {}, note)), i);
+  };
+  const select = <K extends 'quality' | 'units'>(k: K, label: string, opts: [Settings[K], string][]) => {
+    const e = h('select', {}, ...opts.map(([v, t]) => h('option', { value: String(v) }, t)));
+    e.value = String(s[k]);
+    e.addEventListener('change', () => { s[k] = e.value as Settings[K]; save(k); });
+    return h('label', { class: 'row' }, h('span', {}, label), e);
+  };
+  const vol = h('input', { type: 'range', min: '0', max: '1', step: '0.05', 'aria-label': 'Volume' });
+  vol.value = String(s.volume);
+  vol.addEventListener('input', () => { s.volume = Number(vol.value); save('volume'); });
+  const d = dialog(parent, 'settings',
+    h('h2', {}, 'Settings'),
+    select('quality', 'Picture quality', [['auto', 'Automatic'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']]),
+    select('units', 'Units', [['metric', 'Metres, km/h'], ['feet', 'Feet, mph']]),
+    h('label', { class: 'row' }, h('span', {}, 'Volume'), vol),
+    toggle('vario', 'Vario beeps', 'Hear the lift without looking'),
+    toggle('labels', 'Names in the view', 'Peaks and villages'),
+    toggle('lift', 'Show rising air', 'Draws the thermals, on the map too'),
+    toggle('traffic', 'Other pilots', 'They circle where they find lift'),
+    tiltSupported ? toggle('tilt', 'Steer by tilting', 'Lean the phone to shift your weight') : null,
+    h('button', { class: 'go', onclick: () => { d.close(); close(); } }, 'Done'));
+  return d;
+}
+
+export function pausePanel(parent: HTMLElement, touch: boolean, hooks: { resume(): void; restart(): void; settings(): void; leave(): void }) {
+  const key = (k: string, t: string) => [h('dt', {}, k), h('dd', {}, t)];
+  const keys = touch
+    ? h('dl', { class: 'keys' }, ...[['Left or right side, pull down', 'Brake that side to turn'], ['Both sides down', 'Slow down, and flare to land'], ['Slide a thumb sideways', 'Shift your weight'], ['Middle of the screen, drag', 'Look around'], ['Speed bar', 'Faster, half or full']].flatMap(([a, b]) => key(a, b)))
+    : h('dl', { class: 'keys' }, ...[['A D or ← →', 'Turn'], ['Shift with a turn', 'Turn hard'], ['S or ↓', 'Both brakes: slow down, flare'], ['W or ↑', 'Speed bar'], ['Q E', 'Left or right brake alone'], ['Space', 'Run'], ['C', 'Camera'], ['Drag, wheel', 'Look around, zoom'], ['M', 'Map'], ['T', 'Time ×4'], ['L', 'Names'], ['N', 'Sound']].flatMap(([a, b]) => key(a, b)));
+  const d = dialog(parent, 'pause', h('h2', {}, 'Paused'),
+    h('div', { class: 'acts' },
+      h('button', { class: 'go', onclick: () => { d.close(); hooks.resume(); } }, 'Keep flying'),
+      h('button', { class: 'plain', onclick: () => { d.close(); hooks.restart(); } }, 'Back to launch'),
+      h('button', { class: 'plain', onclick: () => hooks.settings() }, 'Settings'),
+      h('button', { class: 'plain', onclick: () => { d.close(); hooks.leave(); } }, 'Choose another site')),
+    keys);
+  return d;
+}
+
+export function creditsPanel(parent: HTMLElement) {
+  const a = (t: string, u: string) => h('a', { href: u, target: '_blank', rel: 'noopener' }, t);
+  const d = dialog(parent, 'credits',
+    h('h2', {}, 'About Aufwind'),
+    h('p', {}, 'Aufwind is German for rising air. Terrain, photos, houses, forests and cableways are real and load while you fly. Wind is computed over the actual terrain, and every glider flies by its own aerodynamics.'),
+    h('p', {}, 'It is a game. It cannot teach you to fly: for that, find a certified school.'),
+    h('h3', {}, 'Data'),
+    h('ul', {}, ...Object.values(IMAGERY).map((i) => h('li', {}, a(i.credit, i.link))), h('li', {}, a(ELEVATION.credit, ELEVATION.link)), h('li', {}, a(VECTOR.credit, VECTOR.link)), h('li', {}, a('Swiss National Map © swisstopo', 'https://www.swisstopo.admin.ch'))),
+    h('h3', {}, 'Code'),
+    h('p', {}, 'Open source under the MIT licence: ', a('github.com/Tiberiu02/aufwind', 'https://github.com/Tiberiu02/aufwind'), '. Built with three.js. Typefaces: Istok Web and B612.'),
+    h('button', { class: 'go', onclick: () => d.close() }, 'Close'));
+  return d;
+}
+
+// ------------------------------------------------------------------------ flight report
+
+export interface Report {
+  session: Session;
+  world: World;
+  broke: (keyof Best)[];
+  lesson: boolean;
+  race: number | null;
+}
+
+export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks: { again(): void; menu(): void; save(): void; relaunch: (() => void) | null }) {
+  const { session: s, world } = r, st = s.stats, u = units;
+  let title: string, text: string;
+  const spot = st.toTarget, kmh = `${u.speed(st.touchGs)} ${u.speedUnit}`, vs = `${st.touchVs.toFixed(1)} m/s`;
+  if (s.phase === 'landed') {
+    title = st.touchVs < 1.3 ? 'Feather-light landing' : st.touchVs < 2.6 ? 'Good landing' : 'Firm landing';
+    text = `You touched down at ${kmh}, sinking ${vs}. `;
+    text += spot < 5 ? 'Right on the spot.' : spot < 40 ? `Only ${u.dist(spot)} from the middle of the target.` : spot < 400 ? `${u.dist(spot)} from the target.` : `An outlanding ${u.dist(spot)} from the field. Time to call for a lift.`;
+    if (st.touchVs >= 2.6) text += ' Pull both brakes fully just before your feet touch to arrive softer.';
+  } else if (s.phase === 'water') { title = 'Into the water'; text = 'A paraglider and a pilot do not float well. Leave the lake while you still have a glide of eight to one to the shore.'; }
+  else if (s.phase === 'tree') { title = 'Tree landing'; text = 'You are fine, but it will take a rope to get you down. Keep more height when you cross forest.'; }
+  else if (s.phase === 'line') { title = 'You hit a cableway'; text = 'Cables are hard to see and very hard to hit twice. Look for the towers and cross them high.'; }
+  else { title = 'That hurt'; text = st.touchVs > 4 ? `You hit the ground sinking ${vs}. Fly straight and level near the ground and pull both brakes at about five metres.` : `You hit something at ${kmh}. Land into the wind, away from walls and buildings.`; }
+
+  const row = (l: string, v: string, rec = false) => h('div', { class: rec ? 'rec' : '' }, h('dt', {}, l), h('dd', {}, v, rec ? h('em', {}, 'personal best') : null));
+  const baro = h('canvas', { width: 900, height: 230, role: 'img', 'aria-label': 'Altitude over time' });
+  const map = h('canvas', { width: 900, height: 420, role: 'img', 'aria-label': 'Map of the flight' });
+  drawBaro(baro, s, u, world);
+  const mv = new MapView(world.site, world.geo);
+  const xs = [...s.track.map((p) => p.x), s.target.x, s.launchPos.x], zs = [...s.track.map((p) => p.z), s.target.z, s.launchPos.z];
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+  const mpp = Math.max((x1 - x0) / 760, (z1 - z0) / 320, 0.8);
+  const paint = () => mv.draw(map.getContext('2d')!, 900, 420, (x0 + x1) / 2, (z0 + z1) / 2, mpp, { x: s.g.pos[0], z: s.g.pos[2], course: s.heading, track: s.track, target: s.target, launch: s.launchPos }, 1.6);
+  paint();
+  let n = 0;
+  const tm = setInterval(() => { paint(); if (++n > 14) clearInterval(tm); }, 400);
+
+  const d = dialog(parent, 'report',
+    h('header', {}, h('h2', {}, title), h('p', {}, text)),
+    h('dl', { class: 'facts' },
+      row('Airtime', duration(st.duration), r.broke.includes('duration')),
+      row('Highest point', u.altText(st.maxAlt)),
+      row('Height gained', u.altText(st.gain), r.broke.includes('gain')),
+      row('Furthest from launch', u.dist(st.distance), r.broke.includes('distance')),
+      row('Best climb', `${u.vario(Math.max(0, st.maxClimb))} ${u.varioUnit}`),
+      row('Top speed', `${u.speed(st.maxSpeed)} ${u.speedUnit}`),
+      s.phase === 'landed' ? row('To the target', u.dist(spot), r.broke.includes('spot')) : null,
+      r.race !== null ? row('Task time', duration(r.race), r.broke.includes('race')) : null,
+      st.collapses ? row('Collapses', String(st.collapses)) : null),
+    baro, map,
+    h('footer', {},
+      h('button', { class: 'go', onclick: () => { d.close(); hooks.again(); } }, 'Fly again'),
+      hooks.relaunch ? h('button', { class: 'plain', onclick: () => { d.close(); hooks.relaunch!(); } }, 'Take off from here') : null,
+      h('button', { class: 'plain', onclick: () => { d.close(); hooks.menu(); } }, 'Choose another site'),
+      s.track.length > 5 ? h('button', { class: 'plain', onclick: () => hooks.save() }, 'Save track (IGC)') : null));
+  return d;
+}
+
+function drawBaro(cv: HTMLCanvasElement, s: Session, u: Units, world: World) {
+  const g = cv.getContext('2d')!, W = cv.width, H = cv.height, t = s.track;
+  if (t.length < 3) { cv.hidden = true; return; }
+  const gy = t.map((p) => world.heightAt(p.x, p.z));
+  const lo = Math.min(...gy) - 20, hi = Math.max(...t.map((p) => p.y)) + 30, T0 = t[0].t, T1 = t[t.length - 1].t;
+  const X = (v: number) => 62 + ((v - T0) / (T1 - T0 || 1)) * (W - 74), Y = (v: number) => 12 + (1 - (v - lo) / (hi - lo)) * (H - 40);
+  g.beginPath(); g.moveTo(X(T0), H - 26);
+  t.forEach((p, i) => g.lineTo(X(p.t), Y(gy[i])));
+  g.lineTo(X(T1), H - 26); g.closePath(); g.fillStyle = '#c9cfc4'; g.fill();
+  g.lineWidth = 3.4; g.lineCap = 'round';
+  const st = Math.max(1, Math.floor(t.length / 700));
+  for (let i = st; i < t.length; i += st) { g.strokeStyle = climbColor(t[i].climb); g.beginPath(); g.moveTo(X(t[i - st].t), Y(t[i - st].y)); g.lineTo(X(t[i].t), Y(t[i].y)); g.stroke(); }
+  g.fillStyle = '#000'; g.font = '400 17px "B612", sans-serif';
+  g.textAlign = 'right'; g.textBaseline = 'middle';
+  const step = niceStep((hi - lo) / 3);
+  for (let v = Math.ceil(lo / step) * step; v < hi; v += step) { g.fillText(String(u.alt(v)), 54, Y(v)); g.globalAlpha = 0.18; g.fillRect(62, Y(v), W - 74, 1); g.globalAlpha = 1; }
+  g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  for (let k = 0; k <= 4; k++) g.fillText(duration(((T1 - T0) * k) / 4), clamp(X(T0 + ((T1 - T0) * k) / 4), 80, W - 32), H - 6);
+}
+
+const niceStep = (v: number) => { const p = 10 ** Math.floor(Math.log10(Math.max(1, v))), m = v / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; };

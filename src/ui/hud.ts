@@ -1,0 +1,256 @@
+/** In-flight display: the instrument, map, notices, touch brakes and buttons. */
+import * as THREE from 'three';
+import { DEG, clamp, wrap360, wrapPi } from '../core/math';
+import { CAMERA_NAMES, type CameraRig } from '../game/camera';
+import type { Input } from '../game/input';
+import type { Session } from '../game/session';
+import type { Store, Units } from '../game/store';
+import type { World } from '../game/world';
+import { ICON, compass, duration, h, svg } from './dom';
+import { MapView, type MapMarks } from './map';
+
+export interface HudHooks {
+  pause(): void;
+  camera(): void;
+  mute(): void;
+  marks(): Partial<MapMarks>;
+}
+
+export class Hud {
+  readonly root: HTMLElement;
+  /** Picture for the instrument on the pilot's flight deck. */
+  readonly deckTexture: THREE.CanvasTexture;
+  private readonly deck: CanvasRenderingContext2D;
+  private readonly f: Record<string, HTMLElement> = {};
+  private readonly bar: HTMLElement;
+  private readonly windArrow: HTMLElement;
+  private readonly navArrow: HTMLElement;
+  private readonly notice: HTMLElement;
+  private readonly noticeText: HTMLElement;
+  private readonly mapCanvas: HTMLCanvasElement;
+  private readonly bigMap: HTMLElement;
+  private readonly bigCanvas: HTMLCanvasElement;
+  private readonly launchBtn: HTMLElement;
+  private readonly barBtn: HTMLElement;
+  private readonly toggles: [HTMLElement, HTMLElement];
+  private readonly soundBtn: HTMLElement;
+  private map: MapView | null = null;
+  private timer = 0;
+  private mapTimer = 0;
+  private noticeUntil = 0;
+  private sticky = '';
+  private bigScale = 1;
+  mapOpen = false;
+
+  constructor(parent: HTMLElement, private readonly input: Input, private readonly rig: CameraRig, private readonly units: Units, private readonly store: Store, private readonly hooks: HudHooks) {
+    const cv = document.createElement('canvas');
+    cv.width = 256; cv.height = 156;
+    this.deck = cv.getContext('2d')!;
+    this.deckTexture = new THREE.CanvasTexture(cv);
+    this.deckTexture.colorSpace = THREE.NoColorSpace;
+
+    const field = (id: string, label: string, cls = '') => {
+      const b = h('b', {}, '0'), s = h('span', {}, label);
+      this.f[id] = b; this.f[id + 'L'] = s;
+      return h('div', { class: `f ${id} ${cls}` }, b, s);
+    };
+    this.bar = h('i');
+    this.windArrow = h('div', { class: 'arrow' }, svg('<path d="M12 21V4M5.5 10.5L12 4l6.5 6.5"/>', 24, 'stroke-width="2.6"'));
+    this.navArrow = h('div', { class: 'arrow' }, svg('<path d="M12 3l6.5 17L12 16l-6.5 4z" fill="currentColor"/>', 22));
+    const wind = field('wind', 'wind');
+    wind.prepend(this.windArrow);
+    const nav = field('nav', 'landing');
+    nav.prepend(this.navArrow);
+    const lcd = h('div', { class: 'lcd', role: 'status', 'aria-label': 'Flight instrument' },
+      h('div', { class: 'vbar' }, this.bar), field('vario', 'm/s'), field('alt', 'altitude'), field('agl', 'above ground'),
+      field('speed', 'km/h'), field('glide', 'glide', 'wide'), wind, nav, field('time', 'airtime', 'wide'));
+
+    this.noticeText = h('span');
+    this.notice = h('div', { class: 'notice', role: 'alert' }, this.noticeText);
+    this.mapCanvas = h('canvas', { class: 'minimap', width: 360, height: 360, title: 'Open the map (M)', onclick: () => this.toggleMap() });
+    this.bigCanvas = h('canvas');
+    this.bigMap = h('div', { class: 'bigmap', hidden: true }, this.bigCanvas,
+      h('button', { class: 'tool close', 'aria-label': 'Close map', onclick: () => this.toggleMap() }, svg(ICON.close)));
+    this.bigCanvas.addEventListener('wheel', (e) => { e.preventDefault(); this.bigScale = clamp(this.bigScale * Math.exp(e.deltaY * 0.001), 0.2, 4); }, { passive: false });
+
+    this.soundBtn = h('button', { class: 'tool', 'aria-label': 'Sound on or off', title: 'Sound (N)', onclick: () => hooks.mute() }, svg(ICON.sound));
+    const tools = h('div', { class: 'tools' },
+      h('button', { class: 'tool', 'aria-label': 'Pause', title: 'Pause (Esc)', onclick: () => hooks.pause() }, svg(ICON.pause)),
+      h('button', { class: 'tool', 'aria-label': 'Change camera', title: 'Camera (C)', onclick: () => hooks.camera() }, svg(ICON.camera)),
+      h('button', { class: 'tool', 'aria-label': 'Map', title: 'Map (M)', onclick: () => this.toggleMap() }, svg(ICON.map)),
+      this.soundBtn);
+
+    this.launchBtn = h('button', { class: 'run', 'aria-label': 'Hold to run' }, 'Hold to run');
+    const press = (v: boolean) => (e: Event) => { e.preventDefault(); input.launchButton = v; this.launchBtn.classList.toggle('on', v); };
+    this.launchBtn.addEventListener('pointerdown', press(true));
+    for (const e of ['pointerup', 'pointercancel', 'pointerleave']) this.launchBtn.addEventListener(e, press(false));
+    this.barBtn = h('button', { class: 'barbtn', 'aria-label': 'Speed bar', onclick: () => this.stepBar() }, svg(ICON.foot, 24), h('span', {}, 'Speed bar'));
+    const toggle = (side: 0 | 1) => h('div', { class: `brake b${side}` }, h('div', { class: 'cord' }), h('div', { class: 'grip' }, svg('<path d="M12 2v5"/><path d="M7 7h10l2 4v7a3 3 0 01-3 3H8a3 3 0 01-3-3v-7z" fill="currentColor" fill-opacity=".95"/><path d="M9 12h6v4a1 1 0 01-1 1h-4a1 1 0 01-1-1z" fill="#000" stroke="none"/>', 54, 'stroke-width="1.6"')));
+    this.toggles = [toggle(0), toggle(1)];
+
+    this.root = h('div', { class: 'hud', hidden: true }, ...this.toggles, lcd, this.notice, this.mapCanvas, tools, h('div', { class: 'pedals' }, this.barBtn, this.launchBtn), this.bigMap);
+    parent.append(this.root);
+  }
+
+  private stepBar() {
+    const v = this.input.barButton >= 1 ? 0 : this.input.barButton >= 0.5 ? 1 : 0.5;
+    this.input.barButton = v;
+    this.barBtn.dataset.step = String(v);
+  }
+
+  begin(world: World) {
+    this.map = new MapView(world.site, world.geo);
+    this.input.barButton = 0;
+    this.barBtn.dataset.step = '0';
+    this.say('', 0);
+    this.sticky = '';
+    this.mapOpen = false;
+    this.bigMap.hidden = true;
+    this.bigScale = 1;
+    this.root.hidden = false;
+  }
+
+  hide() {
+    this.root.hidden = true;
+  }
+
+  setMuted(m: boolean) {
+    this.soundBtn.replaceChildren(svg(m ? ICON.mute : ICON.sound));
+  }
+
+  /** Show a line of guidance; 0 seconds keeps it until replaced. */
+  say(text: string, seconds = 4) {
+    this.noticeText.textContent = text;
+    this.notice.classList.toggle('show', !!text);
+    this.noticeUntil = seconds > 0 ? performance.now() + seconds * 1000 : text ? Infinity : 0;
+  }
+
+  /** Guidance that stays while a situation lasts and never interrupts a timed message. */
+  hint(text: string) {
+    if (text === this.sticky) return;
+    this.sticky = text;
+    if (this.noticeUntil === Infinity || performance.now() > this.noticeUntil) this.say(text, 0);
+  }
+
+  cameraName() {
+    this.say(`${CAMERA_NAMES[this.rig.mode]} camera`, 1.4);
+  }
+
+  toggleMap() {
+    this.mapOpen = !this.mapOpen;
+    this.bigMap.hidden = !this.mapOpen;
+    this.mapTimer = 0;
+  }
+
+  update(dt: number, s: Session, world: World) {
+    if (this.noticeUntil && performance.now() > this.noticeUntil) this.say(this.sticky, 0);
+    const { input } = this, touch = input.touchMode;
+    this.root.classList.toggle('touch', touch);
+    const ground = s.phase !== 'fly' && !s.over;
+    this.launchBtn.hidden = !ground || !touch;
+    this.barBtn.hidden = ground || !touch || s.over;
+
+    // ---- brake handles under the thumbs
+    for (const side of [0, 1] as const) {
+      const t = [...input.touches.values()].find((q) => q.side === side), e = this.toggles[side];
+      const pull = side === 0 ? s.g.brakeL : s.g.brakeR;
+      e.classList.toggle('held', !!t);
+      e.style.setProperty('--pull', pull.toFixed(3));
+      if (t) {
+        const y = clamp(t.y, t.y0, t.y0 + input.touchTravel);
+        e.style.transform = `translate(${t.x}px, ${y}px)`;
+      } else e.style.transform = '';
+    }
+
+    const v = s.vario;
+    const hgt = clamp(Math.abs(v) / 5, 0, 1) * 50;
+    this.bar.style.height = `${hgt}%`;
+    this.bar.style.bottom = v >= 0 ? '50%' : `${50 - hgt}%`;
+    this.bar.className = v >= 0 ? 'up' : 'down';
+
+    this.timer -= dt;
+    if (this.timer <= 0) {
+      this.timer = 0.12;
+      this.fields(s, world);
+      this.drawDeck(s, world);
+    }
+    this.mapTimer -= dt;
+    if (this.mapTimer <= 0 && this.map) {
+      this.mapTimer = this.mapOpen ? 0.12 : 0.25;
+      const g = s.g;
+      const m: MapMarks = { x: g.pos[0], z: g.pos[2], course: s.phase === 'fly' ? s.course : s.heading, track: s.track, target: s.target, launch: s.launchPos, ...this.hooks.marks() };
+      const c = this.mapCanvas.getContext('2d')!;
+      if (getComputedStyle(this.mapCanvas).display !== 'none') {
+        const mpp = clamp(1.6 + s.agl / 260, 2.2, 8);
+        this.map.draw(c, 360, 360, g.pos[0], g.pos[2], mpp, m, 2);
+      }
+      if (this.mapOpen) {
+        const r = this.bigCanvas.getBoundingClientRect(), pr = Math.min(2, devicePixelRatio || 1);
+        const w = Math.round(r.width * pr), hh = Math.round(r.height * pr);
+        if (this.bigCanvas.width !== w || this.bigCanvas.height !== hh) { this.bigCanvas.width = w; this.bigCanvas.height = hh; }
+        const span = Math.max(3500, Math.hypot(g.pos[0] - s.target.x, g.pos[2] - s.target.z) * 1.35);
+        this.map.draw(this.bigCanvas.getContext('2d')!, w, hh, (g.pos[0] + s.target.x) / 2, (g.pos[2] + s.target.z) / 2, (span / Math.min(w, hh)) * this.bigScale, m, pr);
+      }
+    }
+  }
+
+  private nav(s: Session, world: World) {
+    const g = s.g, dx = s.target.x - g.pos[0], dz = s.target.z - g.pos[2], d = Math.hypot(dx, dz);
+    const bearing = Math.atan2(dx, -dz), ty = world.heightAt(s.target.x, s.target.z);
+    const arrive = g.pos[1] - 1 - ty - d / (s.wing.trimGlide * 0.88);
+    return { d, bearing, arrive };
+  }
+
+  private fields(s: Session, world: World) {
+    const { f, units: u } = this, g = s.g;
+    const set = (k: string, v: string) => { if (f[k].textContent !== v) f[k].textContent = v; };
+    set('vario', u.vario(s.vario)); set('varioL', u.varioUnit);
+    f.vario.className = s.vario > 0.1 ? 'climb' : s.vario < -2 ? 'sink' : '';
+    set('alt', String(u.alt(g.pos[1] - 1))); set('altL', `${u.altUnit} altitude`);
+    set('agl', String(u.alt(s.agl))); set('aglL', `${u.altUnit} above ground`);
+    set('speed', String(u.speed(s.groundSpeed))); set('speedL', u.speedUnit);
+    set('glide', Number.isFinite(s.glideRatio) && s.phase === 'fly' ? (s.glideRatio > 60 ? '60+' : s.glideRatio.toFixed(1)) : '–');
+    const wx = s.wind[0], wz = s.wind[2], ws = Math.hypot(wx, wz), from = wrap360(Math.atan2(-wx, wz) / DEG);
+    const facing = this.rig.mode === 'spectator' ? 0 : s.phase === 'fly' ? g.heading : s.heading;
+    this.windArrow.style.transform = `rotate(${wrapPi((from + 180) * DEG - facing) / DEG}deg)`;
+    set('wind', String(u.speed(ws))); set('windL', `${u.speedUnit} ${compass(from)}`);
+    const n = this.nav(s, world);
+    this.navArrow.style.transform = `rotate(${wrapPi(n.bearing - facing) / DEG}deg)`;
+    set('nav', u.dist(n.d));
+    set('navL', n.d < 60 ? 'landing field' : `arrive ${n.arrive >= 0 ? '+' : '−'}${Math.abs(u.alt(n.arrive))} ${u.altUnit}`);
+    f.navL.className = n.arrive < 0 ? 'low' : '';
+    set('time', duration(s.flightTime));
+  }
+
+  private drawDeck(s: Session, world: World) {
+    const c = this.deck, u = this.units, W = 256, H = 156;
+    c.fillStyle = '#d5dbce'; c.fillRect(0, 0, W, H);
+    c.fillStyle = '#0c120c'; c.strokeStyle = '#0c120c';
+    c.textBaseline = 'alphabetic';
+    // vario tape
+    const v = clamp(s.vario / 5, -1, 1);
+    c.strokeRect(6.5, 6.5, 22, 143);
+    c.fillStyle = v >= 0 ? '#0b7a3b' : '#c4261a';
+    c.fillRect(8, 78 - Math.max(0, v) * 70, 19, Math.abs(v) * 70);
+    c.fillStyle = '#0c120c'; c.fillRect(6, 77, 23, 2);
+    c.font = '700 46px "B612", sans-serif'; c.textAlign = 'left';
+    c.fillText(u.vario(s.vario), 38, 50);
+    c.font = '700 27px "B612", sans-serif';
+    c.fillText(String(u.alt(s.g.pos[1] - 1)), 38, 96);
+    c.fillText(String(u.speed(s.groundSpeed)), 38, 140);
+    c.textAlign = 'right';
+    const n = this.nav(s, world);
+    c.fillText(u.dist(n.d), 248, 140);
+    c.fillText(String(u.alt(s.agl)), 248, 96);
+    c.font = '400 13px "B612", sans-serif';
+    c.textAlign = 'left';
+    c.fillText(u.varioUnit, 176, 50); c.fillText(u.altUnit, 106, 96); c.fillText(u.speedUnit, 82, 140);
+    c.lineWidth = 1;
+    c.beginPath(); c.moveTo(34, 62); c.lineTo(250, 62); c.moveTo(34, 106); c.lineTo(250, 106); c.stroke();
+    this.deckTexture.needsUpdate = true;
+  }
+
+  get settings() {
+    return this.store.settings;
+  }
+}

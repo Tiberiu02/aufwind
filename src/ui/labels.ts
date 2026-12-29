@@ -1,0 +1,122 @@
+/** Names of peaks, villages and turnpoints drawn over the view, hidden when terrain is in the way. */
+import * as THREE from 'three';
+import { clamp01, damp } from '../core/math';
+import type { Units } from '../game/store';
+import type { World } from '../game/world';
+
+interface Item {
+  name: string;
+  sub: string;
+  x: number;
+  y: number;
+  z: number;
+  weight: number;
+  peak: boolean;
+  alpha: number;
+  seen: boolean;
+  check: number;
+}
+
+export class Labels {
+  readonly canvas = document.createElement('canvas');
+  private readonly g = this.canvas.getContext('2d')!;
+  private items: Item[] = [];
+  private known = 0;
+  private world: World | null = null;
+  enabled = true;
+  private readonly v = new THREE.Vector3();
+
+  constructor(parent: HTMLElement, private readonly units: Units) {
+    this.canvas.className = 'labels';
+    parent.append(this.canvas);
+  }
+
+  attach(world: World | null) {
+    this.world = world;
+    this.items = [];
+    this.known = 0;
+    if (!world) return;
+    for (const p of world.site.peaks) {
+      const l = world.geo.toLocal(p);
+      this.add(p.name, p.ele, l.x, l.z, true, 5);
+    }
+  }
+
+  private add(name: string, ele: number, x: number, z: number, peak: boolean, weight: number) {
+    if (this.items.some((i) => i.peak === peak && (i.name === name || Math.hypot(i.x - x, i.z - z) < (peak ? 700 : 400)))) return;
+    this.items.push({ name, sub: peak && ele ? this.units.altText(ele) : '', x, y: ele, z, weight, peak, alpha: 0, seen: false, check: Math.random() * 0.5 });
+  }
+
+  update(dt: number, cam: THREE.PerspectiveCamera) {
+    const { canvas: c, g, world } = this;
+    const pr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
+    if (c.width !== Math.round(W * pr) || c.height !== Math.round(H * pr)) { c.width = Math.round(W * pr); c.height = Math.round(H * pr); }
+    g.setTransform(pr, 0, 0, pr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    if (!world || !this.enabled) return;
+    const src = world.scenery.labels;
+    for (; this.known < src.length; this.known++) {
+      const l = src[this.known];
+      if (l.kind === 'peak') { if (l.ele > 900 && l.rank <= 4) this.add(l.name, l.ele, l.x, l.z, true, 3 - l.rank * 0.4); }
+      else if (l.kind === 'place' && /city|town|village/.test(l.cls)) this.add(l.name, 0, l.x, l.z, false, l.cls === 'city' ? 4 : l.cls === 'town' ? 3 : 1);
+    }
+    const p = cam.position;
+    const shown: { i: Item; sx: number; sy: number; d: number; score: number }[] = [];
+    for (const i of this.items) {
+      const d = Math.hypot(i.x - p.x, i.z - p.z);
+      const far = i.peak ? 60000 : 9000 * (0.6 + i.weight * 0.35);
+      if (!i.peak && !i.y) { i.y = world.heightAt(i.x, i.z) + 25; if (i.y < 26) i.y = 0; }
+      const top = i.peak ? i.y : i.y;
+      const drop = (d * d) / 14866000;
+      this.v.set(i.x, top - drop, i.z);
+      const depth = this.v.applyMatrix4(cam.matrixWorldInverse).z;
+      if (depth > -300 || d > far) { i.alpha = 0; continue; }
+      this.v.applyMatrix4(cam.projectionMatrix);
+      const sx = (this.v.x * 0.5 + 0.5) * W, sy = (-this.v.y * 0.5 + 0.5) * H;
+      if (sx < -40 || sx > W + 40 || sy < 30 || sy > H - 10) { i.alpha = 0; continue; }
+      i.check -= dt;
+      if (i.check <= 0) { i.check = 0.45; i.seen = this.visible(i, p, d, world); }
+      i.alpha = damp(i.alpha, i.seen ? 1 : 0, 5, dt);
+      if (i.alpha > 0.03) shown.push({ i, sx, sy, d, score: i.weight * 9000 + (i.peak ? i.y * 3 : 0) - d * 0.4 });
+    }
+    shown.sort((a, b) => b.score - a.score);
+    const boxes: [number, number, number, number][] = [];
+    const small = W < 700 || H < 420, size = small ? 11 : 13, max = small ? 9 : 16;
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    let n = 0;
+    for (const s of shown) {
+      if (n >= max) break;
+      g.font = `700 ${size}px "Istok Web", sans-serif`;
+      const w = Math.max(g.measureText(s.i.name).width, 30) + 12, lift = s.i.peak ? 26 : 16, y = s.sy - lift, hh = s.i.sub ? size * 2.4 : size * 1.4;
+      const b: [number, number, number, number] = [s.sx - w / 2, y - hh, s.sx + w / 2, y + 4];
+      if (b[1] < 4 || boxes.some((q) => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1])) continue;
+      boxes.push(b);
+      n++;
+      const a = s.i.alpha * clamp01(1.25 - s.d / (s.i.peak ? 60000 : 16000)) ;
+      g.globalAlpha = a;
+      g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(s.sx, y + 4); g.lineTo(s.sx, s.sy - 2); g.stroke();
+      g.lineWidth = 3; g.strokeStyle = 'rgba(8,20,34,.55)'; g.fillStyle = '#fff';
+      const ny = s.i.sub ? y - size * 1.05 : y;
+      g.strokeText(s.i.name, s.sx, ny); g.fillText(s.i.name, s.sx, ny);
+      if (s.i.sub) {
+        g.font = `400 ${size - 1}px "Istok Web", sans-serif`;
+        g.strokeText(s.i.sub, s.sx, y); g.fillText(s.i.sub, s.sx, y);
+      }
+    }
+    g.globalAlpha = 1;
+  }
+
+  /** March from the camera to the label and see whether the ground is in between. */
+  private visible(i: Item, p: THREE.Vector3, d: number, world: World) {
+    const y1 = (i.peak ? Math.min(i.y, world.heightAt(i.x, i.z) + 60) : i.y) + 25;
+    for (let k = 1; k < 26; k++) {
+      const t = (k / 26) ** 1.4;
+      if (d * (1 - t) < (i.peak ? 900 : 200)) break;
+      const x = p.x + (i.x - p.x) * t, z = p.z + (i.z - p.z) * t, y = p.y + (y1 - p.y) * t;
+      const s = d * t;
+      if (world.heightAt(x, z) > y + ((d - s) * s) / 14866000 * -1 + 8) return false;
+    }
+    return true;
+  }
+}

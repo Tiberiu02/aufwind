@@ -20,6 +20,8 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@fontsource/b612": "^6.0.0",
+    "@fontsource/istok-web": "^6.0.1",
     "@mapbox/vector-tile": "^3.0.0",
     "fflate": "^0.8.4",
     "pbf": "^5.2.1",
