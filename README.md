@@ -29,16 +29,17 @@ Launches and landing fields are where they are in reality, mostly as mapped in O
 | Speed bar | `W` or `↑` | speed bar button |
 | One brake at a time | `Q` `E` | |
 | Weight shift only | | slide a thumb sideways, or tilt the phone (in the settings) |
-| Camera, map, time ×4 | `C`, `M`, `T` | buttons |
-| Look around, zoom | drag, wheel | drag in the middle, pinch |
+| Camera, map | `C`, `M` | buttons |
+| Time ×4 | `T` | in the pause menu |
+| Look around, zoom | drag, wheel | drag or pinch in the middle |
 
-A gamepad works too: the triggers are the brakes. "Fly with lesson" explains the rest in the air.
+A gamepad works too: the triggers are the brakes. "First flight lesson" explains the rest in the air, and "Race to goal" sets a course around two turnpoints. Every flight ends with a report: map, altitude profile, personal bests, and the track as an IGC file for real flight-analysis tools.
 
 ## What is simulated
 
 - **The glider.** Lift, drag and moment are computed for 14 strips along the canopy, 200 times per second. Each strip has its own airspeed, angle of attack and internal pressure, so stalls, spins, spirals, asymmetric collapses and surges come out of the physics and are not scripted. Five wings are matched to typical data-sheet numbers, from a school glider to a mini wing. "Real air" off softens the turbulence and keeps the wing open.
 - **The air.** The wind is solved over the actual terrain with a potential-flow model, so there is lift in front of ridges, sink and rotor behind them, and stronger wind over crests. On top come valley and slope winds that follow the sun, and thermals that start where sunny, dry, steep ground really is, lean with the wind and build the clouds you see. The other pilots and the birds use the same air: where they climb, you can climb.
-- **The place.** Elevation, aerial photos, houses, forests and cableways are streamed while you fly, with more detail the closer you get. In Switzerland that is elevation from laser scans and 10 cm photos.
+- **The place.** Elevation, aerial photos, houses, forests and cableways are streamed while you fly, with more detail the closer you get. In Switzerland that is elevation from laser scans and aerial photos sharp enough to see footpaths. Where only satellite pictures exist, roads, roofs and woods are painted on from map data.
 - **The light.** Sky, haze and sunlight come from an atmosphere model for the date, time and position of the sun.
 
 It is a game. It cannot teach you to fly: for that, find a certified school.

@@ -10,6 +10,7 @@ import { GeoFrame } from '../world/geo';
 import { IMAGERY } from '../world/sources';
 import { Scenery } from '../world/scenery';
 import { Terrain } from '../world/terrain';
+import { Grass } from '../render/grass';
 import { LiftView } from '../render/lift';
 import { Props } from '../render/props';
 import type { Ground } from './session';
@@ -27,6 +28,8 @@ export class World implements Ground {
   clouds: Clouds | null = null;
   readonly props: Props;
   readonly traffic: Traffic;
+  private readonly grass: Grass | null;
+  private readonly breeze = new Float64Array(3);
   /** Set to draw the rising air. */
   showLift = false;
   showTraffic = true;
@@ -58,6 +61,9 @@ export class World implements Ground {
     this.props = new Props(this);
     this.traffic = new Traffic(this, q.name === 'low' ? 6 : 10, q.name === 'low' ? 3 : 6);
     stage.scene.add(this.props.group, this.traffic.group);
+    // Satellite pictures are too coarse to tell where grass grows, and dunes have none.
+    this.grass = site.imagery === 'sentinel' || site.id === 'pilat' ? null : new Grass(this.terrain, IMAGERY[site.imagery].grade, q.name, this.landing, site.flora === 'alpine' || site.flora === 'mixed' ? 0.13 : 0.03);
+    if (this.grass) stage.scene.add(this.grass.mesh);
   }
 
   private makeWeather() {
@@ -129,6 +135,11 @@ export class World implements Ground {
     this.scenery.update(dt, stage.camera.position, focus);
     this.clouds?.update(dt, stage.camera.position);
     if (this.terrain.rootsReady) this.props.update(dt, stage.camera.position);
+    if (this.grass && this.terrain.rootsReady && this.weather.ready) {
+      const c = stage.camera.position;
+      this.weather.windAt(c.x, c.y, c.z, this.breeze, false);
+      this.grass.update(dt, c, { x: this.breeze[0], z: this.breeze[2] });
+    }
     this.traffic.group.visible = this.showTraffic;
     if (this.showTraffic) this.traffic.update(dt, stage.camera.position, player);
     if (this.showLift && this.weather.ready) {
@@ -165,6 +176,7 @@ export class World implements Ground {
     this.disposed = true;
     this.stage.scene.remove(this.terrain.group, this.props.group, this.traffic.group);
     this.props.dispose();
+    if (this.grass) { this.stage.scene.remove(this.grass.mesh); this.grass.dispose(); }
     this.traffic.dispose();
     if (this.lift) { this.stage.scene.remove(this.lift.mesh); this.lift.dispose(); }
     this.scenery.dispose();

@@ -45,6 +45,9 @@ export class Input {
   private lx = 0;
   private ly = 0;
   private pinch = 0;
+  private pinchId = -1;
+  private px = 0;
+  private py = 0;
   private tilt = 0;
   private tilt0: number | null = null;
   private padLaunch = false;
@@ -68,7 +71,7 @@ export class Input {
     this.keys.clear();
     this.touches.clear();
     this.launchButton = false;
-    this.lookId = -1;
+    this.lookId = this.pinchId = -1;
     this.steer = this.both = this.barKey = 0;
   }
 
@@ -98,6 +101,14 @@ export class Input {
         return;
       }
     }
+    if (this.lookId >= 0 && this.pinchId < 0) {
+      // a second finger in the middle zooms
+      this.pinchId = e.pointerId;
+      this.px = e.clientX; this.py = e.clientY;
+      this.pinch = 0;
+      this.capture(e);
+      return;
+    }
     if (this.lookId < 0) {
       this.lookId = e.pointerId;
       this.lx = e.clientX; this.ly = e.clientY;
@@ -110,6 +121,11 @@ export class Input {
   private readonly pmove = (e: PointerEvent) => {
     const t = this.touches.get(e.pointerId);
     if (t) { t.x = e.clientX; t.y = e.clientY; return; }
+    if (this.pinchId >= 0 && (e.pointerId === this.lookId || e.pointerId === this.pinchId)) {
+      if (e.pointerId === this.lookId) { this.lx = e.clientX; this.ly = e.clientY; } else { this.px = e.clientX; this.py = e.clientY; }
+      this.setPinch(Math.hypot(this.lx - this.px, this.ly - this.py));
+      return;
+    }
     if (e.pointerId !== this.lookId) return;
     this.onLook(e.clientX - this.lx, e.clientY - this.ly);
     this.lx = e.clientX; this.ly = e.clientY;
@@ -117,6 +133,7 @@ export class Input {
   private readonly pup = (e: PointerEvent) => {
     this.touches.delete(e.pointerId);
     if (e.pointerId === this.lookId) this.lookId = -1;
+    if (this.lookId < 0 || e.pointerId === this.pinchId) this.pinchId = -1;
   };
 
   /** Ask for motion access (iOS needs a tap for this) and start using tilt for weight shift. */
@@ -227,7 +244,7 @@ export class Input {
     return o;
   }
 
-  setPinch(v: number) {
+  private setPinch(v: number) {
     if (this.pinch > 0 && v > 0) this.onZoom((this.pinch - v) * 3);
     this.pinch = v;
   }
