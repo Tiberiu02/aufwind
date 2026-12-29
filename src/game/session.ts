@@ -417,10 +417,12 @@ export class Session {
     if (this.phase === 'runout') {
       this.still = this.runSpeed < 0.35 && !go ? this.still + dt : 0;
       if (this.still > 2.2) {
-        if (this.flightTime < 2) {
-          // never really left: lay the wing out again
+        const near = Math.hypot(f.x - this.launchPos.x, f.z - this.launchPos.z) < 160 && f.y > this.launchAlt - 40;
+        if (this.flightTime < 2 || (this.flightTime < 25 && near)) {
+          // never really left: lay the wing out again and try once more
           this.enter('ready');
           this.runSpeed = 0;
+          this.flightTime = 0;
         } else {
           this.enter('landed');
           this.onEvent('landed');

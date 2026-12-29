@@ -50,9 +50,10 @@ export class Labels {
 
   /**
    * @param clear world position and radius in metres that names must not cover (the glider)
+   * @param covered parts of the window where names must not go: left, top, right, bottom
    * @param left pixels at the left edge that are covered by panels, `right` likewise
    */
-  update(dt: number, cam: THREE.PerspectiveCamera, clear?: { x: number; y: number; z: number; r: number }, left = 0, right = 0) {
+  update(dt: number, cam: THREE.PerspectiveCamera, clear?: { x: number; y: number; z: number; r: number }, left = 0, right = 0, covered: [number, number, number, number][] = []) {
     const { canvas: c, g, world } = this;
     const pr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
     if (c.width !== Math.round(W * pr) || c.height !== Math.round(H * pr)) { c.width = Math.round(W * pr); c.height = Math.round(H * pr); }
@@ -85,7 +86,7 @@ export class Labels {
       if (i.alpha > 0.03) shown.push({ i, sx, sy, d, score: i.weight * 9000 + (i.peak ? i.y * 3 : 0) - d * 0.4 });
     }
     shown.sort((a, b) => b.score - a.score);
-    const boxes: [number, number, number, number][] = [];
+    const boxes: [number, number, number, number][] = covered.slice();
     if (clear) {
       this.v.set(clear.x, clear.y, clear.z);
       const depth = -this.v.applyMatrix4(cam.matrixWorldInverse).z;
@@ -99,7 +100,10 @@ export class Labels {
     let n = 0;
     for (const s of shown) {
       if (n >= max) break;
-      const t = this.text(s.i, size), w = t.w, lift = s.i.peak ? 26 : 16, y = s.sy - lift, hh = s.i.sub ? size * 2.4 : size * 1.4;
+      const t = this.text(s.i, size), w = t.w, lift = s.i.peak ? 26 : 16, hh = s.i.sub ? size * 2.4 : size * 1.4;
+      let y = s.sy - lift;
+      // Under the instrument at the top the name moves closer to its peak, if there is room.
+      for (const q of covered) if (q[1] < H * 0.3 && s.sx - w / 2 < q[2] && s.sx + w / 2 > q[0] && y - hh < q[3] + 2 && s.sy - 6 > q[3] + 2 + hh) y = Math.max(y, q[3] + 3 + hh);
       const b: [number, number, number, number] = [s.sx - w / 2, y - hh, s.sx + w / 2, y + 4];
       if (b[1] < 4 || (left && b[0] < left + 6) || (right && b[2] > W - right - 6) || boxes.some((q) => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1])) continue;
       boxes.push(b);

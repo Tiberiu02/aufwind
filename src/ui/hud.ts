@@ -130,6 +130,19 @@ export class Hud {
     this.root.hidden = true;
   }
 
+  private rects: [number, number, number, number][] = [];
+  private rectsAt = -1e9;
+  /** Where instrument, map and buttons cover the view: left, top, right, bottom. */
+  covers(): [number, number, number, number][] {
+    if (this.root.hidden) return [];
+    const now = performance.now();
+    if (now - this.rectsAt > 400) {
+      this.rectsAt = now;
+      this.rects = [...this.root.querySelectorAll<HTMLElement>('.lcd, .minimap, .tool, .notice.show')].filter((e) => !e.closest('.bigmap') && e.style.visibility !== 'hidden').map((e) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom] as [number, number, number, number]; }).filter((b) => b[2] - b[0] > 4);
+    }
+    return this.rects;
+  }
+
   setMuted(m: boolean) {
     this.soundBtn.replaceChildren(svg(m ? ICON.mute : ICON.sound));
   }

@@ -52,6 +52,20 @@ describe('launching', () => {
   });
 });
 
+describe('a hop that comes down at the launch again', () => {
+  // A short bump throws the pilot into the air, then the ground goes on level.
+  const bump = ground((d) => (d < 14 ? 100 : 100 - Math.min(3, (d - 14) * 0.5)));
+  it('lays the wing out again instead of ending the flight', () => {
+    const s = new Session(WINGS[1], air(4), bump, geo, { lat: 46.7, lon: 7.8, heading: 0 }, { lat: 46.72, lon: 7.8 });
+    s.assist = true;
+    let flew = false;
+    for (let i = 0; i < 60 * 40; i++) { flew ||= s.phase === 'fly'; s.update(1 / 60, { ...hands, launch: !flew }); if (flew && s.phase === 'ready') break; }
+    expect(flew).toBe(true);
+    expect(s.phase).toBe('ready');
+    expect(s.flightTime).toBe(0);
+  });
+});
+
 describe('landing', () => {
   const flat = ground(() => 500);
   const approach = (flareAt: number) => {

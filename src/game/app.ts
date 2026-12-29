@@ -397,7 +397,7 @@ export class App {
     stage.render(this.time);
     const p = s?.g.pos;
     const edge = mode !== 'menu' ? { left: 0, right: 0 } : innerWidth < 760 ? { left: innerWidth, right: 0 } : this.menu.covered();
-    this.labels.update(dt, stage.camera, p && this.rig.mode !== 'pilot' ? s!.phase === 'fly' ? { x: p[0], y: p[1] + 2.6, z: p[2], r: 5.4 } : { x: p[0], y: p[1], z: p[2], r: 1.6 } : undefined, edge.left, edge.right);
+    this.labels.update(dt, stage.camera, p && this.rig.mode !== 'pilot' ? s!.phase === 'fly' ? { x: p[0], y: p[1] + 2.6, z: p[2], r: 5.4 } : { x: p[0], y: p[1], z: p[2], r: 1.6 } : undefined, edge.left, edge.right, mode === 'menu' ? [] : this.hud.covers());
     if (this.frames === 3) stage.canvas.classList.add('lit');
   }
 
