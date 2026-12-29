@@ -15,6 +15,7 @@ interface Item {
   alpha: number;
   seen: boolean;
   check: number;
+  text?: { key: number; img: HTMLCanvasElement; w: number; scale: number };
 }
 
 export class Labels {
@@ -95,29 +96,37 @@ export class Labels {
       }
     }
     const small = W < 700 || H < 420, size = small ? 11 : 13, max = small ? 9 : 16;
-    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
     let n = 0;
     for (const s of shown) {
       if (n >= max) break;
-      g.font = `700 ${size}px "Istok Web", sans-serif`;
-      const w = Math.max(g.measureText(s.i.name).width, 30) + 12, lift = s.i.peak ? 26 : 16, y = s.sy - lift, hh = s.i.sub ? size * 2.4 : size * 1.4;
+      const t = this.text(s.i, size), w = t.w, lift = s.i.peak ? 26 : 16, y = s.sy - lift, hh = s.i.sub ? size * 2.4 : size * 1.4;
       const b: [number, number, number, number] = [s.sx - w / 2, y - hh, s.sx + w / 2, y + 4];
       if (b[1] < 4 || (left && b[0] < left + 6) || (right && b[2] > W - right - 6) || boxes.some((q) => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1])) continue;
       boxes.push(b);
       n++;
-      const a = s.i.alpha * clamp01(1.25 - s.d / (s.i.peak ? 60000 : 16000)) ;
-      g.globalAlpha = a;
+      g.globalAlpha = s.i.alpha * clamp01(1.25 - s.d / (s.i.peak ? 60000 : 16000));
       g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 1;
       g.beginPath(); g.moveTo(s.sx, y + 4); g.lineTo(s.sx, s.sy - 2); g.stroke();
-      g.lineWidth = 3; g.strokeStyle = 'rgba(8,20,34,.55)'; g.fillStyle = '#fff';
-      const ny = s.i.sub ? y - size * 1.05 : y;
-      g.strokeText(s.i.name, s.sx, ny); g.fillText(s.i.name, s.sx, ny);
-      if (s.i.sub) {
-        g.font = `400 ${size - 1}px "Istok Web", sans-serif`;
-        g.strokeText(s.i.sub, s.sx, y); g.fillText(s.i.sub, s.sx, y);
-      }
+      g.drawImage(t.img, s.sx - t.img.width / t.scale / 2, y + 6 - t.img.height / t.scale, t.img.width / t.scale, t.img.height / t.scale);
     }
     g.globalAlpha = 1;
+  }
+
+  /** Name and height as a small picture, drawn once: writing text is slow, and it never changes. */
+  private text(i: Item, size: number) {
+    const scale = Math.min(2, devicePixelRatio || 1), key = size * 10 + scale + (document.fonts?.check('700 13px "Istok Web"') ? 0.5 : 0);
+    if (i.text?.key === key) return i.text;
+    const img = document.createElement('canvas'), g = img.getContext('2d')!, bold = `700 ${size}px "Istok Web", sans-serif`, thin = `400 ${size - 1}px "Istok Web", sans-serif`;
+    g.font = bold;
+    const w = Math.max(g.measureText(i.name).width, 30) + 12, h = (i.sub ? size * 2.4 : size * 1.4) + 6;
+    img.width = Math.ceil(w * scale); img.height = Math.ceil(h * scale);
+    g.scale(scale, scale);
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    g.lineWidth = 3; g.strokeStyle = 'rgba(8,20,34,.55)'; g.fillStyle = '#fff';
+    const base = h - 6, up = i.sub ? base - size * 1.05 : base;
+    g.font = bold; g.strokeText(i.name, w / 2, up); g.fillText(i.name, w / 2, up);
+    if (i.sub) { g.font = thin; g.strokeText(i.sub, w / 2, base); g.fillText(i.sub, w / 2, base); }
+    return (i.text = { key, img, w, scale });
   }
 
   /** March from the camera to the label and see whether the ground is in between. */

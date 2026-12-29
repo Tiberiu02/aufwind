@@ -188,6 +188,7 @@ class Ring {
   private readonly aT: Uint8Array;
   private readonly at: Int32Array;
   private stale = 0;
+  private row = -1;
   private full = false;
   private readonly rgb: [number, number, number] = [0, 0, 0];
 
@@ -204,8 +205,32 @@ class Ring {
     this.mesh.visible = false;
   }
 
+  /** One plant: where it stands in its cell, how tall it is and what colour the ground has there. */
+  private plant(a: number, b: number, i: number, j: number) {
+    const { terrain: T, at, aP, aT, rgb } = this, { n, cell, height } = this.s, m = this.mesh.position, k = b * n + a;
+    at[k * 2] = i; at[k * 2 + 1] = j;
+    const h1 = hash2(i, j, 1), h2 = hash2(i, j, 2), h3 = hash2(i, j, 3);
+    const x = (i + h1) * cell, z = (j + h2) * cell, o = k * 4;
+    let size = 0;
+    if (T.colorAt(x, z, rgb)) {
+      const [r, g, bl] = rgb, l = 0.3 * r + 0.59 * g + 0.11 * bl;
+      // Meadow is greener than it is blue; roads, rock, snow, water and sand are not.
+      const green = smoothstep(1.04, 1.2, g / Math.max(1, bl)) * smoothstep(0.86, 0.97, g / Math.max(1, r)) * smoothstep(34, 52, l) * (1 - smoothstep(175, 205, l));
+      const short = smoothstep(60, 130, Math.hypot(x - this.mown.x, z - this.mown.z));
+      size = green > 0.2 ? clamp(green, 0, 1) * (0.11 + (0.12 + 0.3 * h3 * h3) * short) : 0;
+      if (size && this.wet(x, z)) size = 0; // green lakes are not meadows
+      if (size) size = height(size);
+      aT[o] = r; aT[o + 1] = g; aT[o + 2] = bl;
+    }
+    aT[o + 3] = Math.floor(hash2(i, j, 4) * 255);
+    aP[o] = x - m.x; aP[o + 1] = size ? T.heightAt(x, z) - m.y - 0.02 - cell * 0.02 : 0; aP[o + 2] = z - m.z; aP[o + 3] = size;
+  }
+
+  private ci = 0;
+  private cj = 0;
+
   update(dt: number, cam: THREE.Vector3, up: number, res: number) {
-    const { terrain: T, at, aP, aT, rgb } = this, { n, cell, ceiling, height } = this.s;
+    const { at, aP } = this, { n, cell, ceiling } = this.s;
     this.mesh.visible = up < ceiling && res < 2.4;
     if (!this.mesh.visible) return;
     const m = this.mesh.position;
@@ -215,36 +240,30 @@ class Ring {
       aP.fill(0);
       this.full = false;
     }
+    const ci = Math.floor(cam.x / cell), cj = Math.floor(cam.z / cell), half = n >> 1, di = ci - this.ci, dj = cj - this.cj;
+    const mod = (v: number) => ((v % n) + n) % n;
+    // the grid cell with these remainders that is closest to the camera
+    const iOf = (a: number) => ci - half + mod(a - ci + half), jOf = (b: number) => cj - half + mod(b - cj + half);
+    let changed = false;
     // Finer terrain may arrive under grass that is already there.
     this.stale += dt;
-    const row = Math.floor(this.stale * (this.full ? 60 : 240)) % n;
-    const ci = Math.floor(cam.x / cell), cj = Math.floor(cam.z / cell), half = n >> 1;
-    let left = 2600, changed = false;
-    for (let b = 0; b < n && left > 0; b++) for (let a = 0; a < n; a++) {
-      // the grid cell with these remainders that is closest to the camera
-      const i = ci - half + ((((a - ci + half) % n) + n) % n), j = cj - half + ((((b - cj + half) % n) + n) % n), k = b * n + a;
-      if (at[k * 2] === i && at[k * 2 + 1] === j && b !== row) continue;
-      if (left-- <= 0) break;
-      at[k * 2] = i; at[k * 2 + 1] = j;
-      changed = true;
-      const h1 = hash2(i, j, 1), h2 = hash2(i, j, 2), h3 = hash2(i, j, 3);
-      const x = (i + h1) * cell, z = (j + h2) * cell, o = k * 4;
-      let size = 0;
-      if (T.colorAt(x, z, rgb)) {
-        const [r, g, bl] = rgb, l = 0.3 * r + 0.59 * g + 0.11 * bl;
-        // Meadow is greener than it is blue; roads, rock, snow, water and sand are not.
-        const green = smoothstep(1.04, 1.2, g / Math.max(1, bl)) * smoothstep(0.86, 0.97, g / Math.max(1, r)) * smoothstep(34, 52, l) * (1 - smoothstep(175, 205, l));
-        const short = smoothstep(60, 130, Math.hypot(x - this.mown.x, z - this.mown.z));
-        size = green > 0.2 ? clamp(green, 0, 1) * (0.11 + (0.12 + 0.3 * h3 * h3) * short) : 0;
-        if (size && this.wet(x, z)) size = 0; // green lakes are not meadows
-        if (size) size = height(size);
-        aT[o] = r; aT[o + 1] = g; aT[o + 2] = bl;
-      }
-      aT[o + 3] = Math.floor(hash2(i, j, 4) * 255);
-      aP[o] = x - m.x; aP[o + 1] = T.heightAt(x, z) - m.y - 0.02 - cell * 0.02; aP[o + 2] = z - m.z; aP[o + 3] = size;
+    const row = Math.floor(this.stale * (this.full ? 20 : 240)) % n;
+    if (row !== this.row) { this.row = row; const j = jOf(row); for (let a = 0; a < n; a++) this.plant(a, row, iOf(a), j); changed = true; }
+    if (this.full && Math.abs(di) < n && Math.abs(dj) < n) {
+      // only the edges that came into reach
+      for (let k = 0; k < Math.abs(di); k++) { const i = di > 0 ? ci - half + n - 1 - k : ci - half + k, a = mod(i); for (let b = 0; b < n; b++) this.plant(a, b, i, jOf(b)); changed = true; }
+      for (let k = 0; k < Math.abs(dj); k++) { const j = dj > 0 ? cj - half + n - 1 - k : cj - half + k, b = mod(j); for (let a = 0; a < n; a++) this.plant(a, b, iOf(a), j); changed = true; }
+    } else {
+      let left = 2600;
+      for (let b = 0; b < n && left > 0; b++) { const j = jOf(b); for (let a = 0; a < n && left > 0; a++) { const i = iOf(a), k = b * n + a; if (at[k * 2] === i && at[k * 2 + 1] === j) continue; left--; this.plant(a, b, i, j); changed = true; } }
+      this.full = left > 0;
     }
-    if (left > 0) this.full = true;
+    this.ci = ci; this.cj = cj;
     if (changed) this.mesh.geometry.attributes.aP.needsUpdate = this.mesh.geometry.attributes.aT.needsUpdate = true;
+  }
+
+  get settled() {
+    return this.full || !this.mesh.visible;
   }
 
   dispose() {
@@ -258,6 +277,7 @@ export class Grass {
   private readonly rings: Ring[] = [];
   private readonly breeze = { value: new THREE.Vector3() };
   private readonly leaf: THREE.Texture | null = null;
+  private turn = 0;
 
   constructor(private readonly terrain: Terrain, grade: [number, number, number], quality: 'low' | 'medium' | 'high' | 'ultra', mown: { x: number; z: number }, flowers: number, wet: (x: number, z: number) => boolean | undefined) {
     const [n, cell, blades] = quality === 'low' ? [46, 0.48, 8] : quality === 'medium' ? [70, 0.42, 10] : quality === 'high' ? [96, 0.38, 13] : [124, 0.36, 14];
@@ -278,7 +298,9 @@ export class Grass {
   /** @param wind horizontal wind near the ground, m/s */
   update(dt: number, cam: THREE.Vector3, wind: { x: number; z: number }) {
     const up = cam.y - this.terrain.heightAt(cam.x, cam.z), res = this.terrain.resolutionAt(cam.x, cam.z);
-    for (const r of this.rings) r.update(dt, cam, up, res);
+    // Once everything has grown the rings take turns: their edges are far enough away.
+    this.turn++;
+    this.rings.forEach((r, k) => { if (!r.settled || (this.turn + k) % 3 === 0) r.update(r.settled ? dt * 3 : dt, cam, up, res); });
     const u = this.breeze.value, s = Math.hypot(wind.x, wind.z), f = Math.min(0.75, s * 0.12) / Math.max(0.1, s);
     u.x = wind.x * f; u.y = wind.z * f;
   }
