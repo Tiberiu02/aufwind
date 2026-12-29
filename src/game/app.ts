@@ -12,7 +12,9 @@ import { Labels } from '../ui/labels';
 import { Menu, creditsPanel, pausePanel, reportPanel, settingsPanel } from '../ui/panels';
 import { Autopilot } from './autopilot';
 import { Judge, challengesFor, medalFor, raceLevels, type Challenge, type ChallengeId, type Medal } from './challenges';
+import { Ghost, GhostWriter } from './ghost';
 import { PhotoMode } from './photo';
+import { Recorder, Replay } from './replay';
 import { RingCourse } from './rings';
 import { CameraRig } from './camera';
 import { toIgc } from './igc';
@@ -24,7 +26,7 @@ import { Store, Units, type Settings } from './store';
 import { Task } from './task';
 import { World } from './world';
 
-type Mode = 'menu' | 'loading' | 'flying' | 'paused' | 'photo' | 'report';
+type Mode = 'menu' | 'loading' | 'flying' | 'paused' | 'photo' | 'report' | 'replay';
 
 export class App {
   readonly stage: Stage;
@@ -50,6 +52,12 @@ export class App {
   private ringMode = false;
   rings: RingCourse | null = null;
   photo: PhotoMode | null = null;
+  private photoFrom: Mode = 'flying';
+  private rec = new Recorder();
+  replay: Replay | null = null;
+  private ghost: Ghost | null = null;
+  private writer: GhostWriter | null = null;
+  private lastReport: (() => void) | null = null;
   private judge = new Judge();
   private challenges: Challenge[] = [];
   /** Medals won on this flight, for the report. */
@@ -91,6 +99,7 @@ export class App {
       settings: () => this.settings(),
       credits: () => creditsPanel(ui),
     });
+    addEventListener('pointermove', () => this.replay?.stir(), { passive: true });
     this.input.onLook = (x, y) => this.rig.look(x, y);
     this.input.onZoom = (d) => this.rig.scroll(d);
     this.input.onAction = (a) => this.act(a);
@@ -168,6 +177,10 @@ export class App {
     this.lesson = null;
     if (this.task) { this.stage.scene.remove(this.task.group); this.task.dispose(); this.task = null; }
     if (this.rings) { this.stage.scene.remove(this.rings.group); this.rings.dispose(); this.rings = null; }
+    this.ghost?.dispose();
+    this.ghost = this.writer = null;
+    this.replay?.root.remove();
+    this.replay = null;
     this.dialog?.close();
     this.dialog = null;
   }
@@ -213,6 +226,12 @@ export class App {
     if (this.race && !this.task) { this.task = new Task(this.world); this.stage.scene.add(this.task.group); }
     this.hud.begin(this.world);
     this.judge = new Judge();
+    this.rec = new Recorder();
+    if (this.task || this.rings) {
+      const w = this.world, o = { x: w.launch.x, y: w.site.launch.altitude, z: w.launch.z }, best = this.store.ghost(w.site.id, this.task ? 'race' : 'rings');
+      this.writer = new GhostWriter(o);
+      if (best) { this.ghost = new Ghost(best.path, o); this.stage.scene.add(this.ghost.mesh); }
+    }
     this.won = [];
     this.challenges = challengesFor(this.world.site);
     if (this.task) this.challenges.find((c) => c.id === 'race')!.levels = raceLevels(this.task.length);
@@ -238,6 +257,9 @@ export class App {
   /** The flight stands still, the camera is free. */
   private startPhoto() {
     if (!this.session || !this.view) return;
+    this.photoFrom = this.mode === 'replay' ? 'replay' : 'flying';
+    if (this.replay) { this.replay.playing = false; this.replay.root.hidden = true; }
+    if (this.ghost) this.ghost.mesh.visible = false;
     if (this.mode === 'flying') { this.input.enabled = false; this.input.release(); this.sound.suspend(); }
     this.dialog?.close();
     this.dialog = null;
@@ -253,6 +275,7 @@ export class App {
   private endPhoto() {
     this.photo?.dispose();
     this.photo = null;
+    if (this.photoFrom === 'replay' && this.replay) { this.mode = 'replay'; this.replay.root.hidden = false; this.replay.film.cut(); return; }
     this.hud.root.hidden = false;
     this.labels.enabled = this.store.settings.labels;
     for (const o of [this.rings, this.task]) if (o) o.group.visible = true;
@@ -292,6 +315,7 @@ export class App {
       const e = r.update(dt, s), n = r.rings.length;
       if (e === 'hit') { this.sound.event({ ring: r.chain - 1 }); navigator.vibrate?.(20); if (r.chain > 2) hud.feat(`${r.chain} in a row`); }
       else if (e === 'missed') { this.sound.event('missed'); hud.feat('Missed'); }
+      if (e && r.finished && this.writer && this.store.keepGhost(this.world.site.id, 'rings', s.flightTime, r.hits, this.writer.text)) this.writer = null;
       if (e && r.finished) hud.say(`${r.hits} of ${n} rings. Now land safely`, 5);
       if (r.next && s.phase === 'fly') { const d = Math.hypot(r.next.x - s.g.pos[0], r.next.z - s.g.pos[2]); hud.goal = { x: r.next.x, z: r.next.z, name: `ring ${r.index + 1}`, left: d }; }
     }
@@ -347,12 +371,44 @@ export class App {
     const slope = w.terrain.normalAt(s.g.pos[0], s.g.pos[2], 12);
     const steep = Math.acos(clamp(slope.y, 0, 1)) / DEG;
     const relaunch = s.phase === 'landed' && steep > 9 && steep < 38 ? () => this.relaunch(Math.atan2(slope.x, -slope.z)) : null;
-    this.dialog = reportPanel(this.ui, { session: s, world: w, broke, race: this.task?.finish ?? null, rings: this.rings?.ready ? [this.rings.hits, this.rings.rings.length] : null, won: this.won, low: this.judge.low, tricks: this.judge.points }, this.units, {
+    const data = { session: s, world: w, broke, race: this.task?.finish ?? null, rings: this.rings?.ready ? ([this.rings.hits, this.rings.rings.length] as [number, number]) : null, won: this.won, low: this.judge.low, tricks: this.judge.points };
+    const show = () => (this.dialog = reportPanel(this.ui, data, this.units, {
+      watch: this.rec.length > 8 ? () => this.watch() : null,
       again: () => { this.dialog = null; this.restart(); },
       menu: () => { this.dialog = null; this.leave(); },
       save: () => this.saveIgc(s),
       relaunch,
+    }));
+    this.lastReport = show;
+    show();
+  }
+
+  /** The flight once more, filmed. */
+  private watch() {
+    const s = this.session, v = this.view;
+    if (!s || !v) return;
+    this.dialog = null;
+    this.mode = 'replay';
+    this.labels.enabled = false;
+    for (const o of [this.rings, this.task]) if (o) o.group.visible = false;
+    if (this.ghost) this.ghost.mesh.visible = false;
+    v.setFirstPerson(false);
+    this.sound.start();
+    this.replay = new Replay(this.ui, this.rec, s, (x, z) => this.world.heightAt(x, z), (x, y, z) => this.world.obstacle(x, y, z, 1.5) !== null, {
+      view: (m) => { if (m !== 'film') this.rig.set(m); else v.setFirstPerson(false); },
+      photo: () => this.startPhoto(),
+      done: () => this.endReplay(),
     });
+  }
+
+  private endReplay() {
+    this.replay?.dispose();
+    this.replay = null;
+    this.mode = 'report';
+    this.labels.enabled = this.store.settings.labels;
+    this.view?.setFirstPerson(false);
+    this.rig.set('chase');
+    this.lastReport?.();
   }
 
   /** Top landing: lay the wing out where you stand and go again. */
@@ -406,6 +462,7 @@ export class App {
     if (a === 'mute') { this.sound.muted = !this.sound.muted; this.hud.setMuted(this.sound.muted); return; }
     if (a === 'labels') { s.labels = !s.labels; this.labels.enabled = s.labels; this.store.save(); return; }
     if (this.mode === 'photo') { if (a === 'photo' || a === 'pause') this.endPhoto(); return; }
+    if (this.mode === 'replay') { if (a === 'pause') this.endReplay(); else if (a === 'photo') this.startPhoto(); return; }
     if (a === 'photo' && (this.mode === 'flying' || this.mode === 'paused')) { this.startPhoto(); return; }
     if (this.mode === 'paused' && a === 'pause') { this.dialog?.close(); this.resume(); return; }
     if (this.mode !== 'flying') return;
@@ -467,11 +524,13 @@ export class App {
     } else if (mode === 'flying' && s) {
       s.settle();
       const steps = s.phase === 'fly' && s.agl > 60 ? this.warp : 1;
-      for (let i = 0; i < steps; i++) s.update(dt, inp);
+      for (let i = 0; i < steps; i++) { s.update(dt, inp); this.rec.update(dt, s); this.writer?.update(s.flightTime, s); }
+      this.ghost?.update(s.flightTime, s.g.pos[0], s.g.pos[2]);
       if (this.lesson) this.hud.hint(this.lesson.update(dt, s));
       const t = this.task, hit = t?.update(s);
       if (t && hit) {
         this.sound.event('goal');
+        if (t.finish !== null && this.writer) { this.store.keepGhost(this.world.site.id, 'race', t.finish, 0, this.writer.text); this.writer = null; }
         this.hud.say(t.finish !== null ? `Goal! ${duration(t.finish)}. Now land safely` : `${hit[0].toUpperCase()}${hit.slice(1)} reached. Next: ${t.next.name}`, 4);
       }
       this.hud.goal = t && t.finish === null ? { ...t.next, left: t.remaining(s.g.pos[0], s.g.pos[2]) } : null;
@@ -487,8 +546,10 @@ export class App {
       const v = this.view, g = s.g;
       const pose = s.phase === 'fly' ? (s.agl < 9 && s.flightTime > 6 ? 'stand' : s.flightTime < 1.6 ? 'run' : 'fly') : s.phase === 'crashed' || s.phase === 'tree' ? 'fallen' : s.runSpeed > 0.3 ? 'run' : 'stand';
       const still = mode === 'paused' || mode === 'photo';
+      if (mode === 'replay' && this.replay) this.replay.update(dt);
       if (!still) v.update(this.time, dt, pose, s.runSpeed, s.rough, s.canopyPitch, s.inflation, s.footY);
-      if (this.photo) this.photo.apply(dt); else this.rig.update(still ? 0 : dt, s, v);
+      const film = mode === 'replay' && this.replay?.view === 'film' ? this.replay : null;
+      if (this.photo) this.photo.apply(dt); else if (film) film.film.update(dt, film.t, film.speed, s, stage.camera); else this.rig.update(still ? 0 : dt, s, v);
       if (mode === 'menu') this.shiftView(dt);
       stage.camera.updateMatrixWorld();
       const here = { x: g.pos[0], y: g.pos[1], z: g.pos[2] };

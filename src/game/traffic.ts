@@ -209,7 +209,7 @@ class Builder {
 }
 
 /** A complete glider in one light mesh. White cloth takes the instance colour. Origin at the pilot. */
-function gliderGeometry() {
+export function gliderGeometry() {
   const b = new Builder(), A = 0.98, R = 5.9, TOP = 7.5, N = 22;
   const point = (s: number, c: number, up: number): V3 => {
     const ch = 2.85 * Math.sqrt(Math.max(0.02, 1 - 0.93 * Math.abs(s) ** 2.4)), a = s * A;

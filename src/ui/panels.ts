@@ -309,7 +309,7 @@ export interface Report {
   tricks: number;
 }
 
-export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks: { again(): void; menu(): void; save(): void; relaunch: (() => void) | null }) {
+export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks: { again(): void; watch: (() => void) | null; menu(): void; save(): void; relaunch: (() => void) | null }) {
   const { session: s, world } = r, st = s.stats, u = units;
   let title: string, text: string;
   const spot = st.toTarget, kmh = `${u.speed(st.touchGs)} ${u.speedUnit}`, vs = `${st.touchVs.toFixed(1)} m/s`;
@@ -355,6 +355,7 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
     h('div', { class: 'plots' }, map, baro),
     h('footer', {},
       h('button', { class: 'go', onclick: () => { d.close(); hooks.again(); } }, 'Fly again'),
+      hooks.watch ? h('button', { class: 'plain', onclick: () => { d.close(); hooks.watch!(); } }, 'Watch the flight') : null,
       hooks.relaunch ? h('button', { class: 'plain', onclick: () => { d.close(); hooks.relaunch!(); } }, 'Take off from here') : null,
       h('button', { class: 'plain', onclick: () => { d.close(); hooks.menu(); } }, 'Choose another site'),
       s.track.length > 5 ? h('button', { class: 'plain', onclick: () => hooks.save() }, 'Save track (IGC)') : null));

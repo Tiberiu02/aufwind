@@ -345,3 +345,12 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
 .photo.bare .panel { display: none; }
 .photo.bare .show, .photo.bare .out { display: grid; opacity: .55; }
 @media (max-width: 720px) { .photo .panel { grid-template-columns: 1fr; padding: 10px 14px; } }
+
+/* ---- replay */
+.replay { position: absolute; inset: 0; pointer-events: none; }
+.replay .panel { position: absolute; left: 50%; bottom: calc(18px + var(--safe-b)); transform: translateX(-50%); width: min(1040px, calc(100% - 28px)); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; background: var(--plate); color: var(--ink); border-radius: 3px; box-shadow: var(--shadow); padding: 9px 14px; pointer-events: auto; transition: opacity .4s; }
+.replay .tool { box-shadow: none; }
+.replay input { flex: 1 1 200px; }
+.replay output { font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.replay.quiet .panel { opacity: 0; }
+.replay.quiet .panel:focus-within { opacity: 1; }
