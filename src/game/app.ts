@@ -10,6 +10,8 @@ import { Hud } from '../ui/hud';
 import { Labels } from '../ui/labels';
 import { Menu, creditsPanel, pausePanel, reportPanel, settingsPanel } from '../ui/panels';
 import { Autopilot } from './autopilot';
+import { Judge, challengesFor, medalFor, raceLevels, type Challenge, type ChallengeId, type Medal } from './challenges';
+import { RingCourse } from './rings';
 import { CameraRig } from './camera';
 import { toIgc } from './igc';
 import { Input, type Action } from './input';
@@ -43,6 +45,13 @@ export class App {
   private lesson: Lesson | null = null;
   private lessonMode = false;
   private race = false;
+  private ringMode = false;
+  rings: RingCourse | null = null;
+  private judge = new Judge();
+  private challenges: Challenge[] = [];
+  /** Medals won on this flight, for the report. */
+  private won: { challenge: Challenge; medal: Medal; value: number }[] = [];
+  private readonly held = new Map<ChallengeId, Medal>();
   task: Task | null = null;
   private warp = 1;
   private last = performance.now();
@@ -75,7 +84,7 @@ export class App {
     this.menu = new Menu(ui, this.store, this.units, {
       select: (site) => this.open(site),
       weather: (c) => void this.world.setConditions(c).then(() => this.demo()),
-      fly: (mode) => this.fly(mode === 'lesson', mode === 'race'),
+      fly: (mode) => this.fly(mode === 'lesson', mode === 'race', mode === 'rings'),
       settings: () => this.settings(),
       credits: () => creditsPanel(ui),
     });
@@ -155,6 +164,7 @@ export class App {
     this.auto = null;
     this.lesson = null;
     if (this.task) { this.stage.scene.remove(this.task.group); this.task.dispose(); this.task = null; }
+    if (this.rings) { this.stage.scene.remove(this.rings.group); this.rings.dispose(); this.rings = null; }
     this.dialog?.close();
     this.dialog = null;
   }
@@ -177,8 +187,9 @@ export class App {
 
   // ------------------------------------------------------------------ flow
 
-  fly(lesson: boolean, race = false) {
+  fly(lesson: boolean, race = false, rings = false) {
     this.race = race;
+    this.ringMode = rings;
     this.sound.start();
     this.lessonMode = lesson;
     this.menu.setStatus('Laying out the wing');
@@ -186,6 +197,7 @@ export class App {
     this.loadingSince = performance.now();
     this.warp = 1;
     this.newFlight(false);
+    if (rings) { this.rings = new RingCourse(this.world); this.stage.scene.add(this.rings.group); this.rings.group.visible = false; }
     this.rig.zoom = 1;
     this.input.release();
     if (this.input.touchMode) void document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
@@ -197,6 +209,13 @@ export class App {
     this.menu.show(false);
     if (this.race && !this.task) { this.task = new Task(this.world); this.stage.scene.add(this.task.group); }
     this.hud.begin(this.world);
+    this.judge = new Judge();
+    this.won = [];
+    this.challenges = challengesFor(this.world.site);
+    if (this.task) this.challenges.find((c) => c.id === 'race')!.levels = raceLevels(this.task.length);
+    this.held.clear();
+    for (const [id, w] of Object.entries(this.store.medals(this.world.site.id))) this.held.set(id as ChallengeId, w.medal);
+    if (this.rings) { this.rings.group.visible = true; if (this.rings.failed || !this.rings.rings.length) this.hud.say('No room for a ring course here today. Enjoy the flight', 5); }
     this.input.enabled = true;
     this.input.recentreTilt();
     this.lesson = new Lesson(this.lessonMode, !this.store.settings.taught, !!this.world.site.coastal, () => this.input.touchMode, (v) => `${this.units.speed(v)} ${this.units.speedUnit}`);
@@ -222,7 +241,7 @@ export class App {
   }
 
   restart() {
-    this.fly(this.lessonMode && !this.store.settings.taught, this.race);
+    this.fly(this.lessonMode && !this.store.settings.taught, this.race, this.ringMode);
   }
 
   leave() {
@@ -237,6 +256,48 @@ export class App {
     this.profileTimer = 0;
   }
 
+  /** Challenges: what the flight has brought so far, and what comes next. */
+  private compete(dt: number, s: Session) {
+    const { judge, hud, units: u, rings: r } = this;
+    const feat = judge.update(dt, s);
+    if (feat) { hud.feat(feat.name, `${feat.chain > 1 ? `${feat.chain} in a row, ` : ''}+${feat.points}`); this.sound.event('trick'); }
+    if (r?.ready) {
+      const e = r.update(dt, s), n = r.rings.length;
+      if (e === 'hit') { this.sound.event({ ring: r.chain - 1 }); navigator.vibrate?.(20); if (r.chain > 2) hud.feat(`${r.chain} in a row`); }
+      else if (e === 'missed') { this.sound.event('missed'); hud.feat('Missed'); }
+      if (e && r.finished) hud.say(`${r.hits} of ${n} rings. Now land safely`, 5);
+      if (r.next && s.phase === 'fly') { const d = Math.hypot(r.next.x - s.g.pos[0], r.next.z - s.g.pos[2]); hud.goal = { x: r.next.x, z: r.next.z, name: `ring ${r.index + 1}`, left: d }; }
+    }
+    const race = this.task;
+    if (r?.ready && !r.finished) hud.setScore(`${r.hits} of ${r.rings.length}`, r.index - r.hits ? `rings, ${r.index - r.hits} missed` : 'rings');
+    else if (race && race.finish === null && s.flightTime > 0) hud.setScore(duration(s.flightTime), `gold under ${duration(raceLevels(race.length)[2])}`);
+    else if (judge.pass > 20) hud.setScore(`${Math.round(judge.pass)} m`, 'low pass');
+    else if (judge.chain && judge.points) hud.setScore(`${judge.points}`, 'points for tricks');
+    else hud.setScore('');
+
+    const st = s.stats;
+    this.check('climb', st.gain, u.altText(st.gain));
+    this.check('low', judge.low, u.dist(judge.low));
+    this.check('tricks', judge.points, `${judge.points} points`);
+    if (r) this.check('rings', r.hits, `${r.hits} of ${r.rings.length}`);
+    if (race?.finish) this.check('race', race.finish, duration(race.finish));
+    if (s.phase === 'landed') this.check('spot', st.toTarget, `${st.toTarget.toFixed(1)} m from the middle`);
+  }
+
+  private check(id: ChallengeId, value: number, text: string) {
+    const c = this.challenges.find((x) => x.id === id);
+    if (!c) return;
+    const m = medalFor(c, value);
+    if (m <= (this.held.get(id) ?? 0)) return;
+    this.held.set(id, m);
+    this.store.win(this.world.site.id, id, value, m, !!c.less);
+    const had = this.won.find((w) => w.challenge.id === id);
+    if (had) { had.medal = m; had.value = value; } else this.won.push({ challenge: c, medal: m, value });
+    this.hud.medal(m, c.name, text);
+    this.sound.event('medal');
+    navigator.vibrate?.([30, 40, 60]);
+  }
+
   private report() {
     const s = this.session!, st = s.stats, w = this.world;
     this.mode = 'report';
@@ -247,10 +308,19 @@ export class App {
     this.store.save();
     const broke = st.duration > 5 ? this.store.record(w.site.id, { duration: st.duration, gain: st.gain, distance: st.distance, spot: s.phase === 'landed' ? st.toTarget : null, race: this.task?.finish ?? null }) : [];
     if (broke.length) this.sound.event('goal');
+    if (!this.lessonMode && st.duration > 5) {
+      // best results count even without a new medal
+      const keep = (id: ChallengeId, v: number | null | undefined) => { const c = this.challenges.find((x) => x.id === id); if (c && v !== null && v !== undefined && (c.less || v > 0)) this.store.win(w.site.id, id, v, medalFor(c, v), !!c.less); };
+      keep('climb', st.gain); keep('low', this.judge.low); keep('tricks', this.judge.points);
+      keep('rings', this.rings?.hits); keep('race', this.task?.finish);
+      if (s.phase === 'landed') keep('spot', st.toTarget);
+      const now: Partial<Record<ChallengeId, number>> = { climb: st.gain, low: this.judge.low, tricks: this.judge.points, rings: this.rings?.hits };
+      for (const x of this.won) x.value = now[x.challenge.id] ?? x.value;
+    }
     const slope = w.terrain.normalAt(s.g.pos[0], s.g.pos[2], 12);
     const steep = Math.acos(clamp(slope.y, 0, 1)) / DEG;
     const relaunch = s.phase === 'landed' && steep > 9 && steep < 38 ? () => this.relaunch(Math.atan2(slope.x, -slope.z)) : null;
-    this.dialog = reportPanel(this.ui, { session: s, world: w, broke, race: this.task?.finish ?? null }, this.units, {
+    this.dialog = reportPanel(this.ui, { session: s, world: w, broke, race: this.task?.finish ?? null, rings: this.rings?.ready ? [this.rings.hits, this.rings.rings.length] : null, won: this.won, low: this.judge.low, tricks: this.judge.points }, this.units, {
       again: () => { this.dialog = null; this.restart(); },
       menu: () => { this.dialog = null; this.leave(); },
       save: () => this.saveIgc(s),
@@ -364,7 +434,7 @@ export class App {
     } else if (mode === 'loading' && s) {
       s.settle();
       const res = world.terrain.resolutionAt(world.launch.x, world.launch.z), wait = performance.now() - this.loadingSince;
-      if (world.ready && (res < 0.9 || (wait > 5000 && res < 4) || wait > 12000)) this.begin();
+      if (world.ready && (!this.rings || this.rings.ready || this.rings.failed) && (res < 0.9 || (wait > 5000 && res < 4) || wait > 12000)) this.begin();
     } else if (mode === 'flying' && s) {
       s.settle();
       const steps = s.phase === 'fly' && s.agl > 60 ? this.warp : 1;
@@ -376,6 +446,7 @@ export class App {
         this.hud.say(t.finish !== null ? `Goal! ${duration(t.finish)}. Now land safely` : `${hit[0].toUpperCase()}${hit.slice(1)} reached. Next: ${t.next.name}`, 4);
       }
       this.hud.goal = t && t.finish === null ? { ...t.next, left: t.remaining(s.g.pos[0], s.g.pos[2]) } : null;
+      if (!this.lessonMode) this.compete(dt, s);
       this.hud.update(dt, s, world);
       if (s.over) {
         this.reportDelay += dt;

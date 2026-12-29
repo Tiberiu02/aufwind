@@ -1,6 +1,7 @@
 /** Settings and the logbook, kept in the browser. */
 import type { QualityName } from '../render/stage';
 import type { CameraMode } from './camera';
+import type { ChallengeId, Medal } from './challenges';
 
 export interface Settings {
   quality: 'auto' | QualityName;
@@ -20,11 +21,13 @@ export interface Settings {
   site: string;
   traffic: boolean;
   taught: boolean;
+  /** The list of challenges in the menu is unfolded. */
+  challengesOpen: boolean;
 }
 
 const DEFAULTS: Settings = {
   quality: 'auto', rate: 'max', counter: false, volume: 0.8, vario: true, units: 'metric', relaxed: true, camera: 'chase', labels: true, lift: false, tilt: false,
-  wing: 'kite', site: 'interlaken', traffic: true, taught: false,
+  wing: 'kite', site: 'interlaken', traffic: true, taught: false, challengesOpen: true,
 };
 
 export interface Best {
@@ -37,6 +40,12 @@ export interface Best {
   spot: number | null;
   /** Best time around the turnpoints, s. */
   race: number | null;
+}
+
+/** Best result in a challenge and the medal it brought. */
+export interface Won {
+  best: number;
+  medal: Medal;
 }
 
 const read = <T>(key: string, fallback: T): T => {
@@ -54,6 +63,26 @@ const write = (key: string, v: unknown) => {
 export class Store {
   readonly settings: Settings = read('aufwind.settings', DEFAULTS);
   private readonly log: Record<string, Best> = read<Record<string, Best>>('aufwind.log', {});
+
+  private readonly won: Record<string, Partial<Record<ChallengeId, Won>>> = read('aufwind.medals', {});
+
+  medals(site: string): Partial<Record<ChallengeId, Won>> {
+    return this.won[site] ?? {};
+  }
+  /** Keeps a result if it is the best one so far; returns whether it brought a better medal. */
+  win(site: string, id: ChallengeId, value: number, medal: Medal, less: boolean): boolean {
+    const w = (this.won[site] ??= {}), old = w[id];
+    if (old && (less ? value >= old.best : value <= old.best) && medal <= old.medal) return false;
+    w[id] = { best: old ? (less ? Math.min(old.best, value) : Math.max(old.best, value)) : value, medal: Math.max(old?.medal ?? 0, medal) as Medal };
+    write('aufwind.medals', this.won);
+    return medal > (old?.medal ?? 0);
+  }
+  /** Number of bronze, silver and gold medals, each challenge counted with its best. */
+  get medalCount(): [number, number, number] {
+    const n: [number, number, number] = [0, 0, 0];
+    for (const s of Object.values(this.won)) for (const w of Object.values(s)) if (w.medal) n[w.medal - 1]++;
+    return n;
+  }
 
   save() {
     write('aufwind.settings', this.settings);

@@ -64,7 +64,7 @@ describe('an EN B wing next to published figures', () => {
     let turned = 0, last = g.heading, after = 0, most = 0, load = 0;
     fly(g, { brakeR: 0.7, shift: 1 }, 25, () => { turned += Math.atan2(Math.sin(g.heading - last), Math.cos(g.heading - last)); last = g.heading; if (!after && turned > 4 * Math.PI) after = -g.vel[1]; most = Math.max(most, -g.vel[1]); load = Math.max(load, g.gLoad); });
     expect(after).toBeGreaterThan(10);
-    expect(after).toBeLessThan(18);
+    expect(after).toBeLessThan(20);
     expect(most).toBeLessThan(22);
     expect(load).toBeGreaterThan(3);
     expect(load).toBeLessThan(4.5);

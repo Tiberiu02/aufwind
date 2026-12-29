@@ -6,6 +6,7 @@ import type { Input } from '../game/input';
 import type { Session } from '../game/session';
 import type { Store, Units } from '../game/store';
 import type { World } from '../game/world';
+import { MEDALS, type Medal } from '../game/challenges';
 import { ICON, compass, duration, h, svg } from './dom';
 import { MapView, type MapMarks } from './map';
 import { attribution } from '../world/sources';
@@ -36,6 +37,8 @@ export class Hud {
   private readonly barBtn: HTMLElement;
   private readonly earsBtn: HTMLElement;
   private readonly toggles: [HTMLElement, HTMLElement];
+  private readonly score: HTMLElement;
+  private readonly feats: HTMLElement;
   private readonly soundBtn: HTMLElement;
   private readonly attrib: HTMLElement;
   private map: MapView | null = null;
@@ -102,8 +105,10 @@ export class Hud {
     this.earsBtn = h('button', { class: 'barbtn', 'aria-label': 'Big ears', onclick: () => hooks.ears() }, svg(ICON.ears, 24), h('span', {}, 'Big ears'));
     const toggle = (side: 0 | 1) => h('div', { class: `brake b${side}` }, h('div', { class: 'cord' }), h('div', { class: 'grip' }, svg('<path d="M12 2v5"/><path d="M7 7h10l2 4v7a3 3 0 01-3 3H8a3 3 0 01-3-3v-7z" fill="currentColor" fill-opacity=".95"/><path d="M9 12h6v4a1 1 0 01-1 1h-4a1 1 0 01-1-1z" fill="#000" stroke="none"/>', 54, 'stroke-width="1.6"')));
     this.toggles = [toggle(0), toggle(1)];
+    this.score = h('div', { class: 'score', hidden: true });
+    this.feats = h('div', { class: 'feats', role: 'status' });
 
-    this.root = h('div', { class: 'hud', hidden: true }, ...this.toggles, lcd, this.notice, this.mapCanvas, tools, h('div', { class: 'pedals' }, this.earsBtn, this.barBtn, this.launchBtn), this.attrib = h('p', { class: 'attrib' }), this.bigMap);
+    this.root = h('div', { class: 'hud', hidden: true }, ...this.toggles, lcd, this.notice, this.mapCanvas, tools, h('div', { class: 'pedals' }, this.earsBtn, this.barBtn, this.launchBtn), this.attrib = h('p', { class: 'attrib' }), this.score, this.feats, this.bigMap);
     // A button that keeps the focus would react to the space bar, which is for running.
     this.root.addEventListener('click', () => (document.activeElement as HTMLElement | null)?.blur());
     parent.append(this.root);
@@ -116,7 +121,34 @@ export class Hud {
     this.barBtn.dataset.step = String(v);
   }
 
+  /** Standing in the challenge being flown: one big line and one small one; empty hides it. */
+  setScore(big: string, small = '') {
+    const key = big + '|' + small;
+    if (key === this.scoreKey) return;
+    this.scoreKey = key;
+    this.score.hidden = !big;
+    this.score.replaceChildren(h('b', {}, big), h('span', {}, small));
+  }
+  private scoreKey = '';
+
+  /** A line that pops up in the middle of the view and floats away. */
+  feat(text: string, extra = '') {
+    const e = h('p', {}, text, extra ? h('em', {}, extra) : null);
+    this.feats.append(e);
+    while (this.feats.children.length > 3) this.feats.firstElementChild!.remove();
+    setTimeout(() => e.remove(), 2400);
+  }
+
+  medal(m: Medal, name: string, result: string) {
+    const e = h('div', { class: 'won' }, h('i', { class: `medal m${m}` }), h('p', {}, h('b', {}, `${MEDALS[m]} for ${name}`), h('span', {}, result)));
+    this.root.append(e);
+    setTimeout(() => e.remove(), 5200);
+  }
+
   begin(world: World) {
+    this.setScore('');
+    this.feats.replaceChildren();
+    for (const e of this.root.querySelectorAll('.won')) e.remove();
     this.goal = null;
     this.map = new MapView(world.site, world.geo);
     this.attrib.textContent = attribution(world.site.imagery);

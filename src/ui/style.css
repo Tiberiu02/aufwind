@@ -292,3 +292,41 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; animation: none !important; }
 }
+
+/* ---- challenges */
+.medal { display: inline-block; flex: none; width: 26px; height: 26px; border-radius: 50%; border: 3px solid #b9c0bd; background: transparent; }
+.medal.m1 { border-color: #7d4a26; background: #b87443; }
+.medal.m2 { border-color: #7f8a91; background: #cdd5d9; }
+.medal.m3 { border-color: #a67a00; background: var(--sign); }
+.tasks { list-style: none; margin: 10px 0 4px; padding: 0; display: grid; gap: 2px; }
+.tasks li > * { width: 100%; display: grid; grid-template-columns: 26px 1fr auto; column-gap: 12px; align-items: center; text-align: left; padding: 7px 0; font-size: 15px; }
+.tasks .medal { grid-row: span 2; }
+.tasks .best { font-size: 14px; }
+.tasks small { grid-column: 2 / 4; font-size: 13px; line-height: 1.35; color: #4c5559; }
+.tasks button { position: relative; padding-right: 0; }
+.tasks li > button { grid-template-columns: 26px 1fr auto auto; }
+.tasks button em { grid-column: 4; grid-row: 1; font-style: normal; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; margin-left: 14px; }
+.tasks button .best { grid-column: 3; grid-row: 1; }
+.tasks button small { grid-column: 2 / 5; }
+.dots { grid-column: 2; grid-row: 2; display: flex; justify-content: flex-end; gap: 3px; }
+.dots:empty { display: none; }
+.face:has(.dots .medal) .al { grid-row: 1; }
+.dots i { width: 11px; height: 11px; border-width: 1.5px; }
+.title .count { display: flex; align-items: center; gap: 5px 12px; margin-top: 6px; font-size: 14px; }
+.title .count span { display: inline-flex; align-items: center; gap: 5px; }
+.title .count i { width: 15px; height: 15px; border-width: 2px; }
+.score { position: absolute; left: calc(16px + var(--safe-l)); top: calc(52px + var(--safe-t)); display: grid; background: var(--plate); color: var(--ink); padding: 8px 14px 7px; border-radius: 3px; box-shadow: var(--shadow); }
+.score b { font: 700 25px/1.05 'B612', 'Verdana', sans-serif; }
+.score span { font-size: 13px; line-height: 1.3; }
+.feats { position: absolute; left: 50%; top: 21%; transform: translateX(-50%); display: grid; justify-items: center; gap: 2px; pointer-events: none; }
+.feats p { margin: 0; color: #fff; font-size: 27px; font-weight: 700; line-height: 1.2; text-shadow: 0 2px 5px rgb(0 0 0 / .65); white-space: nowrap; animation: feat 2.4s ease-out both; }
+.feats em { font-style: normal; margin-left: 12px; color: var(--sign); }
+@keyframes feat { 0% { opacity: 0; transform: translateY(16px) scale(.85); } 10% { opacity: 1; transform: none; } 70% { opacity: 1; } 100% { opacity: 0; transform: translateY(-34px); } }
+.won { position: absolute; left: 50%; top: calc(84px + var(--safe-t)); display: flex; align-items: center; gap: 14px; background: var(--plate); color: var(--ink); padding: 12px 22px 11px 16px; border-radius: 3px; box-shadow: var(--shadow); transform: translateX(-50%); animation: won 5.2s ease-out both; pointer-events: none; }
+.won .medal { width: 42px; height: 42px; border-width: 5px; }
+.won p { margin: 0; display: grid; font-size: 15px; line-height: 1.3; }
+.won b { font-size: 19px; }
+@keyframes won { 0% { opacity: 0; transform: translate(-50%, -22px); } 6% { opacity: 1; transform: translate(-50%, 0); } 90% { opacity: 1; } 100% { opacity: 0; } }
+.wins { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 22px; }
+.wins small { color: #4c5559; font-size: 13px; }
+.wins li { display: flex; align-items: center; gap: 9px; font-size: 15px; }

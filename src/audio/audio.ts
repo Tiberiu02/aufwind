@@ -228,10 +228,14 @@ export class Sound {
     }
   }
 
-  event(e: 'inflate' | 'touchdown' | 'crash' | 'collapse' | 'reopen' | 'goal' | 'water') {
+  event(e: 'inflate' | 'touchdown' | 'crash' | 'collapse' | 'reopen' | 'goal' | 'water' | 'medal' | 'trick' | 'missed' | { ring: number }) {
     const c = this.ctx;
     if (!c || c.state !== 'running' || this.muted) return;
-    if (e === 'inflate') { this.burst(1.5, 420, 0.22, 'bandpass'); this.burst(0.5, 900, 0.14, 'bandpass', 0.9); }
+    if (typeof e === 'object') { const k = Math.min(14, e.ring), f = 523 * 2 ** ([0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 24, 26, 28, 31][k] / 12); this.tone(f, 0.12, 0.12, 0); this.tone(f * 1.5, 0.18, 0.06, 0.05); }
+    else if (e === 'medal') [392, 523, 659, 784, 1047].forEach((f, i) => { this.tone(f, 0.3, 0.1, i * 0.09); this.tone(f / 2, 0.3, 0.05, i * 0.09); });
+    else if (e === 'trick') { this.tone(880, 0.07, 0.07, 0); this.tone(1175, 0.12, 0.07, 0.06); }
+    else if (e === 'missed') { this.tone(294, 0.12, 0.08, 0); this.tone(220, 0.2, 0.08, 0.1); }
+    else if (e === 'inflate') { this.burst(1.5, 420, 0.22, 'bandpass'); this.burst(0.5, 900, 0.14, 'bandpass', 0.9); }
     else if (e === 'touchdown') { this.burst(0.16, 180, 0.6, 'lowpass'); this.burst(0.12, 1500, 0.1, 'bandpass'); }
     else if (e === 'crash') { this.burst(0.5, 140, 1, 'lowpass'); this.burst(0.7, 900, 0.3, 'bandpass', 0.05); }
     else if (e === 'collapse') { this.burst(0.35, 700, 0.5, 'bandpass'); this.burst(0.6, 1600, 0.16, 'bandpass', 0.08); }

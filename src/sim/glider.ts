@@ -45,7 +45,7 @@ export const TUNE = {
   yawLift: 0.7,
   yawDamp: 0.008,
   /** Yaw damping that grows with the turn rate; keeps medium turns from winding up. */
-  yawDamp2: 0.06,
+  yawDamp2: 0.054,
   rollDamp: 0.018,
   pitchDamp: 0,
   sweep: 0.62,
@@ -53,7 +53,7 @@ export const TUNE = {
   /** Weight shift loads that side's riser and changes the angle of attack there, degrees at full shift. */
   shiftBite: 0,
   /** Extra drag as the canopy deforms under load. */
-  loadDrag: 0.01,
+  loadDrag: 0.025,
   /**
    * Extra angle of attack per radian of flight-path deviation from the steady glide. A rigid
    * pendulum with this geometry has a slowly growing phugoid, which real wings do not show;
@@ -402,7 +402,8 @@ export class Glider {
 
   /** Move the controls towards the hands at the speed arms and hips can manage. */
   updateControls(input: GliderInput, dt: number) {
-    const lim = this.forgiving ? 0.86 : 1;
+    // Brakes pull harder the faster the wing flies; in a spiral no arm holds them deep.
+    const q = 0.5 * RHO_REF * this.airspeed * this.airspeed, lim = Math.min(this.forgiving ? 0.86 : 1, 1.15 * Math.pow(100 / Math.max(20, q), 0.8));
     this.brakeL = approach(this.brakeL, clamp01(input.brakeL) * lim, 3.4 * dt);
     this.brakeR = approach(this.brakeR, clamp01(input.brakeR) * lim, 3.4 * dt);
     this.shift = damp(this.shift, clamp(input.shift, -1, 1), 3.2, dt);

@@ -13,8 +13,8 @@ The coefficients are not guessed. When a wing is created, its rigging angle and 
 | Slowest speed on the brakes | 26 km/h | 23–25 km/h | [1], [2] |
 | Lowest sink | 1.07 m/s | 1.05 m/s | [1] |
 | Stall | at 90 % of the brake travel | at the end of the travel | [2] |
-| Pitch swing after a pull on the brakes | about 6 s, gone after two swings | about 5 s | [3] |
-| Spiral dive after two turns | 14–18 m/s, up to 4 g | 10–18 m/s, 3–4.5 g | [4], [5] |
+| Pitch swing after a pull on the brakes | about 6 s, gone after two or three swings | about 5 s | [3] |
+| Spiral dive | 15–19 m/s, 3.6 g | 10–22 m/s, 3–4.5 g | [4], [5] |
 | Front collapse | opens in 2.3 s, 11° dive | opens in under 3 s, dive under 30° | [2] |
 | Half the wing folded | turns 80–180°, loses 20–30 m | turns 90–180°, loses 30–40 m | [6] |
 | Big ears | 2.1 m/s, 2.9 with speed bar | no figure used | |

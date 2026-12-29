@@ -81,7 +81,7 @@ describe('behaviour in flight', () => {
   it('spirals down hard when a turn is held, then recovers', () => {
     const g = new Glider(wingById('kite'));
     g.reset(0, 3000, 0, 0);
-    settle(g, { ...input, brakeR: 0.65, shift: 1 }, 12);
+    settle(g, { ...input, brakeR: 0.65, shift: 1 }, 14);
     expect(g.vel[1]).toBeLessThan(-8);
     expect(g.gLoad).toBeGreaterThan(2);
     settle(g, input, 20);

@@ -1,5 +1,6 @@
 /** Signpost menu, site sheet, pause, settings and the flight report. */
 import { clamp } from '../core/math';
+import { MEDALS, challengesFor, type Challenge, type Medal } from '../game/challenges';
 import type { Session } from '../game/session';
 import { SITES, type Site } from '../game/sites';
 import type { Best, Settings, Store, Units } from '../game/store';
@@ -18,7 +19,7 @@ export const thermalWord = (t: number) => (t < 0.05 ? 'no thermals' : t < 0.45 ?
 export interface MenuHooks {
   select(site: Site): void;
   weather(c: Conditions): void;
-  fly(mode: 'free' | 'lesson' | 'race'): void;
+  fly(mode: 'free' | 'lesson' | 'race' | 'rings'): void;
   settings(): void;
   credits(): void;
 }
@@ -30,6 +31,7 @@ export class Menu {
   private readonly boards = new Map<string, HTMLElement>();
   private readonly sheet: HTMLElement;
   private readonly post: HTMLElement;
+  private readonly count: HTMLElement;
   private site: Site = SITES[0];
   private cond: Conditions = defaultConditions(SITES[0]);
   private profile: HTMLCanvasElement | null = null;
@@ -38,12 +40,12 @@ export class Menu {
   constructor(parent: HTMLElement, private readonly store: Store, private readonly units: Units, private readonly hooks: MenuHooks) {
     const board = (s: Site) => {
       const b = h('button', { class: `board l${s.level}`, 'data-id': s.id, onclick: () => { this.pick(s); this.root.classList.add('open'); } },
-        h('span', { class: 'face' }, h('span', { class: 'nm' }, s.name), h('span', { class: 'pl' }, s.swiss ? s.place : `${s.place}, ${s.country}`), h('span', { class: 'al' }, units.altText(s.launch.altitude))));
+        h('span', { class: 'face' }, h('span', { class: 'nm' }, s.name), h('span', { class: 'pl' }, s.swiss ? s.place : `${s.place}, ${s.country}`), h('span', { class: 'al' }, units.altText(s.launch.altitude)), h('span', { class: 'dots' })));
       this.boards.set(s.id, b);
       return b;
     };
     this.post = h('nav', { class: 'post', 'aria-label': 'Flying sites' },
-      h('div', { class: 'plate title' }, h('h1', {}, 'Aufwind'), h('p', {}, 'Paragliding over the real Alps, and beyond')),
+      h('div', { class: 'plate title' }, h('h1', {}, 'Aufwind'), h('p', {}, 'Paragliding over the real Alps, and beyond'), this.count = h('p', { class: 'count', hidden: true })),
       h('h2', { class: 'plate' }, 'Switzerland'), ...SITES.filter((s) => s.swiss).map(board),
       h('h2', { class: 'plate' }, 'Further afield'), ...SITES.filter((s) => !s.swiss).map(board),
       h('div', { class: 'plate legend' }, h('p', {}, h('i', { class: 'k l1' }), 'relaxed'), h('p', {}, h('i', { class: 'k l2' }), 'some experience'), h('p', {}, h('i', { class: 'k l3' }), 'demanding')));
@@ -78,6 +80,17 @@ export class Menu {
   covered() {
     if (innerWidth < 760) return { left: 0, right: 0 };
     return { left: this.post.getBoundingClientRect().right, right: innerWidth - this.sheet.getBoundingClientRect().left };
+  }
+
+  /** Medals on the signposts and all together. */
+  private medals() {
+    for (const [id, b] of this.boards) {
+      const got = Object.values(this.store.medals(id)).map((w) => w.medal).filter((m) => m > 0).sort((p, q) => q - p);
+      b.querySelector('.dots')!.replaceChildren(...got.map((m) => h('i', { class: `medal m${m}` })));
+    }
+    const n = this.store.medalCount;
+    this.count.hidden = !(n[0] + n[1] + n[2]);
+    this.count.replaceChildren(...[2, 1, 0].filter((k) => n[k]).map((k) => h('span', {}, h('i', { class: `medal m${k + 1}` }), `${n[k]} ${MEDALS[k + 1].toLowerCase()}`)));
   }
 
   private changed() {
@@ -138,6 +151,15 @@ export class Menu {
       if (b.spot !== null) records.push(`closest landing ${u.dist(b.spot)}`);
       if (b.race !== null) records.push(`best race ${duration(b.race)}`);
     }
+    const won = store.medals(s.id);
+    const tasks = h('ul', { class: 'tasks' }, ...challengesFor(s).map((t) => {
+      const w = won[t.id], next = (w?.medal ?? 0) as Medal, level = t.levels[Math.min(2, next)];
+      const goal = next === 3 ? 'Gold won' : t.id === 'race' ? 'Your time against gold shows while you fly' : `${MEDALS[next + 1]} ${t.less ? 'within' : 'from'} ${resultText(t, level, u)}`;
+      const inner = [h('i', { class: `medal m${next}`, title: next ? MEDALS[next] : 'No medal yet' }), h('b', {}, t.name), h('span', { class: 'best' }, w && (w.medal || !t.less) ? resultText(t, w.best, u) : ''), h('small', {}, `${t.how}. ${goal}.`)];
+      return h('li', {}, t.course ? h('button', { onclick: () => this.hooks.fly(t.id as 'rings' | 'race') }, ...inner, h('em', {}, 'Start')) : h('div', {}, ...inner));
+    }));
+    this.medals();
+    const got = Object.values(won).filter((w) => w.medal).length;
     this.status = h('p', { class: 'status' });
     this.sheet.replaceChildren(
       h('button', { class: 'tool back', 'aria-label': 'Back to the list', onclick: () => this.root.classList.remove('open') }, svg(ICON.back)),
@@ -146,6 +168,7 @@ export class Menu {
         h('p', { class: 'blurb' }, s.blurb),
         h('figure', {}, this.profile, h('figcaption', {}, `Launch ${u.altText(s.launch.altitude)}, landing ${s.landing.name} ${u.altText(s.landing.altitude)}, ${u.altText(drop)} of height to fly down`)),
         h('p', { class: 'tip' }, h('b', {}, 'Local knowledge '), s.tip),
+        h('details', { class: 'fold', open: set.challengesOpen, ontoggle: (e: Event) => { set.challengesOpen = (e.target as HTMLDetailsElement).open; store.save(); } }, h('summary', {}, h('span', { class: 'lb' }, 'Medals'), h('p', { class: 'sum' }, got ? `${got} of ${challengesFor(s).length} challenges done here` : 'Rings, race, landings, climbs, low passes, tricks')), tasks),
         weather, wings,
         h('label', { class: 'fold switch' }, h('span', { class: 'lb' }, 'Real air'), h('span', { class: 'sum' }, 'Collapses, stalls and full turbulence'), real),
         records.length ? h('p', { class: 'log' }, h('b', {}, 'Your logbook here '), records.join(', ')) : null,
@@ -153,7 +176,8 @@ export class Menu {
       h('footer', {},
         h('button', { class: 'go', onclick: () => this.hooks.fly('free') }, 'Fly'),
         h('button', { class: `plain ${set.taught ? '' : 'first'}`, onclick: () => this.hooks.fly('lesson') }, 'First flight lesson'),
-        h('button', { class: 'plain', onclick: () => this.hooks.fly('race') }, 'Race to goal'),
+        h('button', { class: 'plain', onclick: () => this.hooks.fly('rings') }, 'Rings'),
+        h('button', { class: 'plain', onclick: () => this.hooks.fly('race') }, 'Race'),
         this.status));
   }
 
@@ -265,6 +289,11 @@ export function creditsPanel(parent: HTMLElement) {
   return d;
 }
 
+/** A result in the unit of its challenge. */
+export function resultText(c: Challenge, v: number, u: Units) {
+  return c.unit === 'time' ? duration(v) : c.unit === 'rings' ? `${v} rings` : c.unit === 'height' ? u.altText(v) : c.unit === 'points' ? `${Math.round(v)} points` : v < 100 && c.less ? `${v.toFixed(1)} m` : u.dist(v);
+}
+
 // ------------------------------------------------------------------------ flight report
 
 export interface Report {
@@ -272,6 +301,11 @@ export interface Report {
   world: World;
   broke: (keyof Best)[];
   race: number | null;
+  rings: [number, number] | null;
+  won: { challenge: Challenge; medal: Medal; value: number }[];
+  /** Metres flown low, and points for tricks. */
+  low: number;
+  tricks: number;
 }
 
 export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks: { again(): void; menu(): void; save(): void; relaunch: (() => void) | null }) {
@@ -303,6 +337,7 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
 
   const d = dialog(parent, 'report',
     h('header', {}, h('h2', {}, title), h('p', {}, text)),
+    r.won.length ? h('ul', { class: 'wins' }, ...r.won.map((w) => h('li', {}, h('i', { class: `medal m${w.medal}` }), h('b', {}, w.challenge.name), h('span', {}, `${MEDALS[w.medal]}, ${resultText(w.challenge, w.value, u)}`), w.medal === 1 || w.medal === 2 ? h('small', {}, `${MEDALS[w.medal + 1].toLowerCase()} ${w.challenge.less ? 'within' : 'from'} ${resultText(w.challenge, w.challenge.levels[w.medal], u)}`) : null))) : null,
     h('dl', { class: 'facts' },
       row('Airtime', duration(st.duration), r.broke.includes('duration')),
       row('Highest point', u.altText(st.maxAlt)),
@@ -312,6 +347,9 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
       row('Top speed', `${u.speed(st.maxSpeed)} ${u.speedUnit}`),
       s.phase === 'landed' ? row('To the target', u.dist(spot), r.broke.includes('spot')) : null,
       r.race !== null ? row('Race to goal', duration(r.race), r.broke.includes('race')) : null,
+      r.rings ? row('Rings', `${r.rings[0]} of ${r.rings[1]}`) : null,
+      r.low > 50 ? row('Flown low', u.dist(r.low)) : null,
+      r.tricks ? row('Tricks', `${r.tricks} points`) : null,
       st.collapses ? row('Collapses', String(st.collapses)) : null),
     h('div', { class: 'plots' }, map, baro),
     h('footer', {},
