@@ -32,7 +32,7 @@ void main() {
   vUp = u * c - r * s;
   vDir = f;
   gl_Position = project(rel);
-  aerial(rel, vExt, vIns);
+  aerialThrough(rel, 1.0, vExt, vIns);
 }
 `;
 const FRAG = /* glsl */ `
@@ -208,6 +208,21 @@ export class Clouds {
       if (r < 1 && h > -0.05 && h < 1) v = Math.max(v, Math.min(1, (1 - r * r) * 2.2) * smoothstep(-0.05, 0.1, h) * (1 - smoothstep(0.75, 1, h + r * r * 0.4)) * c.life * 1.6);
     }
     this.inside = clamp01(v);
+  }
+
+  /** How much of the sun the clouds leave at a point in the air. */
+  sunThrough(p: { x: number; y: number; z: number }) {
+    const s = shared.uSunDir.value;
+    if (s.y < 0.03) return 1;
+    let left = 1;
+    for (const c of this.clouds) {
+      if (c.life < 0.05) continue;
+      const g = 0.45 + 0.55 * c.life, t = (c.y + c.h * 0.6 * g - p.y) / s.y;
+      if (t < 0) continue;
+      const d = Math.hypot(p.x + s.x * t - c.x, p.z + s.z * t - c.z) / (c.w * g);
+      if (d < 1.1) left = Math.min(left, smoothstep(0.55, 1.1, d));
+    }
+    return left;
   }
 
   private castShadows() {

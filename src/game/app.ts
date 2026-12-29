@@ -324,6 +324,7 @@ export class App {
     this.frames++;
     this.time += dt;
     const t0 = performance.now();
+    this.stage.begin();
     this.tick(dt);
     if (this.mode !== 'paused') this.stage.adapt(ms, performance.now() - t0);
   };

@@ -19,7 +19,8 @@ export interface MaterialReply {
 type G = OffscreenCanvasRenderingContext2D;
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
-ctx.onmessage = (e: MessageEvent<{ size?: number; noise?: number }>) => {
+ctx.onmessage = (e: MessageEvent<{ size?: number; noise?: number; waves?: number }>) => {
+  if (e.data.waves) { const d = waves(e.data.waves); ctx.postMessage(d, [d.buffer]); return; }
   if (e.data.noise) { const d = billows(e.data.noise); ctx.postMessage(d, [d.buffer]); return; }
   const S = e.data.size!, n = S * S * 4;
   const color = new Uint8Array(n * LAYERS.length), relief = new Uint8Array(n * LAYERS.length);
@@ -29,6 +30,34 @@ ctx.onmessage = (e: MessageEvent<{ size?: number; noise?: number }>) => {
   });
   ctx.postMessage({ size: S, color, relief } satisfies MaterialReply, [color.buffer, relief.buffer]);
 };
+
+/** Tileable waves running along x: slope along and across, the squares of both, height. Mean slope 1. */
+function waves(N: number): Uint8Array {
+  const R = rng(4711), n = N * N, u = new Float32Array(n), v = new Float32Array(n), h = new Float32Array(n), W = 90, T = 2 * Math.PI;
+  for (let k = 0; k < W; k++) {
+    const f = 3 * 2 ** ((3.1 * (k + R())) / W), a = (R() + R() + R() - 1.5) * 1.35, kx = Math.round(f * Math.cos(a)), ky = Math.round(f * Math.sin(a)), l = Math.hypot(kx, ky);
+    if (l < 2) continue;
+    const p0 = R() * T, dc = Math.cos((T * kx) / N), ds = Math.sin((T * kx) / N), ax = kx / l, ay = ky / l, am = 6 / l;
+    for (let y = 0; y < N; y++) {
+      let c = Math.cos(p0 + (T * ky * y) / N), s = Math.sin(p0 + (T * ky * y) / N);
+      for (let x = 0, o = y * N; x < N; x++, o++) {
+        u[o] -= s * ax; v[o] -= s * ay; h[o] += c * am;
+        const t = c * dc - s * ds; s = s * dc + c * ds; c = t;
+      }
+    }
+  }
+  let q = 0, w = 0;
+  for (let o = 0; o < n; o++) { q += u[o] * u[o] + v[o] * v[o]; w += h[o] * h[o]; }
+  q = 1 / Math.sqrt(q / n); w = 1 / Math.sqrt(w / n);
+  const out = new Uint8Array(n * 4);
+  for (let o = 0; o < n; o++) {
+    // crests are sharper than troughs
+    const c = h[o] * w, k = q * (1 + 0.22 * clamp(c, -1.5, 2.5)), a = u[o] * k, b = v[o] * k;
+    out[o * 4] = clamp(a / 8 + 0.50196, 0, 1) * 255; out[o * 4 + 1] = clamp(b / 8 + 0.50196, 0, 1) * 255;
+    out[o * 4 + 2] = clamp((a * a + b * b) / 16, 0, 1) * 255; out[o * 4 + 3] = clamp(c / 6 + 0.5, 0, 1) * 255;
+  }
+  return out;
+}
 
 /** Tileable 3D noise for clouds: round billows at three sizes, finer ones, and a soft field. */
 function billows(N: number): Uint8Array {

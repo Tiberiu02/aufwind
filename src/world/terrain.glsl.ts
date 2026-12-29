@@ -1,3 +1,5 @@
+import { WATER_GLSL } from '../render/water';
+
 export const TERRAIN_VERT = /* glsl */ `
 in vec3 position;
 in float aH;
@@ -48,6 +50,8 @@ uniform float uGliderLod;
 uniform vec4 uPad;
 out vec4 fragColor;
 
+vec2 gDx, gDy;
+${WATER_GLSL}
 float lumOf(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
 vec3 grade(vec3 c) {
@@ -60,7 +64,6 @@ vec3 grade(vec3 c) {
 vec3 gCol;
 vec3 gRel; // relief x, z, openness
 float gSum;
-vec2 gDx, gDy;
 void layer(float id, vec2 p, float size, float w) {
   float k = 1.0 / size;
   vec3 q = vec3(p * k, id);
@@ -90,7 +93,7 @@ void main() {
   vec3 photo = grade(raw), bare = grade(texture(uGround, vUv).rgb);
   vec3 n = vec3(g.x * 2.00787 - 1.0, 0.0, g.y * 2.00787 - 1.0);
   n.y = sqrt(max(0.02, 1.0 - dot(n.xz, n.xz)));
-  float lake = m.r * step(12.5, uDepthOfMap);
+  float lake = m.r * step(12.5, uDepthOfMap) * smoothstep(0.90, 0.975, n.y); // water does not climb the banks
   n = normalize(mix(n, vec3(0.0, 1.0, 0.0), lake));
   float dist = length(vRel);
   vec3 world = vRel + uCam;
@@ -140,7 +143,9 @@ void main() {
     tone = mix(tone, mix(bare, vec3(0.115, 0.115, 0.12), 0.7), paved);
     tone = mix(tone, mix(bare, vec3(0.30, 0.27, 0.22), 0.45), path);
     vec3 k = gRel / gSum;
-    albedo = mix(base, tone * gCol / gSum, close);
+    vec3 paint = gCol / gSum;
+    paint = mix(vec3(lumOf(paint)), paint, 0.5); // the place decides the colour, the surface only its light and dark
+    albedo = mix(base, tone * paint, close);
     n = normalize(n + vec3(k.x, 0.0, k.y) * close * 0.85);
     open = mix(1.0, k.z, close);
   }
@@ -217,26 +222,7 @@ void main() {
     albedo = mix(albedo, max(calm, vec3(0.006, 0.026, 0.05)), sea * (1.0 - foam) * smoothstep(1.2, 4.0, uTexel));
     wet = max(wet, sea * (1.0 - foam));
   }
-  if (wet > 0.0) {
-    vec3 v = vRel / dist;
-    float fade = 1.0 / (1.0 + dist * 0.0016);
-    vec2 w = world.xz * 0.018;
-    float h0 = texture(uDetail, w + uTime * vec2(0.006, 0.004)).a + texture(uDetail, w * 2.7 - uTime * vec2(0.009, -0.005)).a * 0.5;
-    float hx = texture(uDetail, w + uTime * vec2(0.006, 0.004) + vec2(0.004, 0.0)).a + texture(uDetail, w * 2.7 - uTime * vec2(0.009, -0.005) + vec2(0.0108, 0.0)).a * 0.5;
-    float hz = texture(uDetail, w + uTime * vec2(0.006, 0.004) + vec2(0.0, 0.004)).a + texture(uDetail, w * 2.7 - uTime * vec2(0.009, -0.005) + vec2(0.0, 0.0108)).a * 0.5;
-    vec3 wn = normalize(vec3((h0 - hx) * 1.1 * fade, 1.0, (h0 - hz) * 1.1 * fade));
-    vec3 r = reflect(v, wn);
-    r.y = abs(r.y);
-    float cosT = clamp(dot(-v, wn), 0.0, 1.0);
-    float fres = 0.02 + 0.98 * pow(1.0 - cosT, 5.0);
-    fres *= mix(1.0, 0.62, smoothstep(500.0, 8000.0, dist)); // unresolved waves tilt towards the viewer
-    float rough = mix(900.0, 90.0, smoothstep(100.0, 6000.0, dist));
-    float glint = pow(max(dot(r, uSunDir), 0.0), rough) * rough * 0.014;
-    vec3 deep = mix(photo, albedo, sea);
-    vec3 body = deep * (uSunLight * max(uSunDir.y, 0.0) * 0.8 * sunny + uAmbient);
-    vec3 sky = skyRadiance(normalize(vec3(r.x, max(r.y, 0.03), r.z)));
-    c = mix(c, body * (1.0 - fres) + sky * fres + uSunLight * glint * sunny, wet);
-  }
+  if (wet > 0.0) c = mix(c, waterLight(vRel, mix(photo, albedo, sea), sunny, sea), wet);
 
   c = c * vExt + vIns;
   fragColor = vec4(finish(c), 1.0);

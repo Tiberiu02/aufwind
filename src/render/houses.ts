@@ -49,6 +49,7 @@ void main() {
   vec4 noise = texture(uDetail, vec2(world.x + world.z, world.y * 1.3) * 0.11);
   vec2 w = fwidth(vWall.xy) * 0.75 + 1e-3;
   float near = 1.0 - smoothstep(0.35, 1.1, max(w.x, w.y)); // 1 while windows can be told apart
+  vec3 lamp = vec3(0.0);
   if (k < 1.5) {
     float u = vWall.x, y = vWall.y, len = vWall.z, top = vWall.w;
     base *= 0.90 + 0.20 * noise.b;
@@ -84,6 +85,8 @@ void main() {
         dark *= 1.0 - 0.5 * smoothstep(hi - 0.35, hi, h); // the lintel shades the top
         base = mix(base, dark, pane);
         gloss = pane;
+        float at = dice(bay + 31.0, fl); // lamps are on inside, which shows when it gets dark
+        lamp = vec3(0.075, 0.041, 0.014) * step(at, 0.38) * (0.5 + at * 1.6) * pane;
       }
       ao *= 1.0 - 0.22 * band(h, lo - 0.22, lo - 0.09, w.y) * band(ax, -1.0, half_ + 0.09, w.x) * has * near;
     }
@@ -123,7 +126,7 @@ void main() {
     float f = 0.05 + 0.95 * pow(1.0 - max(dot(-v, n), 0.0), 5.0);
     c += (skyRadiance(normalize(vec3(r.x, max(r.y, 0.02), r.z))) * f * mix(1.0, 0.45, step(r.y, 0.0)) + uSunLight * pow(max(dot(r, uSunDir), 0.0), 600.0) * 6.0 * sun) * gloss;
   }
-  fragColor = vec4(finish(c * vExt + vIns), 1.0);
+  fragColor = vec4(finish((c + lamp) * vExt + vIns), 1.0);
 }
 `;
 

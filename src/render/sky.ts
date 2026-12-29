@@ -21,13 +21,15 @@ void main() {
   vec3 v = vec3(vNdc * uTan, -1.0);
   vec3 d = normalize(v * mat3(viewMatrix)); // transpose = inverse rotation
   vec3 c = skyRadiance(d);
-  // thin high cloud, drawn on a shell 9 km up
+  // thin high cloud, drawn on a shell 9 km up: patches, combed into fibres by the wind up there
   if (d.y > 0.02 && uCirrus > 0.0) {
     vec2 p = d.xz / (d.y + 0.08) * 0.09 + cameraPosition.xz * 1e-6 + uTime * 2e-5;
-    float n = texture(uDetail, p * vec2(1.0, 0.35)).b * 0.6 + texture(uDetail, p * vec2(3.1, 0.9) + 0.3).b * 0.4;
-    float a = smoothstep(0.52, 0.85, n) * uCirrus * smoothstep(0.02, 0.25, d.y);
-    vec3 lit = uSunLight * (0.55 + 0.6 * pow(max(dot(d, uSunDir), 0.0), 8.0)) + uAmbient;
-    c = mix(c, lit * 0.95, a * 0.55);
+    p = vec2(p.x * 0.94 + p.y * 0.34, p.y * 0.94 - p.x * 0.34);
+    vec2 q = p + vec2(0.0, 0.012) * (texture(uDetail, p * vec2(0.5, 0.2)).b - 0.5);
+    float patches = smoothstep(0.46, 0.80, texture(uDetail, q * vec2(0.55, 0.40) + 0.2).b * 0.7 + texture(uDetail, q * vec2(1.7, 0.8)).b * 0.3);
+    float fibre = texture(uDetail, q * vec2(0.9, 8.0)).b * 0.55 + texture(uDetail, q * vec2(2.3, 21.0) + 0.4).b * 0.45;
+    float a = patches * mix(0.25, 1.35, smoothstep(0.30, 0.75, fibre)) * uCirrus * smoothstep(0.02, 0.25, d.y), toSun = max(dot(d, uSunDir), 0.0);
+    c = c * (1.0 - 0.22 * a) + (uSunLight * (0.20 + 0.10 * toSun * toSun + 0.55 * pow(toSun, 14.0)) + uAmbient * 0.15) * a;
   }
   float cs = dot(d, uSunDir);
   float disc = smoothstep(0.99994, 0.99997, cs);

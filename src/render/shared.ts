@@ -37,6 +37,8 @@ export const shared = {
   /** Terrain self shadow: same layout. R = sun visibility. */
   uShadeMap: { value: tex1(255, 255, 255) as THREE.Texture },
   uShadeRect: { value: new THREE.Vector4(0, 0, 1 / 40000, 0) },
+  /** Does the sun shine on the camera, or is a mountain in the way? */
+  uSunSeen: { value: 1 },
   /** Shadow of the player's own glider, projected along the sun. */
   uGliderMap: { value: tex1(0, 0, 0) as THREE.Texture },
   uGliderMat: { value: new THREE.Matrix4().makeScale(0, 0, 0) },
@@ -79,6 +81,7 @@ uniform sampler2D uCloudMap;
 uniform vec4 uCloudRect;
 uniform sampler2D uShadeMap;
 uniform vec4 uShadeRect;
+uniform float uSunSeen; // 0 while the camera is in the shadow of a mountain
 
 #define PI 3.14159265359
 const vec3 RAYLEIGH = vec3(5.802e-6, 13.558e-6, 33.1e-6);
@@ -106,15 +109,27 @@ float meanDensity(float h0, float h1, float k) {
   return abs(d) < 1e-3 ? e : e * (1.0 - exp(-d)) / d;
 }
 
-/** Light lost (ext) and gained (ins) between the camera and a point: aerial perspective. */
-void aerial(vec3 rel, out vec3 ext, out vec3 ins) {
+float terrainShade(vec2 xz);
+/** Light lost (ext) and gained (ins) between the camera and a point: aerial perspective. lit: share of the air in between that the sun reaches. */
+void aerialThrough(vec3 rel, float lit, out vec3 ext, out vec3 ins) {
   float dist = length(rel);
   vec3 d = rel / max(dist, 1e-3);
   float h1 = uCam.y + rel.y;
   vec3 tau = RAYLEIGH * meanDensity(uCam.y, h1, 1.0 / 8000.0) + vec3(uHaze.x * meanDensity(uCam.y, h1, uHaze.y));
   ext = exp(-tau * dist);
   d.y = max(d.y, 0.012);
-  ins = skyRadiance(normalize(d)) * (1.0 - ext);
+  d = normalize(d);
+  vec3 glow = skyRadiance(d);
+  if (lit < 0.99) {
+    // in the shadow of a mountain the air only has the light of the sky
+    vec2 away = -normalize(uSunDir.xz + vec2(1e-5)) * length(d.xz);
+    glow = mix(min(glow, skyRadiance(vec3(away.x, d.y, away.y)) * 0.6), glow, lit);
+  }
+  ins = glow * (1.0 - ext);
+}
+/** For things that stand on the ground. */
+void aerial(vec3 rel, out vec3 ext, out vec3 ins) {
+  aerialThrough(rel, 0.5 * uSunSeen + 0.5 * terrainShade(uCam.xz + rel.xz), ext, ins);
 }
 
 float cloudShade(vec2 xz) {
@@ -164,10 +179,11 @@ float sunShadow(vec3 rel, vec3 n) {
   return mix(shadowSoft(uShadow1, q * 0.5 + 0.5, 0.5 - dot(p, uSunDir) * uShadowR.y * 0.5 - 0.0001, uShadowT.w), 1.0, smoothstep(0.86, 0.99, edge));
 }
 
-/** Linear up to the shoulder, then rolls off smoothly; keeps photographs looking like photographs. */
+/** Develops the picture as a camera does: cleaner blues, a little more depth in the shadows, soft highlights. */
 vec3 finish(vec3 c) {
-  c *= uExposure;
-  const float a = 0.42;
+  c = max(mat3(1.11, -0.035, 0.0, -0.035, 0.985, -0.035, -0.075, 0.05, 1.035) * c, vec3(0.0)) * uExposure * 1.14;
+  c *= (c + 0.020) / (c + 0.030);
+  const float a = 0.48;
   vec3 hi = a + (1.0 - a) * (1.0 - exp(-(c - a) / (1.0 - a)));
   c = mix(c, hi, step(vec3(a), c));
   return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));

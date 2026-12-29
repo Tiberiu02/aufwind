@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { clamp } from '../core/math';
 import { groundMaterials, paintGround } from '../render/ground';
 import { sharedMaterial } from '../render/shared';
+import { makeWaves, water } from '../render/water';
 import type { GeoFrame } from './geo';
 import { ELEVATION, type ImagerySource } from './sources';
 import type { FromWorker, NodeResult, ToWorker } from '../workers/protocol';
@@ -33,6 +34,8 @@ export interface TerrainOptions {
   lidar: boolean;
   /** How far trees stand in three dimensions; from there on the photo shows them. */
   trees: number;
+  /** Steps to look for mountains that mirror in water; 0 leaves them out. */
+  mirror: number;
 }
 
 const ROOT_Z = 9;
@@ -99,7 +102,7 @@ export class Terrain {
     this.grid = makeGrid(cells);
     this.material = sharedMaterial({
       vertexShader: TERRAIN_VERT,
-      fragmentShader: TERRAIN_FRAG,
+      fragmentShader: `#define MIRROR ${opt.mirror}\n#define GROW ${(170 ** (1 / Math.max(1, opt.mirror - 1))).toFixed(4)}\n` + TERRAIN_FRAG,
       uniforms: {
         uRel: { value: new THREE.Vector4() },
         uSkirt: { value: 10 },
@@ -117,9 +120,11 @@ export class Terrain {
         // Surveys are flown around noon, with the sun in the south, or in the north below the equator.
         uPhotoSun: { value: new THREE.Vector3(0.27, 0.766, geo.origin.lat < 0 ? -0.58 : 0.58) },
         ...groundMaterials,
+        ...water,
       },
     });
     paintGround(opt.surface, opt.maxAnisotropy);
+    makeWaves(opt.maxAnisotropy);
     for (let i = 0; i < opt.workers; i++) {
       const w = new Worker(new URL('../workers/terrain.worker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);

@@ -206,7 +206,7 @@ void main() {
   vec3 ray = vec3(vNdc * uTan, -1.0), rel = normalize(ray * mat3(viewMatrix)) * t, ext, ins;
   float z = -t / length(ray), clip = (uClip.x * z + uClip.y) / -z;
   gl_FragDepth = uClip.z > 0.5 ? clip : clip * 0.5 + 0.5;
-  aerial(rel, ext, ins);
+  aerialThrough(rel, 1.0, ext, ins);
   fragColor = vec4(finish(c.rgb / c.a * ext + ins), c.a);
 }
 `;

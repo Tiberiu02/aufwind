@@ -1,6 +1,6 @@
 /** Everything that belongs to one site: terrain, sky, weather, and what stands on the ground. */
 import * as THREE from 'three';
-import { DEG, hashString } from '../core/math';
+import { DEG, clamp, damp, hashString } from '../core/math';
 import { Clouds } from '../render/clouds';
 import { shared } from '../render/shared';
 import { SunShadows } from '../render/shadows';
@@ -13,6 +13,7 @@ import { Forest } from '../world/forest';
 import { Scenery } from '../world/scenery';
 import { Terrain } from '../world/terrain';
 import { Grass } from '../render/grass';
+import { Mirror, water } from '../render/water';
 import { LiftView } from '../render/lift';
 import { Props } from '../render/props';
 import type { Ground } from './session';
@@ -41,6 +42,10 @@ export class World implements Ground {
   showTraffic = true;
   private lift: LiftView | null = null;
   private shadeTex: THREE.DataTexture | null = null;
+  private readonly mirror: Mirror | null;
+  private readonly draught = new Float64Array(3);
+  private sunTimer = 0;
+  private sunny = 1;
   private weatherReady: Promise<void> | null = null;
   private disposed = false;
   private followTimer = 3;
@@ -54,9 +59,10 @@ export class World implements Ground {
     this.terrain = new Terrain({
       geo: this.geo, imagery: IMAGERY[site.imagery], elevationMax: site.elevationMax,
       cells: q.cells, workers: q.workers, detail: q.detail, budget: q.budget, maxAnisotropy: stage.maxAnisotropy,
-      relief: q.relief, surface: q.surface, lidar: site.swiss, trees: q.forest.reach,
+      relief: q.relief, surface: q.surface, lidar: site.swiss, trees: q.forest.reach, mirror: q.mirror,
     });
     stage.scene.add(this.terrain.group);
+    this.mirror = q.mirror ? new Mirror(this.terrain, IMAGERY[site.imagery].grade) : null;
     this.shadows = new SunShadows(stage.renderer, q.shadows);
     this.scenery = new Scenery(this.geo, this.terrain, q, site.swiss || site.id === 'chamonix' || site.id === 'annecy', this.shadows);
     stage.scene.add(this.scenery.group);
@@ -106,6 +112,8 @@ export class World implements Ground {
     this.stage.sky.setSun(...s);
     this.stage.sky.haze = this.site.haze;
     this.stage.sky.cirrus = 0.55;
+    // The waves keep their direction: turning them would make them slide over the lake.
+    water.uWind.value.set(-Math.sin(c.windDir * DEG), Math.cos(c.windDir * DEG), Math.max(1.5, c.windSpeed / 3.6), c.base);
   }
 
   startWeather(): Promise<void> {
@@ -134,6 +142,11 @@ export class World implements Ground {
     const ext = f.n * f.cell;
     shared.uShadeMap.value = t;
     shared.uShadeRect.value.set(f.ox + ext / 2 - f.cell / 2, f.oz + ext / 2 - f.cell / 2, 1 / ext, 1);
+    if (this.mirror) {
+      this.mirror.set(f, shade);
+      // Once more when the finer pictures have arrived.
+      setTimeout(() => { if (!this.disposed && w === this.weather && f === w.coarseField) this.mirror!.set(f, shade); }, 9000);
+    }
   }
 
   /** On long flights the weather comes along. */
@@ -165,11 +178,19 @@ export class World implements Ground {
     this.ground.set(eye.x + (this.ahead.x / flat) * lead, 0, eye.z + (this.ahead.z / flat) * lead);
     this.ground.y = this.terrain.heightAt(this.ground.x, this.ground.z);
     this.shadows.update(dt, eye, this.ground, above);
+    if ((this.sunTimer -= dt) <= 0) { this.sunTimer = 0.25; this.sunny = this.seesSun(eye) ? 1 : 0; }
+    shared.uSunSeen.value = damp(shared.uSunSeen.value, this.sunny, 1.6, dt);
     if (this.clouds) this.clouds.mesh.visible = !stage.volume;
     this.clouds?.update(dt, stage.camera.position);
+    stage.glare.clear = this.clouds ? this.clouds.sunThrough(eye) : 1;
+    stage.glare.update(dt, stage.camera);
     stage.volume?.render(this.clouds, stage.camera, { x: this.breeze[0], z: this.breeze[2] }, dt, stage.renderer.domElement.width, stage.pixels);
     if (this.terrain.rootsReady) this.props.update(dt, stage.camera.position);
-    if (this.terrain.rootsReady && this.weather.ready) this.weather.windAt(eye.x, eye.y, eye.z, this.breeze, false);
+    if (this.terrain.rootsReady && this.weather.ready) {
+      this.weather.windAt(eye.x, eye.y, eye.z, this.breeze, false);
+      this.weather.windAt(this.ground.x, this.ground.y + 12, this.ground.z, this.draught, false);
+      water.uWind.value.z = damp(water.uWind.value.z, clamp(Math.hypot(this.draught[0], this.draught[2]), 1, 14), 0.4, dt);
+    }
     if (this.grass && this.terrain.rootsReady && this.weather.ready) {
       const c = stage.camera.position;
       this.grass.update(dt, c, { x: this.breeze[0], z: this.breeze[2] });
@@ -184,6 +205,17 @@ export class World implements Ground {
     if (!this.weatherReady && this.terrain.rootsReady) void this.startWeather();
     this.followTimer -= dt;
     if (player && this.followTimer <= 0) { this.followTimer = 3; void this.follow(player); }
+  }
+
+  /** Is the way to the sun clear of mountains? */
+  private seesSun(p: { x: number; y: number; z: number }) {
+    const [x, y, z] = this.sun;
+    for (let s = 120; s < 26000; s *= 1.22) {
+      const top = p.y + y * s;
+      if (top > 4900) return true;
+      if (this.terrain.heightAt(p.x + x * s, p.z + z * s) - (s * s) / 14866000 > top) return false;
+    }
+    return true;
   }
 
   // ------------------------------------------------------------------ Ground
@@ -222,6 +254,7 @@ export class World implements Ground {
     this.terrain.dispose();
     this.weather.dispose();
     this.shadeTex?.dispose();
+    this.mirror?.dispose();
     shared.uShadeRect.value.w = 0;
     shared.uCloudRect.value.w = 0;
     shared.uGliderShade.value = 0;

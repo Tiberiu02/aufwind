@@ -78,7 +78,7 @@ void main() {
   vec3 rel = (modelViewMatrix * vec4(p, 1.0)).xyz * mat3(viewMatrix);
   vRel = rel;
   gl_Position = project(rel);
-  aerial(rel, vExt, vIns);
+  aerialThrough(rel, uSunSeen, vExt, vIns);
 }
 `;
 
@@ -153,7 +153,7 @@ void main() {
   float d = length(rel);
   vFade = mix(0.9, 0.3, smoothstep(4.0, 16.0, d)) * clamp(30.0 / d, 0.0, 1.0) * uCtl.w;
   vColor = color;
-  aerial(rel, vExt, vIns);
+  aerialThrough(rel, uSunSeen, vExt, vIns);
 }
 `;
 const LINE_FRAG = /* glsl */ `
