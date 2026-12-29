@@ -121,12 +121,37 @@ export class World implements Ground {
     const c = this.cond;
     const s = sunDirection(this.site.launch.lat, c.dayOfYear, c.time);
     this.sun[0] = s[0]; this.sun[1] = s[1]; this.sun[2] = s[2];
+    this.lightTime = c.time;
     this.stage.sky.setSun(...s);
     this.stage.sky.haze = this.site.haze;
     this.stage.sky.cirrus = 0.55;
     // The waves keep their direction: turning them would make them slide over the lake.
     water.uWind.value.set(-Math.sin(c.windDir * DEG), Math.cos(c.windDir * DEG), Math.max(1.5, c.windSpeed / 3.6), c.base);
   }
+
+  /** Another time of day for the eye only: sun, sky and shadows move, the weather stays. */
+  relight(time: number) {
+    const s = sunDirection(this.site.launch.lat, this.cond.dayOfYear, time), turn = ++this.lightTurn;
+    this.lightTime = time;
+    this.sun[0] = s[0]; this.sun[1] = s[1]; this.sun[2] = s[2];
+    this.stage.sky.setSun(...s);
+    this.sunTimer = 0;
+    // mountains cast their shadows a moment later
+    clearTimeout(this.lightWait);
+    this.lightWait = window.setTimeout(() => {
+      if (this.disposed || !this.weather.ready) return;
+      void this.weather.shade([...this.sun]).then((shade) => {
+        if (this.disposed || turn !== this.lightTurn || !this.shadeTex || (this.shadeTex.image.data as Uint8Array).length !== shade.length) return;
+        (this.shadeTex.image.data as Uint8Array).set(shade);
+        this.shadeTex.needsUpdate = true;
+        const f = this.weather.coarseField;
+        if (this.mirror && f) void this.mirror.set(f, shade);
+      });
+    }, 160);
+  }
+  private lightTurn = 0;
+  private lightWait = 0;
+  lightTime = 0;
 
   startWeather(): Promise<void> {
     this.weatherReady ??= this.weather.init().then(() => this.dress({ x: (this.launch.x + this.landing.x) / 2, z: (this.launch.z + this.landing.z) / 2 }));

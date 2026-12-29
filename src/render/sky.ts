@@ -125,8 +125,16 @@ export class Sky {
     // Like an eye or a camera: open up as the light goes, but let evenings stay darker than noon.
     const e = 0.2126 * (r.sun[0] * y + r.ambient[0]) + 0.7152 * (r.sun[1] * y + r.ambient[1]) + 0.0722 * (r.sun[2] * y + r.ambient[2]);
     const rel = e / 0.8;
-    shared.uExposure.value = Math.pow(clamp(rel, 0.004, 1.2), -0.55) * lerp(1.15, 1, smoothstep(0, 0.5, y));
+    this.base = Math.pow(clamp(rel, 0.004, 1.2), -0.55) * lerp(1.15, 1, smoothstep(0, 0.5, y));
+    shared.uExposure.value = this.base * this.more;
     this.ready = true;
+  }
+  private base = 1;
+  private more = 1;
+  /** Brighter or darker than the automatic exposure, for photos. */
+  set gain(v: number) {
+    this.more = v;
+    shared.uExposure.value = this.base * v;
   }
 
   dispose() {

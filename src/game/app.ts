@@ -1,4 +1,5 @@
 /** Ties everything together: menu, loading, flying, pausing and the flight report. */
+import * as THREE from 'three';
 import { DEG, clamp, damp, wrapPi } from '../core/math';
 import { Sound } from '../audio/audio';
 import { GliderView } from '../render/gliderView';
@@ -11,6 +12,7 @@ import { Labels } from '../ui/labels';
 import { Menu, creditsPanel, pausePanel, reportPanel, settingsPanel } from '../ui/panels';
 import { Autopilot } from './autopilot';
 import { Judge, challengesFor, medalFor, raceLevels, type Challenge, type ChallengeId, type Medal } from './challenges';
+import { PhotoMode } from './photo';
 import { RingCourse } from './rings';
 import { CameraRig } from './camera';
 import { toIgc } from './igc';
@@ -22,7 +24,7 @@ import { Store, Units, type Settings } from './store';
 import { Task } from './task';
 import { World } from './world';
 
-type Mode = 'menu' | 'loading' | 'flying' | 'paused' | 'report';
+type Mode = 'menu' | 'loading' | 'flying' | 'paused' | 'photo' | 'report';
 
 export class App {
   readonly stage: Stage;
@@ -47,6 +49,7 @@ export class App {
   private race = false;
   private ringMode = false;
   rings: RingCourse | null = null;
+  photo: PhotoMode | null = null;
   private judge = new Judge();
   private challenges: Challenge[] = [];
   /** Medals won on this flight, for the report. */
@@ -229,7 +232,31 @@ export class App {
     this.input.enabled = false;
     this.input.release();
     this.sound.suspend();
-    this.dialog = pausePanel(this.ui, this.input.touchMode, this.warp > 1, { fast: () => { this.warp = this.warp > 1 ? 1 : 4; }, resume: () => this.resume(), restart: () => this.restart(), settings: () => this.settings(), leave: () => this.leave() });
+    this.dialog = pausePanel(this.ui, this.input.touchMode, this.warp > 1, { fast: () => { this.warp = this.warp > 1 ? 1 : 4; }, resume: () => this.resume(), restart: () => this.restart(), photo: () => this.startPhoto(), settings: () => this.settings(), leave: () => this.leave() });
+  }
+
+  /** The flight stands still, the camera is free. */
+  private startPhoto() {
+    if (!this.session || !this.view) return;
+    if (this.mode === 'flying') { this.input.enabled = false; this.input.release(); this.sound.suspend(); }
+    this.dialog?.close();
+    this.dialog = null;
+    this.mode = 'photo';
+    this.hud.hide();
+    this.labels.enabled = false;
+    for (const o of [this.rings, this.task]) if (o) o.group.visible = false;
+    const g = this.session.g;
+    this.view.setFirstPerson(false);
+    this.photo = new PhotoMode(this.ui, this.stage, this.world, new THREE.Vector3(g.pos[0], g.pos[1] + (this.session.phase === 'fly' ? 2.6 : 0.6), g.pos[2]), () => this.tick(0), () => this.endPhoto());
+  }
+
+  private endPhoto() {
+    this.photo?.dispose();
+    this.photo = null;
+    this.hud.root.hidden = false;
+    this.labels.enabled = this.store.settings.labels;
+    for (const o of [this.rings, this.task]) if (o) o.group.visible = true;
+    this.resume();
   }
 
   private resume() {
@@ -378,6 +405,8 @@ export class App {
     }
     if (a === 'mute') { this.sound.muted = !this.sound.muted; this.hud.setMuted(this.sound.muted); return; }
     if (a === 'labels') { s.labels = !s.labels; this.labels.enabled = s.labels; this.store.save(); return; }
+    if (this.mode === 'photo') { if (a === 'photo' || a === 'pause') this.endPhoto(); return; }
+    if (a === 'photo' && (this.mode === 'flying' || this.mode === 'paused')) { this.startPhoto(); return; }
     if (this.mode === 'paused' && a === 'pause') { this.dialog?.close(); this.resume(); return; }
     if (this.mode !== 'flying') return;
     if (a === 'pause' || a === 'help') { if (this.hud.mapOpen) this.hud.toggleMap(); else this.pause(); }
@@ -399,7 +428,7 @@ export class App {
     this.last = now;
     const dt = Math.min(0.1, Math.max(0.001, ms / 1000));
     this.frames++;
-    this.time += dt;
+    if (this.mode !== 'photo') this.time += dt;
     const t0 = performance.now();
     this.stage.begin();
     this.tick(dt);
@@ -457,17 +486,18 @@ export class App {
     if (s && this.view) {
       const v = this.view, g = s.g;
       const pose = s.phase === 'fly' ? (s.agl < 9 && s.flightTime > 6 ? 'stand' : s.flightTime < 1.6 ? 'run' : 'fly') : s.phase === 'crashed' || s.phase === 'tree' ? 'fallen' : s.runSpeed > 0.3 ? 'run' : 'stand';
-      if (mode !== 'paused') v.update(this.time, dt, pose, s.runSpeed, s.rough, s.canopyPitch, s.inflation, s.footY);
-      this.rig.update(mode === 'paused' ? 0 : dt, s, v);
+      const still = mode === 'paused' || mode === 'photo';
+      if (!still) v.update(this.time, dt, pose, s.runSpeed, s.rough, s.canopyPitch, s.inflation, s.footY);
+      if (this.photo) this.photo.apply(dt); else this.rig.update(still ? 0 : dt, s, v);
       if (mode === 'menu') this.shiftView(dt);
       stage.camera.updateMatrixWorld();
       const here = { x: g.pos[0], y: g.pos[1], z: g.pos[2] };
       world.showLift = this.store.settings.lift && mode !== 'menu';
-      world.update(mode === 'paused' ? 0 : dt, here, here);
+      world.update(still ? 0 : dt, here, here);
       v.renderShadow(stage.renderer, stage.camera, world.heightAt(g.pos[0], g.pos[2]));
       const inside = world.clouds?.inside ?? 0;
-      this.white.style.opacity = mode === 'menu' ? '0' : String((0.96 * inside).toFixed(3));
-      if (mode !== 'paused') this.sound.update(dt, {
+      this.white.style.opacity = mode === 'menu' || this.photo ? '0' : String((0.96 * inside).toFixed(3));
+      if (!still) this.sound.update(dt, {
         airspeed: g.airspeed, vario: s.vario, flying: s.phase === 'fly' && mode !== 'menu', running: s.runSpeed, rough: s.rough, agl: s.agl, altitude: g.pos[1],
         coastal: !!world.site.coastal, falls: world.falls.roar(g.pos[0], g.pos[1], g.pos[2]), cows: !!world.site.cows, forest: world.site.flora !== 'shrub', collapsed: g.collapsed, brake: Math.min(g.brakeL, g.brakeR),
       });

@@ -15,10 +15,10 @@ export interface TouchZone {
   y: number;
 }
 
-export type Action = 'camera' | 'pause' | 'map' | 'restart' | 'recentre' | 'labels' | 'mute' | 'fast' | 'help' | 'ears';
+export type Action = 'camera' | 'pause' | 'map' | 'restart' | 'recentre' | 'labels' | 'mute' | 'fast' | 'help' | 'ears' | 'photo';
 
 const KEYMAP: Record<string, Action> = {
-  KeyC: 'camera', KeyV: 'recentre', Escape: 'pause', KeyP: 'pause', KeyM: 'map', KeyR: 'restart', KeyL: 'labels', KeyN: 'mute', KeyT: 'fast', KeyH: 'help', KeyB: 'ears',
+  KeyC: 'camera', KeyV: 'recentre', Escape: 'pause', KeyP: 'pause', KeyM: 'map', KeyR: 'restart', KeyL: 'labels', KeyN: 'mute', KeyT: 'fast', KeyH: 'help', KeyB: 'ears', KeyF: 'photo',
 };
 
 export class Input {
