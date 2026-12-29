@@ -64,6 +64,8 @@ interface Cascade {
   target: THREE.WebGLRenderTarget;
   at: THREE.Vector3;
   valid: boolean;
+  /** Drawn at least once, so its texture exists on the card. */
+  made: boolean;
   age: number;
   stale: boolean;
 }
@@ -88,7 +90,7 @@ export class SunShadows {
       depth.compareFunction = this.reversed ? THREE.GreaterEqualCompare : THREE.LessEqualCompare;
       depth.minFilter = depth.magFilter = THREE.LinearFilter;
       const target = new THREE.WebGLRenderTarget(pixels, pixels, { format: THREE.RedFormat, type: THREE.UnsignedByteType, depthTexture: depth, depthBuffer: true, generateMipmaps: false });
-      return { half, range: half + 1100, target, at: new THREE.Vector3(1e9, 0, 0), valid: false, age: 9, stale: true };
+      return { half, range: half + 1100, target, at: new THREE.Vector3(1e9, 0, 0), valid: false, made: false, age: 9, stale: true };
     });
   }
 
@@ -138,15 +140,15 @@ export class SunShadows {
       r.render(this.scene, this.cam);
       r.setRenderTarget(old);
       r.autoClear = auto;
-      c.valid = true; c.stale = false; c.age = 0;
+      c.valid = c.made = true; c.stale = false; c.age = 0;
     });
     const [a, b] = this.cascades.length > 1 ? this.cascades : [this.cascades[0], this.cascades[0]];
     shared.uShadowA.value.set(cam.x - a.at.x, cam.y - a.at.y, cam.z - a.at.z, a.valid && a !== b ? 1 / a.half : 0);
     shared.uShadowB.value.set(cam.x - b.at.x, cam.y - b.at.y, cam.z - b.at.z, b.valid ? 1 / b.half : 0);
     shared.uShadowR.value.set(1 / a.range, 1 / b.range, 1, this.reversed ? 1 : 0);
     shared.uShadowT.value.set((2 * a.half) / a.target.width, (2 * b.half) / b.target.width, 1 / a.target.width, 1 / b.target.width);
-    shared.uShadow0.value = a.target.depthTexture!;
-    shared.uShadow1.value = b.target.depthTexture!;
+    shared.uShadow0.value = a.made ? a.target.depthTexture! : noShadow;
+    shared.uShadow1.value = b.made ? b.target.depthTexture! : noShadow;
   }
 
   dispose() {
