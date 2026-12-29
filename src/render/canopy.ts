@@ -94,7 +94,61 @@ uniform vec3 uTop;
 uniform vec3 uAccent;
 uniform vec3 uAccent2;
 uniform vec3 uBottom;
+uniform int uPattern;
 out vec4 fragColor;
+
+/** Triangle wave between 0 and 1. */
+float tri(float x) { return abs(fract(x) * 2.0 - 1.0); }
+/** Stripes of equal width, softened over w. */
+float stripes(float x, float w) { return smoothstep(-w, w, abs(fract(x) - 0.5) - 0.25); }
+
+/** Colours laid out over the cloth: s across the span, c along the chord from the nose. */
+vec3 livery(float s, float c, float a, float ws, float wc) {
+  float nose = 1.0 - smoothstep(0.055 - wc, 0.075 + wc, c), tip = smoothstep(0.9 - ws, 0.9 + ws, a);
+  if (uPattern == 1) {
+    vec3 q = mix(uTop, uAccent, smoothstep(0.02, 0.9, c + 0.10 * a));
+    return mix(mix(q, uAccent2, nose), uAccent2, smoothstep(0.93 - ws, 0.93 + ws, a));
+  }
+  if (uPattern == 2) {
+    float h = (s * 0.5 + 0.5) * 6.0, w = max(ws * 3.0, 0.01), i = floor(h), f = fract(h);
+    const vec3 R[7] = vec3[7](vec3(0.80, 0.035, 0.025), vec3(0.93, 0.27, 0.012), vec3(0.93, 0.68, 0.015), vec3(0.05, 0.44, 0.085), vec3(0.02, 0.22, 0.68), vec3(0.17, 0.045, 0.42), vec3(0.17, 0.045, 0.42));
+    int b = clamp(int(i), 0, 5);
+    return mix(mix(R[b], R[b + 1], smoothstep(1.0 - 2.0 * w, 1.0, f)), uAccent2, nose);
+  }
+  if (uPattern == 3) return mix(uTop, uAccent, max(stripes(a * 3.0 - c * 0.42 + 0.2, 3.0 * ws + 0.42 * wc), nose));
+  if (uPattern == 4) {
+    float r = atan(s * 2.7, 1.12 - c), w = fwidth(r) * 1.9 + 0.004;
+    vec3 q = mix(uTop, uAccent, 1.0 - stripes(r * 1.91 + 0.5, w));
+    return mix(q, uAccent2, nose);
+  }
+  if (uPattern == 5) {
+    float x = stripes(s * 5.0 + 0.25, ws * 5.0) , y = stripes(c * 1.75 + 0.1, wc * 1.75);
+    return mix(mix(uTop, uAccent, x * (1.0 - y) + y * (1.0 - x)), uAccent2, nose);
+  }
+  if (uPattern == 6) {
+    float ridge = 0.30 + 0.34 * tri(s * 2.1 + 0.5) + 0.12 * tri(s * 5.3 + 0.2) + 0.05 * tri(s * 13.0);
+    float snow = 0.10 + 0.07 * tri(s * 9.0 + 0.4) + 0.05 * tri(s * 21.0), w = max(wc, 0.004);
+    vec3 q = mix(uTop, uTop * 0.55, smoothstep(0.5, 0.0, c));
+    float back = 0.22 + 0.36 * tri(s * 3.4 + 0.1) + 0.08 * tri(s * 8.0);
+    q = mix(q, mix(uTop, uAccent, 0.45), smoothstep(back - w, back + w, c));
+    q = mix(q, uAccent2, smoothstep(ridge - w, ridge + w, c));
+    return mix(q, uAccent, smoothstep(ridge + snow - w, ridge + snow + w, c));
+  }
+  if (uPattern == 7) return mix(mix(uTop, uAccent, 0.35 + 0.3 * sin(s * 9.0 + c * 5.0)), uAccent2, max(nose, tip));
+  if (uPattern == 8) {
+    vec3 q = mix(uTop, uAccent2, smoothstep(0.35, 1.0, c) * 0.8);
+    vec2 g = vec2(s * 21.0, c * 6.0), id = floor(g), f = fract(g) - 0.5;
+    float h = fract(sin(dot(id, vec2(127.1, 311.7))) * 43758.5453), k = fract(h * 91.7);
+    f -= vec2(h - 0.5, k - 0.5) * 0.7;
+    float d = length(f * vec2(0.27, 0.42)), size = 0.012 + 0.030 * k * k;
+    float w = fwidth(g.x) * 0.27;
+    q = mix(q, uAccent, step(0.45, h) * smoothstep(size + w, size - w * 0.5, d) * min(1.0, size / max(w, 1e-4)));
+    // the moon near one tip
+    vec2 m = vec2((s - 0.55) * 5.4, (c - 0.45) * 2.4);
+    return mix(q, uAccent, smoothstep(0.50, 0.46, length(m)) * smoothstep(0.42, 0.46, length(m - vec2(0.2, -0.12))));
+  }
+  return uTop;
+}
 
 float band(float x, float a, float b, float w) { return smoothstep(a - w, a + w, x) * (1.0 - smoothstep(b - w, b + w, x)); }
 
@@ -102,13 +156,20 @@ void main() {
   float s = vSc.x, c = vSc.y, a = abs(s), side = vSc.z;
   float cell = (s * 0.5 + 0.5) * uCells, f = fract(cell);
   float fw = max(fwidth(cell), 1e-4), ws = max(fwidth(a), 0.002);
-  // ---- livery: leading-edge band, sweeping stripes and tips
-  vec3 col = side > 0.0 ? uTop : mix(uBottom, uTop, 0.25);
-  float k = a + (c - 0.5) * 0.22;
-  col = mix(col, uAccent, band(k, 0.42, 0.62, ws));
-  col = mix(col, uAccent2, band(k, 0.62, 0.66, ws));
-  col = mix(col, uAccent, smoothstep(0.86 - ws, 0.86 + ws, k));
-  if (side > 0.0) col = mix(col, uAccent2, 1.0 - smoothstep(0.055, 0.075, c));
+  vec3 col;
+  if (uPattern == 0) {
+    // leading-edge band, sweeping stripes and tips
+    col = side > 0.0 ? uTop : mix(uBottom, uTop, 0.25);
+    float k = a + (c - 0.5) * 0.22;
+    col = mix(col, uAccent, band(k, 0.42, 0.62, ws));
+    col = mix(col, uAccent2, band(k, 0.62, 0.66, ws));
+    col = mix(col, uAccent, smoothstep(0.86 - ws, 0.86 + ws, k));
+    if (side > 0.0) col = mix(col, uAccent2, 1.0 - smoothstep(0.055, 0.075, c));
+  } else {
+    // printed on the upper cloth, paler where one sees it from below
+    col = livery(s, c, a, ws, max(fwidth(c), 0.002));
+    if (side < 0.0) col = mix(uBottom, col, 0.72);
+  }
   float seam = smoothstep(0.5 - 0.6 * fw - 0.02, 0.5 - 0.1 * fw, abs(f - 0.5));
   float seen = 1.0 - smoothstep(0.35, 1.2, fw);
   // ---- cell openings under the nose
@@ -128,6 +189,10 @@ void main() {
   color *= 1.0 - 0.32 * seam * seen;
   float h = pow(max(dot(reflect(v, n), uSunDir), 0.0), 26.0);
   color += uSunLight * h * 0.10 * sun;
+  if (uPattern == 7) { // metal
+    vec3 r = reflect(v, n);
+    color = mix(color, col * skyRadiance(normalize(vec3(r.x, max(r.y, 0.02), r.z))) * 1.6 + col * uSunLight * sun * pow(max(dot(r, uSunDir), 0.0), 40.0) * 3.0, 0.55);
+  }
   color = mix(color, color * 0.12, mouth);
   color = color * vExt + vIns;
   fragColor = vec4(finish(color), 1.0);
@@ -258,6 +323,7 @@ export class CanopyView {
       uCtl: { value: new THREE.Vector4(0, 0, 0, 1) },
       uLife: { value: new THREE.Vector2() },
       uCells: { value: spec.cells },
+      uPattern: { value: spec.colors.pattern ?? 0 },
       uTop: { value: new THREE.Vector3(...lin(spec.colors.top)) },
       uAccent: { value: new THREE.Vector3(...lin(spec.colors.accent)) },
       uAccent2: { value: new THREE.Vector3(...lin(spec.colors.accent2)) },

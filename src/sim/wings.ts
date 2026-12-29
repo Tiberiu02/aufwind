@@ -31,7 +31,8 @@ export interface WingSpec {
   /** Resistance to winding up in a turn. */
   turnDamping: number;
   tandem?: boolean;
-  colors: { top: string; accent: string; accent2: string; bottom: string };
+  /** pattern: how the colours are laid out, see the canopy shader; 0 is the maker's. */
+  colors: { top: string; accent: string; accent2: string; bottom: string; pattern?: number };
 }
 
 export const WINGS: WingSpec[] = [

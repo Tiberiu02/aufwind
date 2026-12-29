@@ -21,13 +21,16 @@ export interface Settings {
   site: string;
   traffic: boolean;
   taught: boolean;
+  /** Colours of the wing; empty for the maker's. */
+  livery: string;
+  smoke: boolean;
   /** The list of challenges in the menu is unfolded. */
   challengesOpen: boolean;
 }
 
 const DEFAULTS: Settings = {
   quality: 'auto', rate: 'max', counter: false, volume: 0.8, vario: true, units: 'metric', relaxed: true, camera: 'chase', labels: true, lift: false, tilt: false,
-  wing: 'kite', site: 'interlaken', traffic: true, taught: false, challengesOpen: true,
+  wing: 'kite', site: 'interlaken', traffic: true, taught: false, livery: '', smoke: false, challengesOpen: true,
 };
 
 export interface Best {
@@ -82,6 +85,26 @@ export class Store {
     const n: [number, number, number] = [0, 0, 0];
     for (const s of Object.values(this.won)) for (const w of Object.values(s)) if (w.medal) n[w.medal - 1]++;
     return n;
+  }
+
+  /** Bronze counts one, silver two, gold three; they buy colours for the wing. */
+  get points(): number {
+    const n = this.medalCount;
+    return n[0] + 2 * n[1] + 3 * n[2];
+  }
+
+  /** Flights of the day, by date. */
+  private readonly days: Record<string, Won> = read('aufwind.days', {});
+  day(key: string): Won | null {
+    return this.days[key] ?? null;
+  }
+  get flownDays(): string[] {
+    return Object.keys(this.days);
+  }
+  flewDay(key: string, value: number, medal: Medal, less: boolean) {
+    const old = this.days[key];
+    this.days[key] = old ? { best: less ? Math.min(old.best, value) : Math.max(old.best, value), medal: Math.max(old.medal, medal) as Medal } : { best: value, medal };
+    write('aufwind.days', this.days);
   }
 
   /** The best flight over a course, to fly against. Better: more rings, then less time. */

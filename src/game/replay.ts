@@ -5,8 +5,8 @@ import { STRIPS } from '../sim/glider';
 import { duration, h, svg } from '../ui/dom';
 import type { Phase, Session } from './session';
 
-/** Values per frame: time, position 3, attitude 4, velocity 3, spin 3, brakes 2, shift, bar, canopy pitch, inflation, running speed, vario, phase, heading, big ears, height over ground, strips. */
-const SIZE = 26 + STRIPS, RATE = 0.1;
+/** Values per frame: time, position 3, attitude 4, velocity 3, spin 3, brakes 2, shift, bar, canopy pitch, inflation, running speed, vario, phase, heading, big ears, height over ground, smoke, strips. */
+const SIZE = 27 + STRIPS, RATE = 0.1;
 const PHASES: Phase[] = ['ready', 'inflate', 'run', 'fly', 'runout', 'landed', 'crashed', 'water', 'tree', 'line'];
 
 export class Recorder {
@@ -14,9 +14,11 @@ export class Recorder {
   data = new Float32Array(SIZE * 1200);
   count = 0;
   private wait = 0;
-  private time = 0;
+  time = 0;
+  /** Any smoke on this flight? */
+  smoked = false;
 
-  update(dt: number, s: Session) {
+  update(dt: number, s: Session, smoke = false) {
     this.time += dt;
     this.wait -= dt;
     if (this.wait > 0 || (s.phase === 'ready' && this.count > 20)) return;
@@ -26,8 +28,9 @@ export class Recorder {
     const g = s.g, o = this.count++ * SIZE, d = this.data;
     d[o] = this.time;
     d.set(g.pos, o + 1); d.set(g.q, o + 4); d.set(g.vel, o + 8); d.set(g.w, o + 11);
-    d.set([g.brakeL, g.brakeR, g.shift, g.bar, s.canopyPitch, s.inflation, s.runSpeed, s.vario, PHASES.indexOf(s.phase), s.heading, g.ears, s.agl], o + 14);
-    d.set(g.infl, o + 26);
+    d.set([g.brakeL, g.brakeR, g.shift, g.bar, s.canopyPitch, s.inflation, s.runSpeed, s.vario, PHASES.indexOf(s.phase), s.heading, g.ears, s.agl, smoke ? 1 : 0], o + 14);
+    d.set(g.infl, o + 27);
+    if (smoke) this.smoked = true;
   }
 
   get length() {
@@ -40,6 +43,10 @@ export class Recorder {
     let a = 0, b = Math.max(0, this.count - 2);
     while (a < b) { const m = (a + b + 1) >> 1; if (this.data[m * SIZE] <= at) a = m; else b = m - 1; }
     return a;
+  }
+
+  smokeAt(t: number) {
+    return this.smoked && this.count > 0 && this.data[this.find(clamp(t, 0, this.length)) * SIZE + 26] > 0.5;
   }
 
   /** Position `t` seconds after the start. */
@@ -67,7 +74,7 @@ export class Recorder {
     s.phase = PHASES[d[(k < 0.5 ? i : j) + 22]] ?? 'fly';
     s.heading = d[i + 23] + wrapPi(d[j + 23] - d[i + 23]) * k;
     g.ears = mix(24); s.agl = mix(25);
-    for (let n = 0; n < STRIPS; n++) g.infl[n] = mix(26 + n);
+    for (let n = 0; n < STRIPS; n++) g.infl[n] = mix(27 + n);
     g.airspeed = Math.hypot(g.vel[0], g.vel[1], g.vel[2]);
   }
 }

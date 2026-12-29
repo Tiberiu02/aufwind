@@ -3,15 +3,18 @@ import * as THREE from 'three';
 import { DEG, clamp, damp, wrapPi } from '../core/math';
 import { Sound } from '../audio/audio';
 import { GliderView } from '../render/gliderView';
+import { Smoke } from '../render/smoke';
 import { Stage, guessQuality } from '../render/stage';
 import type { Conditions } from '../sim/weather';
 import { wingById } from '../sim/wings';
 import { duration, h } from '../ui/dom';
 import { Hud } from '../ui/hud';
 import { Labels } from '../ui/labels';
-import { Menu, creditsPanel, pausePanel, reportPanel, settingsPanel } from '../ui/panels';
+import { Menu, creditsPanel, pausePanel, reportPanel, resultText, settingsPanel } from '../ui/panels';
 import { Autopilot } from './autopilot';
-import { Judge, challengesFor, medalFor, raceLevels, type Challenge, type ChallengeId, type Medal } from './challenges';
+import { dailyFor, streak } from './daily';
+import { painted, liveryById } from './liveries';
+import { Judge, MEDALS, challengesFor, medalFor, raceLevels, type Challenge, type ChallengeId, type Medal } from './challenges';
 import { Ghost, GhostWriter } from './ghost';
 import { PhotoMode } from './photo';
 import { Recorder, Replay } from './replay';
@@ -55,6 +58,7 @@ export class App {
   private photoFrom: Mode = 'flying';
   private rec = new Recorder();
   replay: Replay | null = null;
+  private smoke: Smoke | null = null;
   private ghost: Ghost | null = null;
   private writer: GhostWriter | null = null;
   private lastReport: (() => void) | null = null;
@@ -95,6 +99,7 @@ export class App {
     this.menu = new Menu(ui, this.store, this.units, {
       select: (site) => this.open(site),
       weather: (c) => void this.world.setConditions(c).then(() => this.demo()),
+      glider: () => this.demo(),
       fly: (mode) => this.fly(mode === 'lesson', mode === 'race', mode === 'rings'),
       settings: () => this.settings(),
       credits: () => creditsPanel(ui),
@@ -110,8 +115,8 @@ export class App {
     for (const e of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(e, () => { if (this.mode !== 'paused') this.sound.start(); }, { passive: true });
     document.addEventListener('visibilitychange', () => { if (document.hidden) { this.sound.suspend(); if (this.mode === 'flying' && this.session?.phase === 'fly') this.pause(); } });
 
-    const site = siteById(new URLSearchParams(location.search).get('site') ?? s.site);
-    this.menu.pick(site, false);
+    const q = new URLSearchParams(location.search), today = q.has('day') ? dailyFor(new Date()) : null, site = today?.site ?? siteById(q.get('site') ?? s.site);
+    if (today) this.menu.pickDay(false); else this.menu.pick(site, false);
     this.open(site);
     requestAnimationFrame(this.frame);
   }
@@ -134,7 +139,7 @@ export class App {
     if (this.world) this.world.dispose();
     this.store.settings.site = site.id;
     this.store.save();
-    history.replaceState(null, '', `?site=${site.id}`); // so that the address can be shared
+    history.replaceState(null, '', this.menu.day ? '?day' : `?site=${site.id}`); // so that the address can be shared
     this.world = new World(this.stage, site, cond);
     this.world.showLift = false;
     this.world.showTraffic = this.store.settings.traffic;
@@ -148,14 +153,22 @@ export class App {
     this.profileTimer = 0;
   }
 
+  /** The glider to fly: today's for the flight of the day, otherwise the chosen one, in the chosen colours. */
+  private get wing() {
+    const s = this.store.settings;
+    return painted(this.menu.day?.wing ?? wingById(s.wing), s.livery, this.store.points);
+  }
+
   private newFlight(airborne: boolean) {
     this.dropFlight();
     const { world, store } = this, site = world.site;
-    const s = new Session(wingById(store.settings.wing), world.weather, world, world.geo, site.launch, site.landing);
+    const s = new Session(this.wing, world.weather, world, world.geo, site.launch, site.landing);
     s.assist = store.settings.relaxed;
     this.session = s;
     this.view = new GliderView(s.g, this.hud.deckTexture, this.stage.quality.name !== 'low');
     this.stage.scene.add(this.view.group);
+    this.smoke = new Smoke(liveryById(s.wing.colors === wingById(s.wing.id).colors ? '' : store.settings.livery)?.smoke ?? [s.wing.colors.accent]);
+    this.stage.scene.add(this.smoke.mesh);
     this.rig.set(airborne ? 'orbit' : store.settings.camera);
     s.onEvent = (e) => {
       if (this.mode === 'menu') return;
@@ -179,6 +192,7 @@ export class App {
     if (this.rings) { this.stage.scene.remove(this.rings.group); this.rings.dispose(); this.rings = null; }
     this.ghost?.dispose();
     this.ghost = this.writer = null;
+    if (this.smoke) { this.stage.scene.remove(this.smoke.mesh); this.smoke.dispose(); this.smoke = null; }
     this.replay?.root.remove();
     this.replay = null;
     this.dialog?.close();
@@ -243,6 +257,8 @@ export class App {
     this.lesson = new Lesson(this.lessonMode, !this.store.settings.taught, !!this.world.site.coastal, () => this.input.touchMode, (v) => `${this.units.speed(v)} ${this.units.speedUnit}`);
     this.reportDelay = 0;
     this.stage.camera.clearViewOffset();
+    const day = this.menu.day;
+    if (day && !this.lessonMode) { const c = this.challenges.find((x) => x.id === day.challenge.id)!; this.hud.say(`Flight of the day: ${c.name.toLowerCase()}. Gold ${c.less ? 'within' : 'from'} ${resultText(c, c.levels[2], this.units)}`, 6); }
   }
 
   pause() {
@@ -251,7 +267,7 @@ export class App {
     this.input.enabled = false;
     this.input.release();
     this.sound.suspend();
-    this.dialog = pausePanel(this.ui, this.input.touchMode, this.warp > 1, { fast: () => { this.warp = this.warp > 1 ? 1 : 4; }, resume: () => this.resume(), restart: () => this.restart(), photo: () => this.startPhoto(), settings: () => this.settings(), leave: () => this.leave() });
+    this.dialog = pausePanel(this.ui, this.input.touchMode, this.warp > 1, this.store.settings.smoke, { smoke: () => this.act('smoke'), fast: () => { this.warp = this.warp > 1 ? 1 : 4; }, resume: () => this.resume(), restart: () => this.restart(), photo: () => this.startPhoto(), settings: () => this.settings(), leave: () => this.leave() });
   }
 
   /** The flight stands still, the camera is free. */
@@ -301,7 +317,6 @@ export class App {
     this.sound.suspend();
     this.white.style.opacity = '0';
     this.menu.show(true);
-    this.menu.pick(this.world.site);
     this.demo();
     this.profileTimer = 0;
   }
@@ -366,12 +381,17 @@ export class App {
       keep('rings', this.rings?.hits); keep('race', this.task?.finish);
       if (s.phase === 'landed') keep('spot', st.toTarget);
       const now: Partial<Record<ChallengeId, number>> = { climb: st.gain, low: this.judge.low, tricks: this.judge.points, rings: this.rings?.hits };
+      const day = this.menu.day;
+      if (day) {
+        const c = this.challenges.find((x) => x.id === day.challenge.id)!, v = { climb: st.gain, low: this.judge.low, tricks: this.judge.points, rings: this.rings?.hits ?? 0, race: this.task?.finish ?? Infinity, spot: s.phase === 'landed' ? st.toTarget : Infinity }[c.id];
+        this.store.flewDay(day.key, Number.isFinite(v) ? v : 1e9, medalFor(c, v), !!c.less);
+      }
       for (const x of this.won) x.value = now[x.challenge.id] ?? x.value;
     }
     const slope = w.terrain.normalAt(s.g.pos[0], s.g.pos[2], 12);
     const steep = Math.acos(clamp(slope.y, 0, 1)) / DEG;
     const relaunch = s.phase === 'landed' && steep > 9 && steep < 38 ? () => this.relaunch(Math.atan2(slope.x, -slope.z)) : null;
-    const data = { session: s, world: w, broke, race: this.task?.finish ?? null, rings: this.rings?.ready ? ([this.rings.hits, this.rings.rings.length] as [number, number]) : null, won: this.won, low: this.judge.low, tricks: this.judge.points };
+    const data = { session: s, world: w, broke, race: this.task?.finish ?? null, rings: this.rings?.ready ? ([this.rings.hits, this.rings.rings.length] as [number, number]) : null, won: this.won, low: this.judge.low, tricks: this.judge.points, day: this.dayReport() };
     const show = () => (this.dialog = reportPanel(this.ui, data, this.units, {
       watch: this.rec.length > 8 ? () => this.watch() : null,
       again: () => { this.dialog = null; this.restart(); },
@@ -381,6 +401,16 @@ export class App {
     }));
     this.lastReport = show;
     show();
+  }
+
+  /** What the report says about the flight of the day. */
+  private dayReport() {
+    const d = this.menu.day, got = d && this.store.day(d.key);
+    if (!d || !got) return null;
+    const c = this.challenges.find((x) => x.id === d.challenge.id) ?? d.challenge, n = streak(this.store.flownDays, new Date()), done = got.best < 1e8;
+    const result = done ? resultText(c, got.best, this.units) : 'not finished yet';
+    const text = `Aufwind, flight of the day, ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}\n${d.site.name}, ${c.name.toLowerCase()}: ${result}${got.medal ? `, ${MEDALS[got.medal].toLowerCase()}` : ''}\n${location.origin}${location.pathname}?day`;
+    return { text, line: `${c.name}: ${result}${got.medal ? `, ${MEDALS[got.medal].toLowerCase()}` : ''}.`, streak: n };
   }
 
   /** The flight once more, filmed. */
@@ -393,6 +423,7 @@ export class App {
     for (const o of [this.rings, this.task]) if (o) o.group.visible = false;
     if (this.ghost) this.ghost.mesh.visible = false;
     v.setFirstPerson(false);
+    this.smoke?.clear();
     this.sound.start();
     this.replay = new Replay(this.ui, this.rec, s, (x, z) => this.world.heightAt(x, z), (x, y, z) => this.world.obstacle(x, y, z, 1.5) !== null, {
       view: (m) => { if (m !== 'film') this.rig.set(m); else v.setFirstPerson(false); },
@@ -404,6 +435,7 @@ export class App {
   private endReplay() {
     this.replay?.dispose();
     this.replay = null;
+    this.smoke?.clear();
     this.mode = 'report';
     this.labels.enabled = this.store.settings.labels;
     this.view?.setFirstPerson(false);
@@ -415,7 +447,7 @@ export class App {
   private relaunch(heading: number) {
     const old = this.session!, p = this.world.geo.toLatLon(old.g.pos[0], old.g.pos[2]);
     this.newFlight(false);
-    const s = new Session(wingById(this.store.settings.wing), this.world.weather, this.world, this.world.geo, { ...p, heading: heading / DEG }, this.world.site.landing);
+    const s = new Session(this.wing, this.world.weather, this.world, this.world.geo, { ...p, heading: heading / DEG }, this.world.site.landing);
     s.assist = this.store.settings.relaxed;
     s.onEvent = this.session!.onEvent;
     this.view!.dispose();
@@ -436,7 +468,7 @@ export class App {
 
   private settings() {
     settingsPanel(this.ui, this.store, 'DeviceOrientationEvent' in window && matchMedia('(pointer: coarse)').matches, (k) => this.applySetting(k), () => creditsPanel(this.ui), () => {
-      if (this.mode === 'menu') this.menu.pick(this.world.site);
+      if (this.mode === 'menu') this.menu.refresh();
     });
   }
 
@@ -465,6 +497,7 @@ export class App {
     if (this.mode === 'replay') { if (a === 'pause') this.endReplay(); else if (a === 'photo') this.startPhoto(); return; }
     if (a === 'photo' && (this.mode === 'flying' || this.mode === 'paused')) { this.startPhoto(); return; }
     if (this.mode === 'paused' && a === 'pause') { this.dialog?.close(); this.resume(); return; }
+    if (a === 'smoke' && (this.mode === 'flying' || this.mode === 'paused')) { s.smoke = !s.smoke; this.store.save(); this.hud.say(s.smoke ? 'Smoke on' : 'Smoke off', 1.4); return; }
     if (this.mode !== 'flying') return;
     if (a === 'pause' || a === 'help') { if (this.hud.mapOpen) this.hud.toggleMap(); else this.pause(); }
     else if (a === 'camera') { this.rig.next(); this.hud.cameraName(); if (this.rig.mode !== 'spectator' && this.rig.mode !== 'orbit') { s.camera = this.rig.mode; this.store.save(); } }
@@ -524,7 +557,8 @@ export class App {
     } else if (mode === 'flying' && s) {
       s.settle();
       const steps = s.phase === 'fly' && s.agl > 60 ? this.warp : 1;
-      for (let i = 0; i < steps; i++) { s.update(dt, inp); this.rec.update(dt, s); this.writer?.update(s.flightTime, s); }
+      for (let i = 0; i < steps; i++) { s.update(dt, inp); this.rec.update(dt, s, this.store.settings.smoke); this.writer?.update(s.flightTime, s); }
+      this.smoke?.trail(this.rec.time, s, world.weather, this.store.settings.smoke);
       this.ghost?.update(s.flightTime, s.g.pos[0], s.g.pos[2]);
       if (this.lesson) this.hud.hint(this.lesson.update(dt, s));
       const t = this.task, hit = t?.update(s);
@@ -546,7 +580,7 @@ export class App {
       const v = this.view, g = s.g;
       const pose = s.phase === 'fly' ? (s.agl < 9 && s.flightTime > 6 ? 'stand' : s.flightTime < 1.6 ? 'run' : 'fly') : s.phase === 'crashed' || s.phase === 'tree' ? 'fallen' : s.runSpeed > 0.3 ? 'run' : 'stand';
       const still = mode === 'paused' || mode === 'photo';
-      if (mode === 'replay' && this.replay) this.replay.update(dt);
+      if (mode === 'replay' && this.replay) { this.replay.update(dt); this.smoke?.replay(this.replay.t, this.rec, s, world.weather); }
       if (!still) v.update(this.time, dt, pose, s.runSpeed, s.rough, s.canopyPitch, s.inflation, s.footY);
       const film = mode === 'replay' && this.replay?.view === 'film' ? this.replay : null;
       if (this.photo) this.photo.apply(dt); else if (film) film.film.update(dt, film.t, film.speed, s, stage.camera); else this.rig.update(still ? 0 : dt, s, v);

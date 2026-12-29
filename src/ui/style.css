@@ -354,3 +354,27 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
 .replay output { font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .replay.quiet .panel { opacity: 0; }
 .replay.quiet .panel:focus-within { opacity: 1; }
+
+/* ---------------------------------------------------------------- flight of the day, colours */
+.today { margin-top: 10px; }
+.today .face, .today.on .face { background: var(--trail); color: #fff; }
+.today.on .face { background: #e8382a; }
+.facts.day { grid-template-columns: 1fr; gap: 9px; }
+.facts.day > div { display: grid; grid-template-columns: 74px 1fr; gap: 12px; align-items: baseline; border-top: 1px solid #e3e6e4; padding-top: 8px; }
+.facts.day dd { font: 700 17px/1.3 'Istok Web', sans-serif; }
+.facts.day dd small { display: block; font-size: 14px; font-weight: 400; color: var(--quiet); }
+.facts.day dd .medal { width: 18px; height: 18px; margin-right: 7px; vertical-align: -3px; }
+.facts.day dd small .sum { display: inline; }
+.today-line { font-size: 16px; padding: 8px 12px; border-left: 5px solid var(--trail); background: #f3f5f3; width: 100%; }
+.today-line .plain { font-size: 15.5px; margin-left: 4px; }
+.liveries { border-top: 1px solid #e3e6e4; padding: 10px 0 4px; display: grid; gap: 8px; }
+.liveries .note { font-size: 14px; color: var(--quiet); }
+.swatches { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px 8px; }
+.livery { display: grid; justify-items: center; gap: 7px; font-size: 12.5px; line-height: 1.1; text-align: center; cursor: pointer; position: relative; }
+.livery input { position: absolute; opacity: 0; inset: 0; margin: 0; width: 100%; height: 100%; cursor: pointer; }
+.livery i { width: 100%; height: 26px; border-radius: 16px 16px 3px 3px / 22px 22px 3px 3px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .5); }
+.livery input:checked ~ i { box-shadow: inset 0 0 0 1px rgb(0 0 0 / .5), 0 0 0 2px #fff, 0 0 0 5px var(--ink); }
+.livery input:focus-visible ~ i { outline: 3px solid var(--alpine); outline-offset: 5px; }
+.livery input:disabled { cursor: default; }
+.livery input:disabled ~ i { opacity: .38; }
+.livery input:disabled ~ span { color: var(--quiet); }

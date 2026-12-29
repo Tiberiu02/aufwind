@@ -1,5 +1,7 @@
 /** Signpost menu, site sheet, pause, settings and the flight report. */
 import { clamp } from '../core/math';
+import { dailyFor, streak, type Daily } from '../game/daily';
+import { LIVERIES } from '../game/liveries';
 import { MEDALS, challengesFor, type Challenge, type Medal } from '../game/challenges';
 import type { Session } from '../game/session';
 import { SITES, type Site } from '../game/sites';
@@ -20,6 +22,8 @@ export interface MenuHooks {
   select(site: Site): void;
   weather(c: Conditions): void;
   fly(mode: 'free' | 'lesson' | 'race' | 'rings'): void;
+  /** Another wing or other colours were chosen. */
+  glider(): void;
   settings(): void;
   credits(): void;
 }
@@ -32,6 +36,9 @@ export class Menu {
   private readonly sheet: HTMLElement;
   private readonly post: HTMLElement;
   private readonly count: HTMLElement;
+  private readonly today: HTMLElement;
+  /** The flight of the day, while it is chosen. */
+  day: Daily | null = null;
   private site: Site = SITES[0];
   private cond: Conditions = defaultConditions(SITES[0]);
   private profile: HTMLCanvasElement | null = null;
@@ -44,8 +51,10 @@ export class Menu {
       this.boards.set(s.id, b);
       return b;
     };
+    this.today = h('button', { class: 'board today', onclick: () => { this.pickDay(); this.root.classList.add('open'); } });
     this.post = h('nav', { class: 'post', 'aria-label': 'Flying sites' },
       h('div', { class: 'plate title' }, h('h1', {}, 'Aufwind'), h('p', {}, 'Paragliding over the real Alps, and beyond'), this.count = h('p', { class: 'count', hidden: true })),
+      this.today,
       h('h2', { class: 'plate' }, 'Switzerland'), ...SITES.filter((s) => s.swiss).map(board),
       h('h2', { class: 'plate' }, 'Further afield'), ...SITES.filter((s) => !s.swiss).map(board),
       h('div', { class: 'plate legend' }, h('p', {}, h('i', { class: 'k l1' }), 'relaxed'), h('p', {}, h('i', { class: 'k l2' }), 'some experience'), h('p', {}, h('i', { class: 'k l3' }), 'demanding')));
@@ -63,17 +72,39 @@ export class Menu {
   }
 
   pick(site: Site, tell = true) {
-    const changed = site !== this.site;
+    const changed = site !== this.site || !!this.day;
     this.site = site;
+    this.day = null;
     if (changed || !tell) this.cond = defaultConditions(site);
-    for (const [id, b] of this.boards) b.classList.toggle('on', id === site.id);
+    this.mark();
     this.render();
     if (tell && changed) this.hooks.select(site);
   }
 
+  pickDay(tell = true) {
+    const d = dailyFor(new Date());
+    if (tell && this.day?.key === d.key) return;
+    this.day = d;
+    this.site = d.site;
+    this.cond = { ...d.cond };
+    this.mark();
+    this.render();
+    if (tell) this.hooks.select(d.site);
+  }
+
+  private mark() {
+    for (const [id, b] of this.boards) b.classList.toggle('on', !this.day && id === this.site.id);
+    this.today.classList.toggle('on', !!this.day);
+  }
+
   show(v: boolean) {
     this.root.hidden = !v;
-    if (v) { this.render(); this.boards.get(this.site.id)?.scrollIntoView({ block: 'nearest' }); }
+    if (v) { this.render(); (this.day ? this.today : this.boards.get(this.site.id))?.scrollIntoView({ block: 'nearest' }); }
+  }
+
+  /** Draws the sheet again, say after the units changed. */
+  refresh() {
+    this.render();
   }
 
   /** Width covered by the panels, so that the view can centre on what is left. */
@@ -88,6 +119,8 @@ export class Menu {
       const got = Object.values(this.store.medals(id)).map((w) => w.medal).filter((m) => m > 0).sort((p, q) => q - p);
       b.querySelector('.dots')!.replaceChildren(...got.map((m) => h('i', { class: `medal m${m}` })));
     }
+    const d = dailyFor(new Date()), got = this.store.day(d.key), row = streak(this.store.flownDays, new Date());
+    this.today.replaceChildren(h('span', { class: 'face' }, h('span', { class: 'nm' }, 'Flight of the day'), h('span', { class: 'pl' }, `${d.site.name}, ${d.challenge.name.toLowerCase()}`), h('span', { class: 'al' }, row > 1 ? `${row} days` : ''), h('span', { class: 'dots' }, got?.medal ? h('i', { class: `medal m${got.medal}` }) : null)));
     const n = this.store.medalCount;
     this.count.hidden = !(n[0] + n[1] + n[2]);
     this.count.replaceChildren(...[2, 1, 0].filter((k) => n[k]).map((k) => h('span', {}, h('i', { class: `medal m${k + 1}` }), `${n[k]} ${MEDALS[k + 1].toLowerCase()}`)));
@@ -104,7 +137,36 @@ export class Menu {
     if (this.sum) this.sum.textContent = `${clock(c.time)}, wind ${compass(c.windDir)} ${u.speed(c.windSpeed / 3.6)} ${u.speedUnit}, ${thermalWord(c.thermals)}, cloud base ${u.altText(c.base)}`;
   }
 
+  /** Sheet for the flight of the day: nothing to choose, just go. */
+  private renderDay(d: Daily) {
+    const { store, units: u } = this, c = d.challenge, got = store.day(d.key), n = streak(store.flownDays, new Date()), s = d.site;
+    this.profile = h('canvas', { class: 'profile', width: 760, height: 190, role: 'img', 'aria-label': `Terrain between ${s.launch.name} and ${s.landing.name}` });
+    this.sum = h('p', { class: 'sum' });
+    this.summary();
+    this.medals();
+    this.status = h('p', { class: 'status' });
+    const goals = c.id === 'race' ? 'Your time against gold shows while you fly.' : `Bronze ${c.less ? 'within' : 'from'} ${resultText(c, c.levels[0], u)}, silver ${resultText(c, c.levels[1], u)}, gold ${resultText(c, c.levels[2], u)}.`;
+    this.sheet.replaceChildren(
+      h('button', { class: 'tool back', 'aria-label': 'Back to the list', onclick: () => this.root.classList.remove('open') }, svg(ICON.back)),
+      h('div', { class: 'body' },
+        h('header', {}, h('h2', {}, 'Flight of the day'), h('p', {}, new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))),
+        h('p', { class: 'blurb' }, `Everyone gets the same site, weather, glider and task today. ${n > 1 ? `You have flown ${n} days in a row.` : n === 1 && !got ? 'You flew yesterday. Keep it going.' : 'Tomorrow brings another one.'}`),
+        h('dl', { class: 'facts day' },
+          h('div', {}, h('dt', {}, 'Site'), h('dd', {}, s.name, h('small', {}, `${s.place}, ${s.country}`))),
+          h('div', {}, h('dt', {}, 'Task'), h('dd', {}, c.name, h('small', {}, `${c.how}. ${goals}`))),
+          h('div', {}, h('dt', {}, 'Weather'), h('dd', {}, d.weather[0].toUpperCase() + d.weather.slice(1), h('small', {}, this.sum))),
+          h('div', {}, h('dt', {}, 'Glider'), h('dd', {}, d.wing.name, h('small', {}, d.wing.blurb))),
+          got ? h('div', {}, h('dt', {}, 'Your best'), h('dd', {}, h('i', { class: `medal m${got.medal}` }), got.best < 1e8 ? resultText(c, got.best, u) : 'Not finished yet')) : null),
+        h('figure', {}, this.profile, h('figcaption', {}, `Launch ${u.altText(s.launch.altitude)}, landing ${s.landing.name} ${u.altText(s.landing.altitude)}`)),
+        h('p', { class: 'tip' }, h('b', {}, 'Local knowledge '), s.tip)),
+      h('footer', {},
+        h('button', { class: 'go', onclick: () => this.hooks.fly(c.course ? (c.id as 'rings' | 'race') : 'free') }, 'Fly'),
+        h('button', { class: 'plain', onclick: () => this.pick(s) }, 'Choose weather and glider yourself'),
+        this.status));
+  }
+
   private render() {
+    if (this.day) { this.renderDay(this.day); return; }
     const { site: s, units: u, store } = this, set = store.settings, c = this.cond, b = store.best(s.id);
     const drop = s.launch.altitude - s.landing.altitude;
     this.profile = h('canvas', { class: 'profile', width: 760, height: 190, role: 'img', 'aria-label': `Terrain between ${s.launch.name} and ${s.landing.name}` });
@@ -138,10 +200,10 @@ export class Menu {
       h('div', { class: 'wings', role: 'radiogroup' }, ...WINGS.map((w) => {
         const r = h('input', { type: 'radio', name: 'wing', value: w.id });
         r.checked = w.id === set.wing;
-        r.addEventListener('change', () => { set.wing = w.id; store.save(); wingText(); });
+        r.addEventListener('change', () => { set.wing = w.id; store.save(); wingText(); this.hooks.glider(); });
         return h('label', { class: 'wing' }, r, h('i', { style: { background: `linear-gradient(90deg, ${w.colors.top} 0 55%, ${w.colors.accent} 55% 88%, ${w.colors.accent2} 88%)` } }),
           h('b', {}, w.name), h('span', {}, `${w.cls.replace(' · ', ', ')}. ${u.speed(w.trimSpeed / 3.6)} to ${u.speed(w.topSpeed / 3.6)} ${u.speedUnit}, glide ${w.trimGlide.toFixed(1)}`), h('small', {}, w.blurb));
-      })));
+      })), this.colours());
     const real = h('input', { type: 'checkbox', role: 'switch' });
     real.checked = !set.relaxed;
     real.addEventListener('change', () => { set.relaxed = !real.checked; store.save(); });
@@ -181,6 +243,21 @@ export class Menu {
         this.status));
   }
 
+  /** Colours for the wing, bought with medals. */
+  private colours() {
+    const { store } = this, set = store.settings, have = store.points, own = WINGS.find((w) => w.id === set.wing)!.colors;
+    const note = h('p', { class: 'note' }), next = LIVERIES.find((l) => l.points > have);
+    note.textContent = next ? `Medals bring more: bronze counts 1, silver 2, gold 3. You have ${have}, ${next.name} takes ${next.points}.` : 'You have won them all.';
+    const one = (id: string, name: string, css: string, points: number) => {
+      const r = h('input', { type: 'radio', name: 'livery', value: id });
+      r.checked = (LIVERIES.some((l) => l.id === set.livery && l.points <= have) ? set.livery : '') === id;
+      r.disabled = points > have;
+      r.addEventListener('change', () => { set.livery = id; store.save(); this.hooks.glider(); });
+      return h('label', { class: 'livery', title: points > have ? `${name}: takes ${points} points` : name }, r, h('i', { style: { background: css } }), h('span', {}, points > have ? String(points) : name));
+    };
+    return h('div', { class: 'liveries' }, h('p', { class: 'lb' }, 'Colours'), h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Colours' }, one('', "Maker's", `linear-gradient(90deg, ${own.top} 0 55%, ${own.accent} 55% 88%, ${own.accent2} 88%)`, 0), ...LIVERIES.map((l) => one(l.id, l.name, l.css, l.points))), note);
+  }
+
   setStatus(t: string) {
     if (this.status && this.status.textContent !== t) this.status.textContent = t;
   }
@@ -203,7 +280,7 @@ export class Menu {
     hs.forEach((y, i) => { const t = e0 + ((e1 - e0) * i) / n; if (i) g.lineTo(X(t), Y(y)); else g.moveTo(X(t), Y(y)); });
     g.strokeStyle = '#000'; g.lineWidth = 2.5; g.stroke();
     // straight glide with the chosen wing
-    const w = WINGS.find((q) => q.id === this.store.settings.wing)!, yl = y0 - L / w.trimGlide, stop = yl < lo ? (y0 - lo) / (y0 - yl) : 1;
+    const w = this.day?.wing ?? WINGS.find((q) => q.id === this.store.settings.wing)!, yl = y0 - L / w.trimGlide, stop = yl < lo ? (y0 - lo) / (y0 - yl) : 1;
     g.beginPath(); g.moveTo(X(0), Y(y0 + 2)); g.lineTo(X(stop), Y(Math.max(lo, yl)));
     g.setLineDash([11, 8]); g.strokeStyle = '#d52b1e'; g.lineWidth = 3; g.stroke(); g.setLineDash([]);
     g.font = '400 19px "Istok Web", sans-serif'; g.fillStyle = '#000';
@@ -259,17 +336,18 @@ export function settingsPanel(parent: HTMLElement, store: Store, tiltSupported: 
   return d;
 }
 
-export function pausePanel(parent: HTMLElement, touch: boolean, fast: boolean, hooks: { resume(): void; restart(): void; photo(): void; fast(): void; settings(): void; leave(): void }) {
+export function pausePanel(parent: HTMLElement, touch: boolean, fast: boolean, smoke: boolean, hooks: { smoke(): void; resume(): void; restart(): void; photo(): void; fast(): void; settings(): void; leave(): void }) {
   const key = (k: string, t: string) => [h('dt', {}, k), h('dd', {}, t)];
   const keys = touch
     ? h('dl', { class: 'keys' }, ...[['Left or right side, pull down', 'Brake that side to turn'], ['Both sides down', 'Slow down, and flare to land'], ['Slide a thumb sideways', 'Shift your weight'], ['Middle of the screen, drag', 'Look around'], ['Speed bar', 'Faster, half or full'], ['Big ears', 'Come down faster, steer by leaning']].flatMap(([a, b]) => key(a, b)))
-    : h('dl', { class: 'keys' }, ...[['A D or ← →', 'Turn'], ['Shift with a turn', 'Turn hard'], ['S or ↓', 'Both brakes: slow down, flare'], ['W or ↑', 'Speed bar'], ['Q E', 'Left or right brake alone'], ['B', 'Big ears: come down faster'], ['Space', 'Run'], ['C', 'Camera'], ['Drag, wheel', 'Look around, zoom'], ['F', 'Photo mode'], ['M', 'Map'], ['T', 'Time ×4'], ['L', 'Names'], ['N', 'Sound']].flatMap(([a, b]) => key(a, b)));
+    : h('dl', { class: 'keys' }, ...[['A D or ← →', 'Turn'], ['Shift with a turn', 'Turn hard'], ['S or ↓', 'Both brakes: slow down, flare'], ['W or ↑', 'Speed bar'], ['Q E', 'Left or right brake alone'], ['B', 'Big ears: come down faster'], ['Space', 'Run'], ['C', 'Camera'], ['Drag, wheel', 'Look around, zoom'], ['F', 'Photo mode'], ['X', 'Smoke'], ['M', 'Map'], ['T', 'Time ×4'], ['L', 'Names'], ['N', 'Sound']].flatMap(([a, b]) => key(a, b)));
   const d = dialog(parent, 'pause', h('h2', {}, 'Paused'),
     h('div', { class: 'acts' },
       h('button', { class: 'go', onclick: () => { d.close(); hooks.resume(); } }, 'Keep flying'),
       h('button', { class: 'plain', onclick: () => { d.close(); hooks.restart(); } }, 'Back to launch'),
       h('button', { class: 'plain', onclick: () => { d.close(); hooks.fast(); hooks.resume(); } }, fast ? 'Back to normal time' : 'Speed up time four times'),
       h('button', { class: 'plain', onclick: () => { d.close(); hooks.photo(); } }, 'Take a photo'),
+      h('button', { class: 'plain', onclick: () => { d.close(); hooks.smoke(); hooks.resume(); } }, smoke ? 'Smoke off' : 'Smoke on'),
       h('button', { class: 'plain', onclick: () => hooks.settings() }, 'Settings'),
       h('button', { class: 'plain', onclick: () => { d.close(); hooks.leave(); } }, 'Choose another site')),
     keys);
@@ -307,6 +385,7 @@ export interface Report {
   /** Metres flown low, and points for tricks. */
   low: number;
   tricks: number;
+  day: { text: string; line: string; streak: number } | null;
 }
 
 export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks: { again(): void; watch: (() => void) | null; menu(): void; save(): void; relaunch: (() => void) | null }) {
@@ -338,6 +417,7 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
 
   const d = dialog(parent, 'report',
     h('header', {}, h('h2', {}, title), h('p', {}, text)),
+    r.day ? h('p', { class: 'today-line' }, h('b', {}, 'Flight of the day '), r.day.line, r.day.streak > 1 ? ` ${r.day.streak} days in a row.` : '', ' ', h('button', { class: 'plain', onclick: (e: Event) => void share(r.day!.text, e.currentTarget as HTMLButtonElement) }, 'Share')) : null,
     r.won.length ? h('ul', { class: 'wins' }, ...r.won.map((w) => h('li', {}, h('i', { class: `medal m${w.medal}` }), h('b', {}, w.challenge.name), h('span', {}, `${MEDALS[w.medal]}, ${resultText(w.challenge, w.value, u)}`), w.medal === 1 || w.medal === 2 ? h('small', {}, `${MEDALS[w.medal + 1].toLowerCase()} ${w.challenge.less ? 'within' : 'from'} ${resultText(w.challenge, w.challenge.levels[w.medal], u)}`) : null))) : null,
     h('dl', { class: 'facts' },
       row('Airtime', duration(st.duration), r.broke.includes('duration')),
@@ -360,6 +440,14 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
       h('button', { class: 'plain', onclick: () => { d.close(); hooks.menu(); } }, 'Choose another site'),
       s.track.length > 5 ? h('button', { class: 'plain', onclick: () => hooks.save() }, 'Save track (IGC)') : null));
   return d;
+}
+
+/** Hands a text to the phone's share sheet, or to the clipboard. */
+async function share(text: string, b: HTMLButtonElement) {
+  try {
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ text });
+    else { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Share'), 2000); }
+  } catch { /* closed without sharing */ }
 }
 
 function drawBaro(cv: HTMLCanvasElement, s: Session, u: Units, world: World) {
