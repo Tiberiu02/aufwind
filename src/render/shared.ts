@@ -35,6 +35,8 @@ export const shared = {
   uGliderMat: { value: new THREE.Matrix4().makeScale(0, 0, 0) },
   uGliderShade: { value: 0 },
   uGliderLod: { value: 0 },
+  /** Landing target painted on the grass: x, z, radius, on. */
+  uPad: { value: new THREE.Vector4(0, 0, 10, 0) },
 };
 export type SharedUniforms = typeof shared;
 

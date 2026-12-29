@@ -114,6 +114,8 @@ export interface WeatherSetup {
   /** Coastal sites have no valley shelter. */
   coastal: boolean;
   valleyWind: number;
+  /** Take-off position; a dependable thermal is placed on the slope below it. */
+  launch?: { x: number; z: number; heading: number };
   /** Known trigger points, always working. */
   hotspots: { x: number; z: number; strength: number }[];
   /** Average ground colour, sRGB 0..255. */
@@ -254,8 +256,8 @@ export class Weather {
       const period = lerp(14, 24, R()) * 60;
       this.thermals.push({
         id: this.thermals.length, x, z, ground,
-        strength: k * lerp(1.7, 4.6, clamp01(q)) * clamp(Math.pow(depth / 1500, 0.4), 0.55, 1.25),
-        radius: lerp(62, 105, R()) * clamp(Math.pow(depth / 1500, 0.35), 0.6, 1.3),
+        strength: k * lerp(4.3, 8, clamp01(q)) * clamp(Math.pow(depth / 1500, 0.4), 0.55, 1.25),
+        radius: lerp(145, 235, R()) * clamp(Math.pow(depth / 1500, 0.35), 0.6, 1.3),
         period, duty: hot ? 0.93 : lerp(0.55, 0.78, clamp01(q)),
         offset: hot ? period * 0.3 : R() * period,
         active: 0, cloud: 0, top: this.cond.base + lerp(-60, 90, R()), seed: (R() * 1e6) | 0,
@@ -267,7 +269,20 @@ export class Weather {
         if (d < 1) pot[j * n + i] *= d * d * d * 0.6;
       }
     };
-    for (const hs of s.hotspots) push(hs.x, hs.z, hs.strength, true);
+    if (s.launch && !s.coastal) {
+      // The house thermal: the warmest ground a little below take-off, where a pilot arrives with height to spare.
+      const L = s.launch, y0 = c.height(L.x, L.z), hd = L.heading * DEG;
+      let best = -1, bx = 0, bz = 0;
+      for (let a = -1.2; a <= 1.21; a += 0.2) for (let d = 260; d <= 1000; d += 60) {
+        const x = L.x + Math.sin(hd + a) * d, z = L.z - Math.cos(hd + a) * d, drop = y0 - c.height(x, z);
+        const i = Math.round((x - c.ox) / cell), j = Math.round((z - c.oz) / cell);
+        if (!(drop > 60) || i < 0 || j < 0 || i >= n || j >= n) continue;
+        const v = (pot[j * n + i] + 0.05) * Math.exp(-(((drop - 170) / 130) ** 2)) * (1.25 - d / 1300) * (1 - 0.25 * Math.abs(a));
+        if (v > best) { best = v; bx = x; bz = z; }
+      }
+      if (best > 0) push(bx, bz, 0.7, true);
+    }
+    for (const hs of s.hotspots) if (!this.thermals.some((t) => Math.hypot(t.x - hs.x, t.z - hs.z) < 800)) push(hs.x, hs.z, hs.strength, true);
     let first = 0;
     for (let q = 0; q < 110; q++) {
       let best = -1, v = 0;
@@ -364,14 +379,14 @@ export class Weather {
     const h = (y - q.ground) / span;
     if (h > 1.04) return 0;
     const l = this.lean(q, y);
-    const wob = 0.22 * q.radius;
+    const wob = 0.14 * q.radius;
     const cx = q.x + l.x + wob * noise3(this.t / 45, y / 220, q.seed), cz = q.z + l.z + wob * noise3(this.t / 45, y / 220, q.seed + 31.7);
     const hh = clamp(h, 0.02, 1);
     const r = q.radius * (0.55 + 0.75 * Math.pow(hh, 0.45));
     const d2 = ((x - cx) ** 2 + (z - cz) ** 2) / (r * r);
     if (d2 > 9) return 0;
     // strongest in the lower middle, easing off below cloud base
-    const prof = Math.pow(hh, 0.3) * (1.18 - 0.62 * hh) * (1 - smoothstep(0.97, 1.04, h));
+    const prof = Math.pow(hh, 0.22) * (1.18 - 0.62 * hh) * (1 - smoothstep(0.97, 1.04, h));
     const w = q.strength * q.active * prof * smoothstep(0, 35, agl);
     return w * Math.exp(-d2) * (1 - 0.92 * d2);
   }

@@ -1,3 +1,82 @@
 # Aufwind
 
-A realistic paragliding simulator in the browser, flying over real terrain. Work in progress.
+A paragliding simulator that runs in the browser, over real terrain. *Aufwind* is German for rising air.
+
+**Play it: <https://tiberiu02.github.io/aufwind/>** (computer or phone, nothing to install)
+
+![Follow camera above Interlaken with Eiger, Mönch and Jungfrau](docs/flight.jpg)
+
+| | |
+| --- | --- |
+| ![The signpost menu](docs/menu.jpg) | ![In front of the Eiger](docs/eiger.jpg) |
+| ![Pilot's view](docs/pilot.jpg) | ![On a phone](docs/phone.jpg) |
+
+## Where you can fly
+
+**Switzerland:** Niederhorn (Interlaken), First (Grindelwald), Schiltgrat (Lauterbrunnen), Riffelberg (Zermatt), Fiescheralp (Aletsch), Les Ruinettes (Verbier), Ebenalp (Appenzell), Sonchaux (Lake Geneva), Rigi Kulm (Lake Lucerne)
+
+**Further afield:** Col de la Forclaz (Annecy), Plan de l'Aiguille (Chamonix), Dune du Pilat, Izaña (Tenerife), Babadağ (Ölüdeniz), Sarangkot (Pokhara), Asagiri (Mount Fuji), Pedra Bonita (Rio de Janeiro), Makapu'u (Hawai'i), Lion's Head (Cape Town)
+
+Launches and landing fields are where they are in reality, mostly as mapped in OpenStreetMap.
+
+## Controls
+
+| | Keyboard | Touch |
+| --- | --- | --- |
+| Run and launch | hold `Space` | hold the button |
+| Turn | `A` `D` or `←` `→`, with `Shift` for a hard turn | pull the left or right side of the screen down |
+| Slow down, flare | `S` or `↓` | pull both sides down |
+| Speed bar | `W` or `↑` | speed bar button |
+| One brake at a time | `Q` `E` | |
+| Weight shift only | | slide a thumb sideways, or tilt the phone (in the settings) |
+| Camera, map, time ×4 | `C`, `M`, `T` | buttons |
+| Look around, zoom | drag, wheel | drag in the middle, pinch |
+
+A gamepad works too: the triggers are the brakes. "Fly with lesson" explains the rest in the air.
+
+## What is simulated
+
+- **The glider.** Lift, drag and moment are computed for 14 strips along the canopy, 200 times per second. Each strip has its own airspeed, angle of attack and internal pressure, so stalls, spins, spirals, asymmetric collapses and surges come out of the physics and are not scripted. Five wings are matched to typical data-sheet numbers, from a school glider to a mini wing. "Real air" off softens the turbulence and keeps the wing open.
+- **The air.** The wind is solved over the actual terrain with a potential-flow model, so there is lift in front of ridges, sink and rotor behind them, and stronger wind over crests. On top come valley and slope winds that follow the sun, and thermals that start where sunny, dry, steep ground really is, lean with the wind and build the clouds you see. The other pilots and the birds use the same air: where they climb, you can climb.
+- **The place.** Elevation, aerial photos, houses, forests and cableways are streamed while you fly, with more detail the closer you get. In Switzerland that is elevation from laser scans and 10 cm photos.
+- **The light.** Sky, haze and sunlight come from an atmosphere model for the date, time and position of the sun.
+
+It is a game. It cannot teach you to fly: for that, find a certified school.
+
+## Running it yourself
+
+```sh
+npm install
+npm run dev     # http://127.0.0.1:5173
+npm test        # flight model and wind solver
+npm run build   # static files in dist/
+```
+
+Built with TypeScript, [three.js](https://threejs.org) and Vite. All models and sounds are generated in code; the repository holds no assets apart from the icons and screenshots. Every push to `main` is tested and published to GitHub Pages.
+
+| Folder | What is in it |
+| --- | --- |
+| `src/sim` | Glider aerodynamics, wind solver, thermals and turbulence |
+| `src/world` | Terrain streaming, map geometry, atmosphere, vegetation, buildings |
+| `src/render` | Sky, clouds, canopy, pilot and other models |
+| `src/game` | Sites, flight session, cameras, input, other pilots |
+| `src/ui` | Menu, instruments, map, panels |
+
+## Data and licences
+
+The code is under the [MIT licence](LICENSE). The map data belongs to others and is loaded from their public services while you play:
+
+| Data | Source |
+| --- | --- |
+| Aerial photos and national map, Switzerland | © [swisstopo](https://www.swisstopo.admin.ch) |
+| Aerial photos, France | © [IGN](https://geoservices.ign.fr/bdortho), BD ORTHO |
+| Aerial photos, Spain | [PNOA](https://pnoa.ign.es) © Instituto Geográfico Nacional, CC BY 4.0 |
+| Aerial photos, Japan | [GSI](https://maps.gsi.go.jp/development/ichiran.html) tiles |
+| Aerial photos, United States | [USGS](https://basemap.nationalmap.gov) The National Map |
+| Satellite images elsewhere | [Sentinel-2 cloudless 2020](https://s2maps.eu) by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2020), CC BY-NC-SA 4.0 |
+| Elevation | © [Mapterhorn](https://mapterhorn.com/attribution) and its sources |
+| Buildings, forests, cableways, names | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, served by [OpenFreeMap](https://openfreemap.org) |
+
+**The satellite images may only be used non-commercially.** They cover Ölüdeniz, Pokhara, Rio de Janeiro and Cape Town. For commercial use, replace that source in `src/world/sources.ts`.
+
+Typefaces: Istok Web and B612, both under the SIL Open Font License.

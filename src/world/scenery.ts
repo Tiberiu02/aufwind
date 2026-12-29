@@ -92,6 +92,16 @@ export class Scenery {
   private readonly rgb: [number, number, number] = [0, 0, 0];
   private time = 0;
   loadedTiles = 0;
+  /** Strips kept free of trees: the take-off run and the landing field. */
+  readonly clear: { ax: number; az: number; bx: number; bz: number; r: number }[] = [];
+
+  private cleared(x: number, z: number) {
+    for (const c of this.clear) {
+      const dx = c.bx - c.ax, dz = c.bz - c.az, t = clamp(((x - c.ax) * dx + (z - c.az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+      if (Math.hypot(x - c.ax - dx * t, z - c.az - dz * t) < c.r) return true;
+    }
+    return false;
+  }
 
   constructor(private readonly geo: GeoFrame, private readonly terrain: Terrain, private readonly q: Quality, private readonly flora: Flora, private readonly alpineHouses: boolean) {
     this.worker = new Worker(new URL('../workers/vector.worker.ts', import.meta.url), { type: 'module' });
@@ -242,7 +252,7 @@ export class Scenery {
       const fx = (u + 0.1 + 0.8 * h1) / n, fz = (v + 0.1 + 0.8 * h2) / n;
       const x = x0 + fx * s, z = z0 + fz * s;
       const cv = cover[Math.min(N - 1, ((j - tile.y * SPLIT) * per + fz * per) | 0) * N + Math.min(N - 1, ((i - tile.x * SPLIT) * per + fx * per) | 0)];
-      if (cv === COVER.water || cv === COVER.ice || cv === COVER.rock || cv === COVER.sand) continue;
+      if (cv === COVER.water || cv === COVER.ice || cv === COVER.rock || cv === COVER.sand || this.cleared(x, z)) continue;
       if (!this.terrain.colorAt(x, z, rgb)) continue;
       const [r, g, b] = rgb, l = r * 0.3 + g * 0.59 + b * 0.11;
       const green = g > r * 1.03 && g > b * 1.02;

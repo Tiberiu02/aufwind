@@ -1,0 +1,19 @@
+{
+  "name": "Aufwind, a paragliding simulator",
+  "short_name": "Aufwind",
+  "description": "Fly a paraglider over the real Alps, in the browser.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "background_color": "#3f6fa6",
+  "theme_color": "#3f6fa6",
+  "categories": ["games", "simulation", "sports"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

@@ -17,6 +17,7 @@ import { Lesson } from './lesson';
 import { Session, type PilotInput } from './session';
 import { siteById, type Site } from './sites';
 import { Store, Units, type Settings } from './store';
+import { Task } from './task';
 import { World } from './world';
 
 type Mode = 'menu' | 'loading' | 'flying' | 'paused' | 'report';
@@ -39,6 +40,8 @@ export class App {
   private auto: Autopilot | null = null;
   private lesson: Lesson | null = null;
   private lessonMode = false;
+  private race = false;
+  task: Task | null = null;
   private warp = 1;
   private last = performance.now();
   private time = 0;
@@ -63,11 +66,11 @@ export class App {
     ui.append(this.white);
     this.input = new Input(canvas);
     this.rig = new CameraRig(this.stage.camera, (x, z) => this.world.heightAt(x, z));
-    this.hud = new Hud(ui, this.input, this.rig, this.units, this.store, { pause: () => this.pause(), camera: () => this.act('camera'), mute: () => this.act('mute'), marks: () => ({}) });
+    this.hud = new Hud(ui, this.input, this.rig, this.units, this.store, { pause: () => this.pause(), camera: () => this.act('camera'), mute: () => this.act('mute'), marks: () => this.marks() });
     this.menu = new Menu(ui, this.store, this.units, {
       select: (site) => this.open(site),
       weather: (c) => void this.world.setConditions(c).then(() => this.demo()),
-      fly: (lesson) => this.fly(lesson),
+      fly: (mode) => this.fly(mode === 'lesson', mode === 'race'),
       settings: () => this.settings(),
       credits: () => creditsPanel(ui),
     });
@@ -78,13 +81,23 @@ export class App {
     this.sound.varioOn = s.vario;
     this.input.assist = s.relaxed;
     this.labels.enabled = s.labels;
-    for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => this.sound.start(), { passive: true });
+    for (const e of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(e, () => { if (this.mode !== 'paused') this.sound.start(); }, { passive: true });
     document.addEventListener('visibilitychange', () => { if (document.hidden) { this.sound.suspend(); if (this.mode === 'flying' && this.session?.phase === 'fly') this.pause(); } });
 
     const site = siteById(new URLSearchParams(location.search).get('site') ?? s.site);
     this.menu.pick(site, false);
     this.open(site);
     requestAnimationFrame(this.frame);
+  }
+
+  private marks() {
+    const w = this.world, y = this.session?.g.pos[1] ?? 0;
+    const t = this.task;
+    return {
+      others: w.showTraffic ? w.traffic.positions : [],
+      line: t ? [w.launch, ...t.points] : undefined,
+      circles: w.showLift ? w.weather.thermals.filter((t) => t.active > 0.15).map((t) => { const l = w.weather.lean(t, y); return { x: t.x + l.x, z: t.z + l.z, r: t.radius, color: '#0b7a3b', fill: true }; }) : t ? t.points.map((p, i) => ({ x: p.x, z: p.z, r: p.r, color: i < t.index ? '#8e969b' : '#d52b1e', label: i < 2 ? String(i + 1) : undefined, fill: i === t.index })) : [],
+    };
   }
 
   // ------------------------------------------------------------------ worlds
@@ -96,12 +109,14 @@ export class App {
     this.store.settings.site = site.id;
     this.store.save();
     this.world = new World(this.stage, site, cond);
+    this.world.showLift = false;
+    this.world.showTraffic = this.store.settings.traffic;
     this.labels.attach(this.world);
     const L = this.world.launch;
     // Look from the launch towards the landing until terrain arrives.
     const cam = this.stage.camera;
     cam.position.set(L.x, site.launch.altitude + 60, L.z);
-    cam.rotation.set(-0.12, -site.launch.heading * DEG, 0, 'YXZ');
+    cam.rotation.set(-0.12, -(site.look ?? site.launch.heading) * DEG, 0, 'YXZ');
     this.stage.sky.computeNow(site.launch.altitude);
     this.profileTimer = 0;
   }
@@ -133,6 +148,7 @@ export class App {
     this.session = null;
     this.auto = null;
     this.lesson = null;
+    if (this.task) { this.stage.scene.remove(this.task.group); this.task.dispose(); this.task = null; }
     this.dialog?.close();
     this.dialog = null;
   }
@@ -149,13 +165,14 @@ export class App {
     s.startAirborne(p.x, y, p.z, hd + 1.1);
     this.auto = new Autopilot(s, [at(site.coastal ? 110 : 420, 500), at(site.coastal ? 110 : 900, 0), at(site.coastal ? 110 : 420, -500), at(site.coastal ? 90 : 220, 0)], (a, b) => world.heightAt(a, b));
     this.rig.zoom = 1.3;
-    this.menuYaw = hd + 1.1 + 0.8 * Math.PI - (hd - 0.5);
+    this.menuYaw = hd + 1.1 + 0.8 * Math.PI - (site.look ?? site.launch.heading) * DEG - 0.25;
     this.menuTime = 0;
   }
 
   // ------------------------------------------------------------------ flow
 
-  fly(lesson: boolean) {
+  fly(lesson: boolean, race = false) {
+    this.race = race;
     this.sound.start();
     this.lessonMode = lesson;
     this.menu.setStatus('Laying out the wing');
@@ -172,6 +189,7 @@ export class App {
     this.mode = 'flying';
     this.menu.setStatus('');
     this.menu.show(false);
+    if (this.race && !this.task) { this.task = new Task(this.world); this.stage.scene.add(this.task.group); }
     this.hud.begin(this.world);
     this.input.enabled = true;
     this.input.recentreTilt();
@@ -198,7 +216,7 @@ export class App {
   }
 
   restart() {
-    this.fly(this.lessonMode && !this.store.settings.taught);
+    this.fly(this.lessonMode && !this.store.settings.taught, this.race);
   }
 
   leave() {
@@ -221,12 +239,12 @@ export class App {
     this.hud.hide();
     if (st.duration > 8 && s.phase === 'landed') this.store.settings.taught = true;
     this.store.save();
-    const broke = st.duration > 5 ? this.store.record(w.site.id, { duration: st.duration, gain: st.gain, distance: st.distance, spot: s.phase === 'landed' ? st.toTarget : null, race: null }) : [];
+    const broke = st.duration > 5 ? this.store.record(w.site.id, { duration: st.duration, gain: st.gain, distance: st.distance, spot: s.phase === 'landed' ? st.toTarget : null, race: this.task?.finish ?? null }) : [];
     if (broke.length) this.sound.event('goal');
     const slope = w.terrain.normalAt(s.g.pos[0], s.g.pos[2], 12);
     const steep = Math.acos(clamp(slope.y, 0, 1)) / DEG;
     const relaunch = s.phase === 'landed' && steep > 9 && steep < 38 ? () => this.relaunch(Math.atan2(slope.x, -slope.z)) : null;
-    this.dialog = reportPanel(this.ui, { session: s, world: w, broke, lesson: this.lessonMode, race: null }, this.units, {
+    this.dialog = reportPanel(this.ui, { session: s, world: w, broke, race: this.task?.finish ?? null }, this.units, {
       again: () => { this.dialog = null; this.restart(); },
       menu: () => { this.dialog = null; this.leave(); },
       save: () => this.saveIgc(s),
@@ -258,7 +276,7 @@ export class App {
   }
 
   private settings() {
-    settingsPanel(this.ui, this.store, 'DeviceOrientationEvent' in window && matchMedia('(pointer: coarse)').matches, (k) => this.applySetting(k), () => {
+    settingsPanel(this.ui, this.store, 'DeviceOrientationEvent' in window && matchMedia('(pointer: coarse)').matches, (k) => this.applySetting(k), () => creditsPanel(this.ui), () => {
       if (this.mode === 'menu') this.menu.pick(this.world.site);
     });
   }
@@ -268,6 +286,7 @@ export class App {
     if (k === 'volume') this.sound.volume = s.volume;
     else if (k === 'vario') this.sound.varioOn = s.vario;
     else if (k === 'labels') this.labels.enabled = s.labels;
+    else if (k === 'traffic') this.world.showTraffic = s.traffic;
     else if (k === 'quality') this.stage.setQuality(s.quality === 'auto' ? guessQuality() : s.quality);
     else if (k === 'tilt') { if (!(await this.input.enableTilt(s.tilt))) { s.tilt = false; this.store.save(); this.hud.say('The phone did not allow motion access', 3); } }
   }
@@ -291,12 +310,14 @@ export class App {
   private readonly frame = (now: number) => {
     requestAnimationFrame(this.frame);
     const ms = now - this.last;
+    // 60 to 75 pictures a second are plenty for a paraglider and save the battery; a paused game needs few.
+    if (ms < (this.mode === 'paused' ? 180 : 10.5)) return;
     this.last = now;
     const dt = Math.min(0.1, Math.max(0.001, ms / 1000));
     this.frames++;
     this.time += dt;
     this.tick(dt);
-    this.stage.adapt(ms);
+    if (this.mode !== 'paused') this.stage.adapt(ms);
   };
 
   tick(dt: number) {
@@ -324,6 +345,12 @@ export class App {
       const steps = s.phase === 'fly' && s.agl > 60 ? this.warp : 1;
       for (let i = 0; i < steps; i++) s.update(dt, inp);
       if (this.lesson) this.hud.hint(this.lesson.update(dt, s));
+      const t = this.task, hit = t?.update(s);
+      if (t && hit) {
+        this.sound.event('goal');
+        this.hud.say(t.finish !== null ? `Goal! ${duration(t.finish)}. Now land safely` : `${hit[0].toUpperCase()}${hit.slice(1)} reached. Next: ${t.next.name}`, 4);
+      }
+      this.hud.goal = t && t.finish === null ? { ...t.next, left: t.remaining(s.g.pos[0], s.g.pos[2]) } : null;
       this.hud.update(dt, s, world);
       if (s.over) {
         this.reportDelay += dt;
@@ -338,7 +365,9 @@ export class App {
       this.rig.update(mode === 'paused' ? 0 : dt, s, v);
       if (mode === 'menu') this.shiftView(dt);
       stage.camera.updateMatrixWorld();
-      world.update(dt, { x: g.pos[0], y: g.pos[1], z: g.pos[2] });
+      const here = { x: g.pos[0], y: g.pos[1], z: g.pos[2] };
+      world.showLift = this.store.settings.lift && mode !== 'menu';
+      world.update(mode === 'paused' ? 0 : dt, here, here);
       v.renderShadow(stage.renderer, stage.camera, world.heightAt(g.pos[0], g.pos[2]));
       const inside = world.clouds?.inside ?? 0;
       this.white.style.opacity = mode === 'menu' ? '0' : String((0.96 * inside).toFixed(3));

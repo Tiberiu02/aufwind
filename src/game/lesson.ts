@@ -23,7 +23,7 @@ export class Lesson {
     // ---- close to the ground the landing always comes first
     if (s.flightTime > 12 && s.agl < 55 && s.phase === 'fly') {
       const down = s.vario < 0.6;
-      if (s.agl < 5.5 && down) { this.flared = true; return T ? 'Now! Pull both sides all the way down' : 'Now! Hold S or ↓ to pull both brakes'; }
+      if (s.agl < (s.assist ? 5.5 : 2.4) && down) { this.flared = true; return T ? 'Now! Pull both sides all the way down' : 'Now! Hold S or ↓ to pull both brakes'; }
       if (s.agl < 16 && down) return 'Fly straight, hands up, legs down';
       const w = s.wind, ws = Math.hypot(w[0], w[2]);
       if (ws > 1.2 && down && (this.full || !this.flared)) {

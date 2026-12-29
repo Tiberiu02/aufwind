@@ -190,7 +190,7 @@ async function buildHeights(m: NodeRequest) {
     // Lakes and the sea are perfectly level in the elevation data; land almost never is.
     const flat = Math.abs(l0 - h) < eps && Math.abs(r0 - h) < eps && Math.abs(u0 - h) < eps && Math.abs(d0 - h) < eps;
     surface[o * 4 + 2] = flat || h < -0.4 ? 127 : 0;
-    surface[o * 4 + 3] = 0;
+    surface[o * 4 + 3] = h < 0.35 ? 127 : 0; // the sea; none of the sites has land this low
   }
   return { heights, surface, min, max };
 }

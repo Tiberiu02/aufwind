@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import { DEG, wrapPi } from '../src/core/math';
+import { Session, type Ground, type PilotInput } from '../src/game/session';
+import type { Weather } from '../src/sim/weather';
+import { WINGS } from '../src/sim/wings';
+import { GeoFrame } from '../src/world/geo';
+
+const geo = new GeoFrame({ lat: 46.7, lon: 7.8 });
+/** Wind from the north, i.e. straight onto a launch that faces north. */
+const air = (speed: number, up = 0) => ({
+  update() {},
+  windAt(_x: number, _y: number, _z: number, o: Float64Array) { o[0] = 0; o[1] = up; o[2] = speed; return o; },
+  sigmaAt: () => 0.1,
+  turbulenceAt(_x: number, _y: number, _z: number, _s: number, o: Float64Array) { o.fill(0); },
+}) as unknown as Weather;
+const ground = (h: (d: number) => number): Ground => ({ heightAt: (_x, z) => h(-z), isWater: () => false, obstacle: () => null });
+const slope = (deg: number) => ground((d) => 1500 - Math.max(-60, d) * Math.tan(deg * DEG));
+const hands: PilotInput = { brakeL: 0, brakeR: 0, shift: 0, bar: 0, launch: false };
+
+function launch(g: Ground, wind: number, wing = WINGS[1], up = 0) {
+  const s = new Session(wing, air(wind, up), g, geo, { lat: 46.7, lon: 7.8, heading: 0 }, { lat: 46.72, lon: 7.8 });
+  s.assist = true;
+  let off = 0;
+  for (let i = 0; i < 60 * 30 && !s.over; i++) {
+    s.update(1 / 60, { ...hands, launch: s.phase !== 'fly' });
+    if (s.phase === 'fly' && !off) off = s.time;
+    if (off && s.time > off + 6) break;
+  }
+  return { s, off };
+}
+
+describe('launching', () => {
+  for (const wing of WINGS) for (const [name, g] of [['a gentle slope', slope(14)], ['a normal slope', slope(24)], ['a steep slope', slope(38)]] as const) {
+    it(`${wing.name} takes off from ${name}`, () => {
+      for (const wind of [0, 2, 5]) {
+        const { s, off } = launch(g, wind, wing);
+        expect(s.phase, `${wind} m/s`).toBe('fly');
+        expect(off).toBeLessThan(name === 'a gentle slope' ? 14 : 9);
+        expect(Math.abs(wrapPi(s.g.heading))).toBeLessThan(0.3);
+        expect(s.agl).toBeGreaterThan(1);
+      }
+    });
+  }
+  it('takes off over a cliff edge in ridge wind without being thrown about', () => {
+    const cliff = ground((d) => (d < 12 ? 200 - 0.1 * d : 198.8 - (d - 12) * 1.05));
+    for (const wind of [4, 6, 8]) {
+      const { s } = launch(cliff, wind, WINGS[1], 1);
+      expect(s.phase, `${wind} m/s`).toBe('fly');
+      expect(Math.abs(wrapPi(s.g.heading))).toBeLessThan(0.3);
+      expect(s.stats.maxSpeed).toBeLessThan(16);
+    }
+  });
+});
+
+describe('landing', () => {
+  const flat = ground(() => 500);
+  const approach = (flareAt: number) => {
+    const s = new Session(WINGS[1], air(1.5), flat, geo, { lat: 46.7, lon: 7.8, heading: 0 }, { lat: 46.7, lon: 7.8 });
+    s.assist = true;
+    s.startAirborne(0, 525, 0, 0);
+    s.flightTime = 30;
+    for (let i = 0; i < 60 * 60 && !s.over; i++) { const f = s.phase !== 'fly' || s.agl < flareAt ? 1 : 0; s.update(1 / 60, { ...hands, brakeL: f, brakeR: f }); }
+    return s;
+  };
+  it('a flare at two and a half metres is soft', () => {
+    const s = approach(2.5);
+    expect(s.phase).toBe('landed');
+    expect(s.stats.touchVs).toBeLessThan(1.3);
+    expect(s.stats.touchGs).toBeLessThan(6);
+  });
+  it('without a flare the pilot still walks away, but faster', () => {
+    const s = approach(0);
+    expect(s.phase).toBe('landed');
+    expect(s.stats.touchGs).toBeGreaterThan(7);
+  });
+});

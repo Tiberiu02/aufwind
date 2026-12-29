@@ -18,7 +18,7 @@ export const thermalWord = (t: number) => (t < 0.05 ? 'no thermals' : t < 0.45 ?
 export interface MenuHooks {
   select(site: Site): void;
   weather(c: Conditions): void;
-  fly(lesson: boolean): void;
+  fly(mode: 'free' | 'lesson' | 'race'): void;
   settings(): void;
   credits(): void;
 }
@@ -136,6 +136,7 @@ export class Menu {
     if (b.flights) {
       records.push(`${b.flights} ${b.flights === 1 ? 'flight' : 'flights'}`, `longest ${duration(b.duration)}`, `best climb ${u.altText(b.gain)}`);
       if (b.spot !== null) records.push(`closest landing ${u.dist(b.spot)}`);
+      if (b.race !== null) records.push(`best race ${duration(b.race)}`);
     }
     this.status = h('p', { class: 'status' });
     this.sheet.replaceChildren(
@@ -150,8 +151,9 @@ export class Menu {
         records.length ? h('p', { class: 'log' }, h('b', {}, 'Your logbook here '), records.join(', ')) : null,
       ),
       h('footer', {},
-        h('button', { class: 'go', onclick: () => this.hooks.fly(false) }, 'Fly'),
-        h('button', { class: `plain ${set.taught ? '' : 'first'}`, onclick: () => this.hooks.fly(true) }, set.taught ? 'Fly with lesson' : 'First time? Fly with lesson'),
+        h('button', { class: 'go', onclick: () => this.hooks.fly('free') }, 'Fly'),
+        h('button', { class: `plain ${set.taught ? '' : 'first'}`, onclick: () => this.hooks.fly('lesson') }, set.taught ? 'With lesson' : 'First time? With lesson'),
+        h('button', { class: 'plain', onclick: () => this.hooks.fly('race') }, 'Race to goal'),
         this.status));
   }
 
@@ -198,7 +200,7 @@ export function dialog(parent: HTMLElement, cls: string, ...children: (Node | nu
   return { close: () => veil.remove(), box, veil };
 }
 
-export function settingsPanel(parent: HTMLElement, store: Store, tiltSupported: boolean, apply: (k: keyof Settings) => void | Promise<void>, close: () => void) {
+export function settingsPanel(parent: HTMLElement, store: Store, tiltSupported: boolean, apply: (k: keyof Settings) => void | Promise<void>, credits: () => void, close: () => void) {
   const s = store.settings;
   const save = (k: keyof Settings) => { store.save(); void apply(k); };
   const toggle = (k: 'vario' | 'labels' | 'lift' | 'tilt' | 'traffic', label: string, note: string) => {
@@ -226,7 +228,7 @@ export function settingsPanel(parent: HTMLElement, store: Store, tiltSupported: 
     toggle('lift', 'Show rising air', 'Draws the thermals, on the map too'),
     toggle('traffic', 'Other pilots', 'They circle where they find lift'),
     tiltSupported ? toggle('tilt', 'Steer by tilting', 'Lean the phone to shift your weight') : null,
-    h('button', { class: 'go', onclick: () => { d.close(); close(); } }, 'Done'));
+    h('div', { class: 'foot' }, h('button', { class: 'go', onclick: () => { d.close(); close(); } }, 'Done'), h('button', { class: 'plain', onclick: credits }, 'About and credits')));
   return d;
 }
 
@@ -265,7 +267,6 @@ export interface Report {
   session: Session;
   world: World;
   broke: (keyof Best)[];
-  lesson: boolean;
   race: number | null;
 }
 
@@ -284,14 +285,14 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
   else { title = 'That hurt'; text = st.touchVs > 4 ? `You hit the ground sinking ${vs}. Fly straight and level near the ground and pull both brakes at about five metres.` : `You hit something at ${kmh}. Land into the wind, away from walls and buildings.`; }
 
   const row = (l: string, v: string, rec = false) => h('div', { class: rec ? 'rec' : '' }, h('dt', {}, l), h('dd', {}, v, rec ? h('em', {}, 'personal best') : null));
-  const baro = h('canvas', { width: 900, height: 230, role: 'img', 'aria-label': 'Altitude over time' });
-  const map = h('canvas', { width: 900, height: 420, role: 'img', 'aria-label': 'Map of the flight' });
+  const baro = h('canvas', { width: 860, height: 520, role: 'img', 'aria-label': 'Altitude over time' });
+  const map = h('canvas', { width: 860, height: 520, role: 'img', 'aria-label': 'Map of the flight' });
   drawBaro(baro, s, u, world);
   const mv = new MapView(world.site, world.geo);
   const xs = [...s.track.map((p) => p.x), s.target.x, s.launchPos.x], zs = [...s.track.map((p) => p.z), s.target.z, s.launchPos.z];
   const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
-  const mpp = Math.max((x1 - x0) / 760, (z1 - z0) / 320, 0.8);
-  const paint = () => mv.draw(map.getContext('2d')!, 900, 420, (x0 + x1) / 2, (z0 + z1) / 2, mpp, { x: s.g.pos[0], z: s.g.pos[2], course: s.heading, track: s.track, target: s.target, launch: s.launchPos }, 1.6);
+  const mpp = Math.max((x1 - x0) / 700, (z1 - z0) / 400, 0.8);
+  const paint = () => mv.draw(map.getContext('2d')!, 860, 520, (x0 + x1) / 2, (z0 + z1) / 2, mpp, { x: s.g.pos[0], z: s.g.pos[2], course: s.heading, track: s.track, target: s.target, launch: s.launchPos }, 1.6);
   paint();
   let n = 0;
   const tm = setInterval(() => { paint(); if (++n > 14) clearInterval(tm); }, 400);
@@ -306,9 +307,9 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
       row('Best climb', `${u.vario(Math.max(0, st.maxClimb))} ${u.varioUnit}`),
       row('Top speed', `${u.speed(st.maxSpeed)} ${u.speedUnit}`),
       s.phase === 'landed' ? row('To the target', u.dist(spot), r.broke.includes('spot')) : null,
-      r.race !== null ? row('Task time', duration(r.race), r.broke.includes('race')) : null,
+      r.race !== null ? row('Race to goal', duration(r.race), r.broke.includes('race')) : null,
       st.collapses ? row('Collapses', String(st.collapses)) : null),
-    baro, map,
+    h('div', { class: 'plots' }, map, baro),
     h('footer', {},
       h('button', { class: 'go', onclick: () => { d.close(); hooks.again(); } }, 'Fly again'),
       hooks.relaunch ? h('button', { class: 'plain', onclick: () => { d.close(); hooks.relaunch!(); } }, 'Take off from here') : null,
@@ -322,19 +323,19 @@ function drawBaro(cv: HTMLCanvasElement, s: Session, u: Units, world: World) {
   if (t.length < 3) { cv.hidden = true; return; }
   const gy = t.map((p) => world.heightAt(p.x, p.z));
   const lo = Math.min(...gy) - 20, hi = Math.max(...t.map((p) => p.y)) + 30, T0 = t[0].t, T1 = t[t.length - 1].t;
-  const X = (v: number) => 62 + ((v - T0) / (T1 - T0 || 1)) * (W - 74), Y = (v: number) => 12 + (1 - (v - lo) / (hi - lo)) * (H - 40);
-  g.beginPath(); g.moveTo(X(T0), H - 26);
+  const X = (v: number) => 74 + ((v - T0) / (T1 - T0 || 1)) * (W - 90), Y = (v: number) => 12 + (1 - (v - lo) / (hi - lo)) * (H - 52);
+  g.beginPath(); g.moveTo(X(T0), H - 38);
   t.forEach((p, i) => g.lineTo(X(p.t), Y(gy[i])));
-  g.lineTo(X(T1), H - 26); g.closePath(); g.fillStyle = '#c9cfc4'; g.fill();
-  g.lineWidth = 3.4; g.lineCap = 'round';
+  g.lineTo(X(T1), H - 38); g.closePath(); g.fillStyle = '#c9cfc4'; g.fill();
+  g.lineWidth = 4.6; g.lineCap = 'round';
   const st = Math.max(1, Math.floor(t.length / 700));
   for (let i = st; i < t.length; i += st) { g.strokeStyle = climbColor(t[i].climb); g.beginPath(); g.moveTo(X(t[i - st].t), Y(t[i - st].y)); g.lineTo(X(t[i].t), Y(t[i].y)); g.stroke(); }
-  g.fillStyle = '#000'; g.font = '400 17px "B612", sans-serif';
+  g.fillStyle = '#000'; g.font = '400 22px "B612", sans-serif';
   g.textAlign = 'right'; g.textBaseline = 'middle';
   const step = niceStep((hi - lo) / 3);
-  for (let v = Math.ceil(lo / step) * step; v < hi; v += step) { g.fillText(String(u.alt(v)), 54, Y(v)); g.globalAlpha = 0.18; g.fillRect(62, Y(v), W - 74, 1); g.globalAlpha = 1; }
+  for (let v = Math.ceil(lo / step) * step; v < hi; v += step) { g.fillText(String(u.alt(v)), 66, Y(v)); g.globalAlpha = 0.18; g.fillRect(74, Y(v), W - 90, 1); g.globalAlpha = 1; }
   g.textAlign = 'center'; g.textBaseline = 'alphabetic';
-  for (let k = 0; k <= 4; k++) g.fillText(duration(((T1 - T0) * k) / 4), clamp(X(T0 + ((T1 - T0) * k) / 4), 80, W - 32), H - 6);
+  for (let k = 0; k <= 4; k++) g.fillText(duration(((T1 - T0) * k) / 4), clamp(X(T0 + ((T1 - T0) * k) / 4), 96, W - 40), H - 9);
 }
 
 const niceStep = (v: number) => { const p = 10 ** Math.floor(Math.log10(Math.max(1, v))), m = v / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; };

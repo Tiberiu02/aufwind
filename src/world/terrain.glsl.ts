@@ -7,14 +7,14 @@ uniform float uSkirt;
 out vec2 vUv;
 out vec3 vRel;
 out vec3 vN;
-out float vWater;
+out vec2 vWater;
 out vec3 vExt;
 out vec3 vIns;
 void main() {
   vUv = position.xz;
   vec3 rel = vec3(uRel.x + position.x * uRel.z, aH + uRel.w - position.y * uSkirt, uRel.y + position.z * uRel.z);
   vN = vec3(aS.x, sqrt(max(0.0, 1.0 - aS.x * aS.x - aS.y * aS.y)), aS.y);
-  vWater = aS.z;
+  vWater = aS.zw;
   vRel = rel;
   gl_Position = project(rel);
   aerial(rel, vExt, vIns);
@@ -25,7 +25,7 @@ export const TERRAIN_FRAG = /* glsl */ `
 in vec2 vUv;
 in vec3 vRel;
 in vec3 vN;
-in float vWater;
+in vec2 vWater;
 in vec3 vExt;
 in vec3 vIns;
 uniform sampler2D uMap;
@@ -36,6 +36,7 @@ uniform sampler2D uGliderMap;
 uniform mat4 uGliderMat;
 uniform float uGliderShade;
 uniform float uGliderLod;
+uniform vec4 uPad;
 out vec4 fragColor;
 
 vec3 grade(vec3 c) {
@@ -72,6 +73,13 @@ void main() {
     albedo = mix(albedo, mix(photo, soft, 0.6) * rock * 1.2, wall * 0.75);
   }
   albedo = grade(albedo);
+  float pr = length(world.xz - uPad.xy), pw = max(fwidth(pr), 0.03);
+  if (uPad.w > 0.0 && pr < uPad.z * 1.2) {
+    float ring = smoothstep(pw, 0.0, abs(pr - uPad.z) - 0.35) + smoothstep(pw, 0.0, abs(pr - uPad.z * 0.5) - 0.22);
+    float blades = 0.8 + 0.4 * texture(uDetail, world.xz * 0.4).r;
+    albedo = mix(albedo, vec3(0.78, 0.78, 0.74) * blades, clamp(ring, 0.0, 1.0) * 0.85);
+    albedo = mix(albedo, vec3(0.86, 0.5, 0.01), smoothstep(pw, 0.0, pr - 1.0) * 0.95);
+  }
 
   // ---- light
   float sunny = terrainShade(world.xz) * cloudShade(world.xz);
@@ -83,11 +91,26 @@ void main() {
   // The photo already carries midday shading, so our own relief shading stays moderate until the sun is low.
   float relief = mix(1.0, 0.55, smoothstep(0.25, 0.75, uSunDir.y));
   float nl = mix(max(uSunDir.y, 0.05), max(dot(n, uSunDir), 0.0), relief);
-  vec3 light = uSunLight * nl * sunny + uAmbient * (0.62 + 0.38 * n.y);
+  vec3 light = uSunLight * nl * sunny + uAmbient * (0.72 + 0.43 * n.y) * (1.0 + 0.35 * (1.0 - sunny));
   vec3 c = albedo * light;
 
   // ---- water: level ground that is bluer than it is red
-  float wet = smoothstep(0.75, 0.98, vWater) * smoothstep(0.72, 0.9, photo.b / max(photo.g, 0.004)) * smoothstep(-0.012, 0.012, photo.b - photo.r * 1.02);
+  float wet = smoothstep(0.75, 0.98, vWater.x) * smoothstep(0.72, 0.9, photo.b / max(photo.g, 0.004)) * smoothstep(-0.012, 0.012, photo.b - photo.r * 1.02);
+  // At sea level everything is water, except surf and beaches, which are bright.
+  float sea = smoothstep(0.3, 0.95, vWater.y);
+  if (sea > 0.0) {
+    vec3 calm = grade(textureLod(uMap, uv, clamp(log2(uTexel) + 0.6, 0.0, 4.5)).rgb); // satellite pixels are ten metres wide
+    float foam = smoothstep(0.32, 0.6, dot(photo, vec3(0.3, 0.6, 0.1)));
+    // From space the white specks are clouds and glint; only sand, which is yellowish, is real.
+    foam *= mix(1.0, smoothstep(1.03, 1.22, photo.r / max(photo.b, 0.01)), smoothstep(2.0, 6.0, uTexel));
+    // Surveys leave the open sea blank white.
+    float blank = smoothstep(0.72, 0.82, dot(textureLod(uMap, uv, 6.0).rgb, vec3(0.3, 0.6, 0.1)));
+    foam *= 1.0 - blank;
+    calm = mix(calm, vec3(0.012, 0.055, 0.11), blank);
+    albedo = mix(albedo, calm, sea * blank);
+    albedo = mix(albedo, max(calm, vec3(0.006, 0.026, 0.05)), sea * (1.0 - foam) * smoothstep(1.2, 4.0, uTexel));
+    wet = max(wet, sea * (1.0 - foam));
+  }
   if (wet > 0.0) {
     vec3 v = vRel / dist;
     float fade = 1.0 / (1.0 + dist * 0.0016);

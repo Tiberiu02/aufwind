@@ -99,6 +99,8 @@ export class Session {
   private readonly force = new Float64Array(3);
   private readonly tip = new Float64Array(3);
   private pitchNow = 0;
+  private flare = 0;
+  private readonly eased: PilotInput = { brakeL: 0, brakeR: 0, shift: 0, bar: 0, launch: false };
   private glideAvg = { d: 0, h: 0 };
 
   constructor(
@@ -225,7 +227,7 @@ export class Session {
   private stepAir(dt: number, inp: PilotInput) {
     const g = this.g;
     g.power = 1;
-    g.updateControls(inp, dt);
+    g.updateControls(this.assist ? this.easeFlare(inp, dt) : inp, dt);
     g.step(dt, airDensity(g.pos[1]));
     this.canopyPitch = damp(this.canopyPitch, 0, 6, dt);
     this.inflation = damp(this.inflation, 1, 5, dt);
@@ -238,6 +240,20 @@ export class Session {
       const o = this.ground.obstacle(g.pos[0], hangY - 0.5, g.pos[2], 0.7);
       if (o) this.hit(o === 'house' ? 'crashed' : o);
     }
+  }
+
+  /**
+   * Relaxed flying: with both brakes held near the ground, feed them in the way a good pilot
+   * does, just enough to stop the sink without climbing away again.
+   */
+  private easeFlare(inp: PilotInput, dt: number): PilotInput {
+    const m = Math.min(inp.brakeL, inp.brakeR);
+    if (m < 0.3 || this.agl > 8 || this.flightTime < 4) { this.flare = Math.min(m, 0.3); return inp; }
+    const sink = -0.12 - 0.3 * Math.max(0, this.agl - 0.4); // wanted vertical speed, gentler the lower
+    this.flare = clamp(this.flare + clamp((sink - this.g.vel[1]) * 3.2, -2.2, 1.7) * dt, 0.12, m);
+    const e = this.eased;
+    e.brakeL = this.flare + inp.brakeL - m; e.brakeR = this.flare + inp.brakeR - m; e.shift = inp.shift; e.bar = 0;
+    return e;
   }
 
   /** A wingtip brushing the hillside folds that side. */
@@ -320,7 +336,8 @@ export class Session {
     let up = 0, pull = 0;
     if (air) {
       const v = this.runSpeed;
-      g.vel[0] = dx * v; g.vel[1] = v * rise; g.vel[2] = dz * v;
+      // Over an edge the pilot leaves the ground instead of following it down.
+      g.vel[0] = dx * v; g.vel[1] = this.offGround > 0 ? this.vy : Math.max(this.vy, v * rise); g.vel[2] = dz * v;
       const rx = g.vel[0] - g.windP[0], ry = g.vel[1] - g.windP[1], rz = g.vel[2] - g.windP[2];
       const va = Math.hypot(rx, ry, rz);
       const fwd = rx * dx + rz * dz;
@@ -332,7 +349,7 @@ export class Session {
       g.probe(airDensity(f.y), this.force);
       const k = fwd > 0 ? 1 : 0;
       up = Math.max(0, this.force[1]) * k;
-      pull = (this.force[0] * dx + this.force[2] * dz) * k;
+      pull = clamp((this.force[0] * dx + this.force[2] * dz) * k, -0.5 * g.weight, 0.18 * g.weight);
 
       // ---- raising the canopy and keeping it overhead
       if (this.phase === 'inflate') {
@@ -384,7 +401,8 @@ export class Session {
     } else this.offGround += dt;
     this.syncBody();
 
-    if ((this.phase === 'run' || this.phase === 'runout') && this.offGround > 0.16 && f.y - gy > 0.12 && support > 0.35) {
+    const lifted = this.phase === 'run' ? this.offGround > 0.16 && f.y - gy > 0.12 : this.phase === 'runout' && this.offGround > (go ? 0.2 : 0.5) && f.y - gy > (go ? 0.15 : 0.7);
+    if (lifted && support > 0.35) {
       g.vel[0] = dx * this.runSpeed; g.vel[1] = this.vy; g.vel[2] = dz * this.runSpeed;
       g.w.fill(0);
       g.setAttitude(this.heading, this.pitchNow, 0);

@@ -10,8 +10,11 @@ import { GeoFrame } from '../world/geo';
 import { IMAGERY } from '../world/sources';
 import { Scenery } from '../world/scenery';
 import { Terrain } from '../world/terrain';
+import { LiftView } from '../render/lift';
+import { Props } from '../render/props';
 import type { Ground } from './session';
 import type { Site } from './sites';
+import { Traffic } from './traffic';
 
 export class World implements Ground {
   readonly geo: GeoFrame;
@@ -22,6 +25,12 @@ export class World implements Ground {
   readonly landing: { x: number; z: number };
   readonly sun: [number, number, number] = [0, 1, 0];
   clouds: Clouds | null = null;
+  readonly props: Props;
+  readonly traffic: Traffic;
+  /** Set to draw the rising air. */
+  showLift = false;
+  showTraffic = true;
+  private lift: LiftView | null = null;
   private shadeTex: THREE.DataTexture | null = null;
   private weatherReady: Promise<void> | null = null;
   private disposed = false;
@@ -39,8 +48,16 @@ export class World implements Ground {
     stage.scene.add(this.terrain.group);
     this.scenery = new Scenery(this.geo, this.terrain, q, site.flora, site.swiss || site.id === 'chamonix' || site.id === 'annecy');
     stage.scene.add(this.scenery.group);
+    const L = this.launch, T = this.landing, hd = site.launch.heading * DEG, a = Math.atan2(L.x - T.x, L.z - T.z);
+    this.scenery.clear.push(
+      { ax: L.x - Math.sin(hd) * 8, az: L.z + Math.cos(hd) * 8, bx: L.x + Math.sin(hd) * 140, bz: L.z - Math.cos(hd) * 140, r: 24 },
+      { ax: T.x, az: T.z, bx: T.x + Math.sin(a) * 60, bz: T.z + Math.cos(a) * 60, r: 32 },
+    );
     this.applySun();
     this.weather = this.makeWeather();
+    this.props = new Props(this);
+    this.traffic = new Traffic(this, q.name === 'low' ? 6 : 10, q.name === 'low' ? 3 : 6);
+    stage.scene.add(this.props.group, this.traffic.group);
   }
 
   private makeWeather() {
@@ -48,6 +65,7 @@ export class World implements Ground {
     const c = { x: (this.launch.x + this.landing.x) / 2, z: (this.launch.z + this.landing.z) / 2 };
     return new Weather({
       terrain: this.terrain, geo, conditions: this.cond, sun: this.sun, centre: c, coastal: !!site.coastal, valleyWind: site.valleyWind ?? 1,
+      launch: { ...this.launch, heading: site.launch.heading },
       hotspots: (site.hotspots ?? []).map((h) => ({ ...geo.toLocal(h), strength: h.strength })),
       colorAt: (x, z, o) => this.terrain.colorAt(x, z, o), seed: hashString(site.id),
     });
@@ -103,12 +121,21 @@ export class World implements Ground {
     return this.terrain.rootsReady && this.weather.ready;
   }
 
-  update(dt: number, focus: { x: number; y: number; z: number }) {
+  /** @param player position of the player's glider, if there is one that others should avoid */
+  update(dt: number, focus: { x: number; y: number; z: number }, player: { x: number; y: number; z: number } | null = null) {
     const { stage } = this;
     stage.sky.update(stage.camera.position.y);
     this.terrain.update(stage.camera, stage.pixels, dt > 0.03 ? 1 : 2);
     this.scenery.update(dt, stage.camera.position, focus);
     this.clouds?.update(dt, stage.camera.position);
+    if (this.terrain.rootsReady) this.props.update(dt, stage.camera.position);
+    this.traffic.group.visible = this.showTraffic;
+    if (this.showTraffic) this.traffic.update(dt, stage.camera.position, player);
+    if (this.showLift && this.weather.ready) {
+      if (!this.lift) { this.lift = new LiftView(); stage.scene.add(this.lift.mesh); }
+      this.lift.mesh.visible = true;
+      this.lift.update(dt, this.weather, focus);
+    } else if (this.lift) this.lift.mesh.visible = false;
     if (!this.weatherReady && this.terrain.rootsReady) void this.startWeather();
   }
 
@@ -120,7 +147,7 @@ export class World implements Ground {
 
   isWater(x: number, z: number) {
     const t = this.terrain, h = t.heightAt(x, z), e = 7;
-    if (h < 0.05 && this.site.coastal) return true;
+    if (h < 0.3) return true;
     const flat = Math.abs(t.heightAt(x + e, z) - h) < 0.02 && Math.abs(t.heightAt(x - e, z) - h) < 0.02 && Math.abs(t.heightAt(x, z + e) - h) < 0.02 && Math.abs(t.heightAt(x, z - e) - h) < 0.02;
     return flat && t.colorAt(x, z, this.rgb) && groundHeat(this.rgb) < 0.1;
   }
@@ -136,7 +163,10 @@ export class World implements Ground {
 
   dispose() {
     this.disposed = true;
-    this.stage.scene.remove(this.terrain.group);
+    this.stage.scene.remove(this.terrain.group, this.props.group, this.traffic.group);
+    this.props.dispose();
+    this.traffic.dispose();
+    if (this.lift) { this.stage.scene.remove(this.lift.mesh); this.lift.dispose(); }
     this.scenery.dispose();
     this.clouds?.dispose();
     this.terrain.dispose();

@@ -8,6 +8,7 @@ import type { Store, Units } from '../game/store';
 import type { World } from '../game/world';
 import { ICON, compass, duration, h, svg } from './dom';
 import { MapView, type MapMarks } from './map';
+import { attribution } from '../world/sources';
 
 export interface HudHooks {
   pause(): void;
@@ -34,12 +35,15 @@ export class Hud {
   private readonly barBtn: HTMLElement;
   private readonly toggles: [HTMLElement, HTMLElement];
   private readonly soundBtn: HTMLElement;
+  private readonly attrib: HTMLElement;
   private map: MapView | null = null;
   private timer = 0;
   private mapTimer = 0;
   private noticeUntil = 0;
   private sticky = '';
   private bigScale = 1;
+  /** What the navigation arrow points to instead of the landing field, with the distance left in the race. */
+  goal: { x: number; z: number; name: string; left: number } | null = null;
   mapOpen = false;
 
   constructor(parent: HTMLElement, private readonly input: Input, private readonly rig: CameraRig, private readonly units: Units, private readonly store: Store, private readonly hooks: HudHooks) {
@@ -88,7 +92,7 @@ export class Hud {
     const toggle = (side: 0 | 1) => h('div', { class: `brake b${side}` }, h('div', { class: 'cord' }), h('div', { class: 'grip' }, svg('<path d="M12 2v5"/><path d="M7 7h10l2 4v7a3 3 0 01-3 3H8a3 3 0 01-3-3v-7z" fill="currentColor" fill-opacity=".95"/><path d="M9 12h6v4a1 1 0 01-1 1h-4a1 1 0 01-1-1z" fill="#000" stroke="none"/>', 54, 'stroke-width="1.6"')));
     this.toggles = [toggle(0), toggle(1)];
 
-    this.root = h('div', { class: 'hud', hidden: true }, ...this.toggles, lcd, this.notice, this.mapCanvas, tools, h('div', { class: 'pedals' }, this.barBtn, this.launchBtn), this.bigMap);
+    this.root = h('div', { class: 'hud', hidden: true }, ...this.toggles, lcd, this.notice, this.mapCanvas, tools, h('div', { class: 'pedals' }, this.barBtn, this.launchBtn), this.attrib = h('p', { class: 'attrib' }), this.bigMap);
     parent.append(this.root);
   }
 
@@ -99,7 +103,9 @@ export class Hud {
   }
 
   begin(world: World) {
+    this.goal = null;
     this.map = new MapView(world.site, world.geo);
+    this.attrib.textContent = attribution(world.site.imagery);
     this.input.barButton = 0;
     this.barBtn.dataset.step = '0';
     this.say('', 0);
@@ -195,9 +201,9 @@ export class Hud {
   }
 
   private nav(s: Session, world: World) {
-    const g = s.g, dx = s.target.x - g.pos[0], dz = s.target.z - g.pos[2], d = Math.hypot(dx, dz);
+    const g = s.g, to = this.goal ?? s.target, dx = to.x - g.pos[0], dz = to.z - g.pos[2], d = Math.hypot(dx, dz);
     const bearing = Math.atan2(dx, -dz), ty = world.heightAt(s.target.x, s.target.z);
-    const arrive = g.pos[1] - 1 - ty - d / (s.wing.trimGlide * 0.88);
+    const arrive = g.pos[1] - 1 - ty - (this.goal?.left ?? d) / (s.wing.trimGlide * 0.88);
     return { d, bearing, arrive };
   }
 
@@ -206,18 +212,20 @@ export class Hud {
     const set = (k: string, v: string) => { if (f[k].textContent !== v) f[k].textContent = v; };
     set('vario', u.vario(s.vario)); set('varioL', u.varioUnit);
     f.vario.className = s.vario > 0.1 ? 'climb' : s.vario < -2 ? 'sink' : '';
-    set('alt', String(u.alt(g.pos[1] - 1))); set('altL', `${u.altUnit} altitude`);
-    set('agl', String(u.alt(s.agl))); set('aglL', `${u.altUnit} above ground`);
+    const tight = innerWidth < 480;
+    set('alt', String(u.alt(g.pos[1] - 1))); set('altL', tight ? 'altitude' : `${u.altUnit} altitude`);
+    set('agl', String(u.alt(s.agl))); set('aglL', tight ? 'over ground' : `${u.altUnit} above ground`);
     set('speed', String(u.speed(s.groundSpeed))); set('speedL', u.speedUnit);
     set('glide', Number.isFinite(s.glideRatio) && s.phase === 'fly' ? (s.glideRatio > 60 ? '60+' : s.glideRatio.toFixed(1)) : '–');
     const wx = s.wind[0], wz = s.wind[2], ws = Math.hypot(wx, wz), from = wrap360(Math.atan2(-wx, wz) / DEG);
     const facing = this.rig.mode === 'spectator' ? 0 : s.phase === 'fly' ? g.heading : s.heading;
     this.windArrow.style.transform = `rotate(${wrapPi((from + 180) * DEG - facing) / DEG}deg)`;
-    set('wind', String(u.speed(ws))); set('windL', `${u.speedUnit} ${compass(from)}`);
+    set('wind', String(u.speed(ws))); set('windL', tight ? `wind ${compass(from)}` : `${u.speedUnit} ${compass(from)}`);
     const n = this.nav(s, world);
     this.navArrow.style.transform = `rotate(${wrapPi(n.bearing - facing) / DEG}deg)`;
     set('nav', u.dist(n.d));
-    set('navL', n.d < 60 ? 'landing field' : `arrive ${n.arrive >= 0 ? '+' : '−'}${Math.abs(u.alt(n.arrive))} ${u.altUnit}`);
+    const arr = `${n.arrive >= 0 ? '+' : '−'}${Math.abs(u.alt(n.arrive))} ${u.altUnit}`;
+    set('navL', this.goal ? `${this.goal.name.replace('turnpoint', 'point')}, ${arr}` : n.d < 60 ? 'landing field' : `arrive ${arr}`);
     f.navL.className = n.arrive < 0 ? 'low' : '';
     set('time', duration(s.flightTime));
   }

@@ -33,7 +33,7 @@ export class Autopilot {
       if (h < worst) { worst = h; turn = a; }
     }
     if (worst < 45) { bank = turn > 0 ? -0.6 : 0.6; this.circling = 0; }
-    const u = clamp((bank - g.bank) * 2.4 + g.w[2] * 0.9, -1, 1);
+    const u = clamp(bank * 1.35 + (bank - g.bank) * 1.6 + g.w[2] * 0.6, -1, 1);
     out.shift = u;
     out.brakeR = Math.max(0, u) * 0.34 + 0.05;
     out.brakeL = Math.max(0, -u) * 0.34 + 0.05;

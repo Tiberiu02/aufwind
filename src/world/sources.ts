@@ -64,5 +64,8 @@ export const VECTOR = {
   link: 'https://www.openstreetmap.org/copyright',
 };
 
+/** Short line shown over the view; the full credits are in the About panel. */
+export const attribution = (id: ImageryId) => `© ${{ swisstopo: 'swisstopo', ign: 'IGN France', pnoa: 'IGN España', gsi: 'GSI Japan', usgs: 'USGS', sentinel: 'EOX, Copernicus Sentinel 2020' }[id]}, Mapterhorn, OpenStreetMap contributors`;
+
 export const fill = (t: string, z: number, x: number, y: number) =>
   t.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y));
