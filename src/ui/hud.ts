@@ -38,6 +38,8 @@ export class Hud {
   private readonly attrib: HTMLElement;
   private map: MapView | null = null;
   private timer = 0;
+  private reach = 9;
+  private deckTimer = 0;
   private mapTimer = 0;
   private noticeUntil = 0;
   private quietUntil = 0;
@@ -178,15 +180,18 @@ export class Hud {
     this.root.classList.toggle('touch', touch);
     this.root.classList.toggle('inside', this.rig.mode === 'pilot' && s.phase === 'fly');
     const ground = s.phase !== 'fly' && !s.over;
-    this.launchBtn.hidden = !ground || !touch;
-    this.barBtn.hidden = ground || !touch || s.over;
+    const hide = (e: HTMLElement, v: boolean) => { if (e.hidden !== v) e.hidden = v; };
+    hide(this.launchBtn, !ground || !touch);
+    hide(this.barBtn, ground || !touch || s.over);
 
     // ---- brake handles under the thumbs
     for (const side of [0, 1] as const) {
       const t = [...input.touches.values()].find((q) => q.side === side), e = this.toggles[side];
       const pull = side === 0 ? s.g.brakeL : s.g.brakeR;
+      if (!touch) continue;
       e.classList.toggle('held', !!t);
-      e.style.setProperty('--pull', pull.toFixed(3));
+      const p = pull.toFixed(2);
+      if (e.dataset.pull !== p) { e.dataset.pull = p; e.style.setProperty('--pull', p); }
       if (t) {
         const y = clamp(t.y, t.y0, t.y0 + input.touchTravel);
         e.style.transform = `translate(${t.x}px, ${y}px)`;
@@ -194,16 +199,19 @@ export class Hud {
     }
 
     const v = s.vario;
-    const hgt = clamp(Math.abs(v) / 5, 0, 1) * 50;
-    this.bar.style.height = `${hgt}%`;
-    this.bar.style.bottom = v >= 0 ? '50%' : `${50 - hgt}%`;
-    this.bar.className = v >= 0 ? 'up' : 'down';
+    const reach = Math.round(clamp(v / 5, -1, 1) * 100) / 100;
+    if (reach !== this.reach) {
+      this.reach = reach;
+      this.bar.style.transform = `scaleY(${reach})`; // stretched, not laid out anew: this happens in nearly every picture
+      this.bar.className = reach >= 0 ? 'up' : 'down';
+    }
 
     this.timer -= dt;
     if (this.timer <= 0) {
       this.timer = 0.12;
       this.fields(s, world);
-      this.drawDeck(s, world);
+      // The instrument on the flight deck only needs care while it can be read.
+      if (this.rig.mode === 'pilot' || --this.deckTimer < 0) { this.deckTimer = 10; this.drawDeck(s, world); }
     }
     this.mapTimer -= dt;
     if (this.mapTimer <= 0 && this.map) {

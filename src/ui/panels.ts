@@ -204,13 +204,13 @@ export function dialog(parent: HTMLElement, cls: string, ...children: (Node | nu
 export function settingsPanel(parent: HTMLElement, store: Store, tiltSupported: boolean, apply: (k: keyof Settings) => void | Promise<void>, credits: () => void, close: () => void) {
   const s = store.settings;
   const save = (k: keyof Settings) => { store.save(); void apply(k); };
-  const toggle = (k: 'vario' | 'labels' | 'lift' | 'tilt' | 'traffic', label: string, note: string) => {
+  const toggle = (k: 'vario' | 'labels' | 'lift' | 'tilt' | 'traffic' | 'counter', label: string, note: string) => {
     const i = h('input', { type: 'checkbox', role: 'switch' });
     i.checked = s[k];
     i.addEventListener('change', () => { s[k] = i.checked; save(k); });
     return h('label', { class: 'row' }, h('span', {}, label, h('small', {}, note)), i);
   };
-  const select = <K extends 'quality' | 'units'>(k: K, label: string, opts: [Settings[K], string][]) => {
+  const select = <K extends 'quality' | 'units' | 'rate'>(k: K, label: string, opts: [Settings[K], string][]) => {
     const e = h('select', {}, ...opts.map(([v, t]) => h('option', { value: String(v) }, t)));
     e.value = String(s[k]);
     e.addEventListener('change', () => { s[k] = e.value as Settings[K]; save(k); });
@@ -222,12 +222,14 @@ export function settingsPanel(parent: HTMLElement, store: Store, tiltSupported: 
   const d = dialog(parent, 'settings',
     h('h2', {}, 'Settings'),
     select('quality', 'Picture quality', [['auto', 'Automatic'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']]),
+    select('rate', 'Frame rate', [['max', 'As fast as the screen'], ['save', 'About 60, saves power']]),
     select('units', 'Units', [['metric', 'Metres, km/h'], ['feet', 'Feet, mph']]),
     h('label', { class: 'row' }, h('span', {}, 'Volume'), vol),
     toggle('vario', 'Vario beeps', 'Hear the lift without looking'),
     toggle('labels', 'Names in the view', 'Peaks and villages'),
     toggle('lift', 'Show rising air', 'Draws the thermals, on the map too'),
     toggle('traffic', 'Other pilots', 'They circle where they find lift'),
+    toggle('counter', 'Show the frame rate', 'Pictures a second, and their size in pixels'),
     tiltSupported ? toggle('tilt', 'Steer by tilting', 'Lean the phone to shift your weight') : null,
     h('div', { class: 'foot' }, h('button', { class: 'go', onclick: () => { d.close(); close(); } }, 'Done'), h('button', { class: 'plain', onclick: credits }, 'About and credits')));
   return d;

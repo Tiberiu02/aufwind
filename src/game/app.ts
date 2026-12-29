@@ -33,6 +33,8 @@ export class App {
   readonly menu: Menu;
   readonly labels: Labels;
   private readonly white: HTMLElement;
+  private readonly counter = h('p', { class: 'counter' });
+  private counterTimer = 0;
   mode: Mode = 'menu';
   world!: World;
   session: Session | null = null;
@@ -64,7 +66,9 @@ export class App {
     };
     this.labels = new Labels(ui, this.units);
     this.white = h('div', { class: 'white' });
-    ui.append(this.white);
+    ui.append(this.white, this.counter);
+    this.counter.hidden = !s.counter;
+    this.stage.pace.saver = s.rate === 'save';
     this.input = new Input(canvas);
     this.rig = new CameraRig(this.stage.camera, (x, z) => this.world.heightAt(x, z), (x, y, z) => this.world.obstacle(x, y, z, 0.6) === 'house');
     this.hud = new Hud(ui, this.input, this.rig, this.units, this.store, { pause: () => this.pause(), camera: () => this.act('camera'), mute: () => this.act('mute'), marks: () => this.marks() });
@@ -289,6 +293,8 @@ export class App {
     else if (k === 'vario') this.sound.varioOn = s.vario;
     else if (k === 'labels') this.labels.enabled = s.labels;
     else if (k === 'traffic') this.world.showTraffic = s.traffic;
+    else if (k === 'counter') this.counter.hidden = !s.counter;
+    else if (k === 'rate') { this.stage.pace.saver = s.rate === 'save'; this.stage.pace.reset(); }
     else if (k === 'quality') this.stage.setQuality(s.quality === 'auto' ? guessQuality() : s.quality);
     else if (k === 'tilt') { if (!(await this.input.enableTilt(s.tilt))) { s.tilt = false; this.store.save(); this.hud.say('The phone did not allow motion access', 3); } }
   }
@@ -316,9 +322,9 @@ export class App {
 
   private readonly frame = (now: number) => {
     requestAnimationFrame(this.frame);
+    if (!this.stage.pace.beat(now)) return;
     const ms = now - this.last;
-    // 60 to 75 pictures a second are plenty for a paraglider and save the battery; a paused game needs few.
-    if (ms < (this.mode === 'paused' ? 180 : 10.5)) return;
+    if (this.mode === 'paused' && ms < 180) return; // nothing moves
     this.last = now;
     const dt = Math.min(0.1, Math.max(0.001, ms / 1000));
     this.frames++;
@@ -327,6 +333,11 @@ export class App {
     this.stage.begin();
     this.tick(dt);
     if (this.mode !== 'paused') this.stage.adapt(ms, performance.now() - t0);
+    if (this.store.settings.counter && (this.counterTimer -= dt) <= 0) {
+      this.counterTimer = 0.5;
+      const c = this.stage.canvas;
+      this.counter.textContent = `${Math.round(this.stage.pace.fps)} fps, ${c.width} × ${c.height}`;
+    }
   };
 
   tick(dt: number) {
@@ -414,8 +425,8 @@ export class App {
   get info() {
     const s = this.session, w = this.world;
     return {
-      mode: this.mode, site: w.site.id, phase: s?.phase, alt: s?.g.pos[1], agl: s?.agl, t: s?.flightTime, fps: Math.round(this.stage.fps), gpu: +this.stage.gpuAvg.toFixed(1), scale: this.stage.scale, quality: this.stage.quality.name,
-      tris: this.stage.renderer.info.render.triangles, calls: this.stage.renderer.info.render.calls, nodes: w.terrain.drawn, kept: w.terrain.gpuNodes, pending: w.terrain.pending, failures: w.terrain.failures,
+      mode: this.mode, site: w.site.id, phase: s?.phase, alt: s?.g.pos[1], agl: s?.agl, t: s?.flightTime, fps: Math.round(this.stage.pace.fps), refresh: +this.stage.pace.refresh.toFixed(2), gpu: +this.stage.gpuAvg.toFixed(1), scale: this.stage.pace.scale, quality: this.stage.quality.name,
+      tris: this.stage.renderer.info.render.triangles + w.terrain.tris + w.forest.drawn * 2, calls: this.stage.renderer.info.render.calls, nodes: w.terrain.drawn, kept: w.terrain.gpuNodes, pending: w.terrain.pending, failures: w.terrain.failures,
       ready: w.ready, trees: w.forest.trees, tiles: w.scenery.loadedTiles, cables: w.scenery.cableCount, time: duration(s?.flightTime ?? 0),
     };
   }

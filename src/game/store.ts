@@ -4,6 +4,9 @@ import type { CameraMode } from './camera';
 
 export interface Settings {
   quality: 'auto' | QualityName;
+  /** Pictures a second: as many as the screen shows, or about 60. */
+  rate: 'max' | 'save';
+  counter: boolean;
   volume: number;
   vario: boolean;
   units: 'metric' | 'feet';
@@ -20,7 +23,7 @@ export interface Settings {
 }
 
 const DEFAULTS: Settings = {
-  quality: 'auto', volume: 0.8, vario: true, units: 'metric', relaxed: true, camera: 'chase', labels: true, lift: false, tilt: false,
+  quality: 'auto', rate: 'max', counter: false, volume: 0.8, vario: true, units: 'metric', relaxed: true, camera: 'chase', labels: true, lift: false, tilt: false,
   wing: 'kite', site: 'interlaken', traffic: true, taught: false,
 };
 

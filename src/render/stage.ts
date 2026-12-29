@@ -1,9 +1,9 @@
 /** Renderer, scene and picture quality, including automatic resolution to hold the frame rate. */
 import * as THREE from 'three';
-import { clamp } from '../core/math';
 import type { ForestQuality } from '../world/forest';
 import { makeDetailTexture, shared } from './shared';
 import { Glare } from './glare';
+import { Pace } from './pace';
 import { Sky } from './sky';
 import { VolumeClouds, type VolumeQuality } from './volume';
 
@@ -61,20 +61,17 @@ export class Stage {
   readonly glare: Glare;
   volume: VolumeClouds | null = null;
   quality: Quality;
-  /** Current share of the full resolution. */
-  scale = 1;
-  autoScale = true;
-  private frameAvg = 16;
-  private settle = 0;
-  private cpuAvg = 3;
+  /** Frame rate and resolution. */
+  readonly pace = new Pace();
   /** Milliseconds the GPU spends on a picture; 0 where it cannot be measured. */
   gpuAvg = 0;
   private readonly timer: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null;
   private readonly queries: WebGLQuery[] = [];
   private running: WebGLQuery | null = null;
   private tick = 0;
-  private before = 0;
-  private futile = 0;
+  /** Measurements still on their way that belong to another resolution. */
+  private stale = 0;
+  private fresh = true;
   width = 1;
   height = 1;
   onContextLost: () => void = () => {};
@@ -94,7 +91,7 @@ export class Stage {
     this.scene.add(this.glare.group);
     this.makeVolume();
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.onContextLost(); });
-    addEventListener('resize', () => this.resize());
+    addEventListener('resize', () => { this.pace.reset(); this.resize(); });
     this.resize();
   }
 
@@ -108,7 +105,7 @@ export class Stage {
   setQuality(q: QualityName) {
     this.quality = QUALITY[q];
     this.makeVolume();
-    this.scale = 1;
+    this.pace.reset(1);
     this.resize();
   }
 
@@ -119,7 +116,7 @@ export class Stage {
   resize() {
     const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
     this.width = w; this.height = h;
-    const pr = Math.min(devicePixelRatio || 1, this.quality.maxPixelRatio) * this.scale;
+    const pr = Math.min(devicePixelRatio || 1, this.quality.maxPixelRatio) * this.pace.scale;
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
@@ -131,48 +128,12 @@ export class Stage {
     return this.renderer.domElement.height;
   }
 
-  /**
-   * Feed the real frame time and the time the CPU needed for it; lowers or raises the resolution
-   * in small, infrequent steps. Where the browser can time the GPU that decides, otherwise the
-   * pace of the pictures does.
-   */
+  /** After every picture: time since the last one, and the processor's part of it. */
   adapt(ms: number, cpu: number) {
-    if (!this.autoScale || ms > 250 || document.hidden) return;
-    this.frameAvg += (ms - this.frameAvg) * 0.04;
-    this.cpuAvg += (cpu - this.cpuAvg) * 0.04;
-    if (++this.settle < 75) return;
-    this.settle = 0;
-    const old = this.scale;
-    if (this.gpuAvg > 0) {
-      const busy = Math.max(this.gpuAvg, this.cpuAvg * 0.8);
-      if (busy > 22) this.setScale(old * 0.82); else if (busy > 14.5) this.setScale(old * 0.92); else if (busy < 10.5) this.setScale(old * 1.05);
-      return;
-    }
-    const t = this.frameAvg;
-    if (this.before > 0) {
-      // Did the last reduction help? If not, something else sets the pace, such as a battery saver.
-      this.futile = t > this.before * 0.95 ? this.futile + 1 : 0;
-      this.before = 0;
-      if (this.futile >= 2) {
-        this.futile = 0;
-        this.settle = -1800;
-        this.setScale(old / (0.88 * 0.88));
-        return;
-      }
-    }
-    if (t > 24) this.setScale(old * 0.88); else if (t > 19.5) this.setScale(old * 0.94); else if (t < 14.5) this.setScale(old * 1.05);
-    if (this.scale < old) this.before = t;
-  }
-
-  private setScale(s: number) {
-    s = clamp(s, 0.5, 1);
-    if (Math.abs(s - this.scale) < 0.015) return;
-    this.scale = s;
+    if (document.hidden || !this.pace.drawn(ms, cpu, this.gpuAvg)) return;
+    this.stale = this.queries.length + (this.running ? 1 : 0);
+    this.fresh = true;
     this.resize();
-  }
-
-  get fps() {
-    return 1000 / this.frameAvg;
   }
 
   /** Start of a picture: from here on the GPU's time counts. */
@@ -193,7 +154,8 @@ export class Stage {
     if (f && gl.getQueryParameter(f, gl.QUERY_RESULT_AVAILABLE)) {
       this.queries.shift();
       const ms = (gl.getQueryParameter(f, gl.QUERY_RESULT) as number) / 1e6;
-      if (!gl.getParameter(x.GPU_DISJOINT_EXT) && ms > 0) this.gpuAvg = this.gpuAvg ? this.gpuAvg + (Math.min(ms, 60) - this.gpuAvg) * 0.12 : ms;
+      if (this.stale > 0) this.stale--;
+      else if (!gl.getParameter(x.GPU_DISJOINT_EXT) && ms > 0) { this.gpuAvg = this.fresh ? ms : this.gpuAvg + (Math.min(ms, 60) - this.gpuAvg) * 0.12; this.fresh = false; }
       gl.deleteQuery(f);
     }
   }
