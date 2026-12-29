@@ -34,6 +34,7 @@ export const shared = {
   uGliderMap: { value: tex1(0, 0, 0) as THREE.Texture },
   uGliderMat: { value: new THREE.Matrix4().makeScale(0, 0, 0) },
   uGliderShade: { value: 0 },
+  uGliderLod: { value: 0 },
 };
 export type SharedUniforms = typeof shared;
 

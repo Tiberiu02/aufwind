@@ -1,0 +1,476 @@
+/**
+ * One flight, from standing on launch to standing on the landing field. Owns the glider and
+ * decides which rules apply: legs on the ground, wing in the air, or a combination of both
+ * while running.
+ */
+import { DEG, G, airDensity, approach, clamp, clamp01, damp, lerp, smoothstep, wrapPi } from '../core/math';
+import { HANG } from '../render/canopy';
+import { Glider, STRIPS, type GliderInput } from '../sim/glider';
+import type { Weather } from '../sim/weather';
+import type { WingSpec } from '../sim/wings';
+import type { GeoFrame, LatLon } from '../world/geo';
+
+export type Phase = 'ready' | 'inflate' | 'run' | 'fly' | 'runout' | 'landed' | 'crashed' | 'water' | 'tree' | 'line';
+
+export interface PilotInput extends GliderInput {
+  /** Run / launch button. */
+  launch: boolean;
+}
+
+export interface Ground {
+  heightAt(x: number, z: number): number;
+  isWater(x: number, z: number): boolean;
+  /** Something solid at this position? */
+  obstacle(x: number, y: number, z: number, r: number): 'tree' | 'house' | 'line' | null;
+}
+
+export interface Stats {
+  duration: number;
+  maxAlt: number;
+  gain: number;
+  maxClimb: number;
+  maxSink: number;
+  maxSpeed: number;
+  maxG: number;
+  track: number;
+  distance: number;
+  collapses: number;
+  /** Landing. */
+  touchVs: number;
+  touchGs: number;
+  toTarget: number;
+}
+
+export interface TrackPoint {
+  t: number;
+  x: number;
+  y: number;
+  z: number;
+  climb: number;
+}
+
+/** Hang point above the soles when standing. */
+export const STAND = 1.32;
+const STEP = 1 / 200;
+
+export class Session {
+  readonly g: Glider;
+  phase: Phase = 'ready';
+  /** Seconds in the current phase, and since take-off. */
+  phaseTime = 0;
+  flightTime = 0;
+  time = 0;
+  heading: number;
+  /** Speed over the ground along the heading while on foot. */
+  runSpeed = 0;
+  canopyPitch = 0;
+  inflation = 0.12;
+  rough = 0;
+  readonly stats: Stats = { duration: 0, maxAlt: 0, gain: 0, maxClimb: 0, maxSink: 0, maxSpeed: 0, maxG: 1, track: 0, distance: 0, collapses: 0, touchVs: 0, touchGs: 0, toTarget: 0 };
+  readonly track: TrackPoint[] = [];
+  /** Smoothed instruments. */
+  vario = 0;
+  varioAvg = 0;
+  groundSpeed = 0;
+  course = 0;
+  glideRatio = 0;
+  agl = 0;
+  /** Wind at the pilot. */
+  readonly wind = new Float64Array(3);
+  launchAlt = 0;
+  assist = false;
+  readonly launchPos: { x: number; z: number };
+  readonly target: { x: number; z: number };
+  onEvent: (e: 'inflate' | 'run' | 'takeoff' | 'touchdown' | 'landed' | 'crash' | 'collapse' | 'reopen' | 'stall') => void = () => {};
+
+  private acc = 0;
+  private readonly feet = { x: 0, y: 0, z: 0 };
+  private vy = 0;
+  private offGround = 0;
+  private still = 0;
+  private wasCollapsed = false;
+  private wasStalled = false;
+  private lowPoint = Infinity;
+  private trackTimer = 0;
+  private readonly w0 = new Float64Array(3);
+  private readonly w1 = new Float64Array(3);
+  private readonly w2 = new Float64Array(3);
+  private readonly tb = new Float64Array(3);
+  private readonly force = new Float64Array(3);
+  private readonly tip = new Float64Array(3);
+  private pitchNow = 0;
+  private glideAvg = { d: 0, h: 0 };
+
+  constructor(
+    readonly wing: WingSpec,
+    readonly weather: Weather,
+    readonly ground: Ground,
+    readonly geo: GeoFrame,
+    launch: LatLon & { heading: number },
+    landing: LatLon,
+  ) {
+    this.g = new Glider(wing);
+    const p = geo.toLocal(launch);
+    this.launchPos = p;
+    this.target = geo.toLocal(landing);
+    this.heading = launch.heading * DEG;
+    this.placeOnGround(p.x, p.z);
+    this.canopyPitch = this.layAngle();
+  }
+
+  private placeOnGround(x: number, z: number) {
+    this.feet.x = x; this.feet.z = z;
+    this.feet.y = this.ground.heightAt(x, z);
+    this.launchAlt = this.feet.y;
+    this.vy = 0;
+    this.syncBody();
+  }
+
+  /** Re-seat on the terrain, e.g. after finer elevation has loaded. */
+  settle() {
+    if (this.phase !== 'ready') return;
+    this.placeOnGround(this.feet.x, this.feet.z);
+    this.canopyPitch = this.layAngle();
+  }
+
+  /** Start in the air, for practice and for the menu backdrop. */
+  startAirborne(x: number, y: number, z: number, heading: number) {
+    this.g.reset(x, y, z, heading);
+    this.heading = heading;
+    this.canopyPitch = 0;
+    this.inflation = 1;
+    this.launchAlt = y;
+    this.enter('fly');
+  }
+
+  /** Height of the centre of mass above the soles. */
+  private get bodyHeight() {
+    return STAND - (this.g.pilotY + HANG);
+  }
+
+  private syncBody() {
+    const p = this.g.pos;
+    p[0] = this.feet.x; p[1] = this.feet.y + this.bodyHeight; p[2] = this.feet.z;
+  }
+
+  /** The canopy on the ground behind the pilot: angle back from vertical. */
+  private layAngle() {
+    const L = this.g.lineLength, bx = this.feet.x - Math.sin(this.heading) * L, bz = this.feet.z + Math.cos(this.heading) * L;
+    const dy = this.ground.heightAt(bx, bz) + 0.25 - (this.feet.y + STAND);
+    return clamp(Math.PI / 2 - Math.asin(clamp(dy / L, -0.9, 0.9)), 0.5, 2.2);
+  }
+
+  private enter(p: Phase) {
+    this.phase = p;
+    this.phaseTime = 0;
+  }
+
+  get airborne() {
+    return this.phase === 'fly';
+  }
+  get over() {
+    return this.phase === 'landed' || this.phase === 'crashed' || this.phase === 'water' || this.phase === 'tree' || this.phase === 'line';
+  }
+
+  /** Advance by real time `dt`. */
+  update(dt: number, inp: PilotInput) {
+    dt = Math.min(dt, 0.1);
+    this.time += dt;
+    this.phaseTime += dt;
+    const g = this.g;
+    g.forgiving = this.assist;
+    this.weather.update(dt, g.pos[0], g.pos[1] + 5, g.pos[2]);
+    this.sampleWind();
+    this.acc += dt;
+    let n = 0;
+    while (this.acc >= STEP && n++ < 24) {
+      this.acc -= STEP;
+      if (this.phase === 'fly') this.stepAir(STEP, inp);
+      else if (!this.over) this.stepGround(STEP, inp);
+    }
+    if (n >= 24) this.acc = 0;
+    if (this.over) this.collapseOnGround(dt);
+    this.instruments(dt);
+  }
+
+  // ------------------------------------------------------------------ air
+
+  private sampleWind() {
+    const g = this.g, w = this.weather, S = STRIPS;
+    const p = g.pos;
+    const cy = g.canopyY;
+    g.toWorld(0, cy, 0, this.tip);
+    const cx = p[0] + this.tip[0], cyy = p[1] + this.tip[1], cz = p[2] + this.tip[2];
+    const half = g.flatSpan * 0.36;
+    g.toWorld(half, 0, 0, this.tip);
+    w.windAt(cx, cyy, cz, this.w0);
+    w.windAt(cx - this.tip[0], cyy - this.tip[1], cz - this.tip[2], this.w1);
+    w.windAt(cx + this.tip[0], cyy + this.tip[1], cz + this.tip[2], this.w2);
+    const agl = Math.max(0, p[1] - this.ground.heightAt(p[0], p[2]));
+    const sigma = w.sigmaAt(p[0], p[1], p[2], agl) * smoothstep(-1, 12, agl) * (this.assist ? 0.55 : 1);
+    this.rough = sigma;
+    for (let i = 0; i < S; i++) {
+      const s = ((i + 0.5) / S) * 2 - 1;
+      const a = s < 0 ? this.w1 : this.w2, t = Math.min(1.35, Math.abs(s) / 0.72);
+      g.toWorld(g.sx[i], g.sy[i], g.sz[i], this.tip);
+      w.turbulenceAt(p[0] + this.tip[0], p[1] + this.tip[1], p[2] + this.tip[2], sigma, this.tb);
+      for (let k = 0; k < 3; k++) g.windS[i * 3 + k] = this.w0[k] + (a[k] - this.w0[k]) * t + this.tb[k];
+    }
+    w.windAt(p[0], p[1], p[2], this.wind);
+    w.turbulenceAt(p[0], p[1], p[2], sigma * 0.7, this.tb);
+    for (let k = 0; k < 3; k++) g.windP[k] = this.wind[k] + this.tb[k];
+  }
+
+  private stepAir(dt: number, inp: PilotInput) {
+    const g = this.g;
+    g.power = 1;
+    g.updateControls(inp, dt);
+    g.step(dt, airDensity(g.pos[1]));
+    this.canopyPitch = damp(this.canopyPitch, 0, 6, dt);
+    this.inflation = damp(this.inflation, 1, 5, dt);
+    this.touchTips(dt);
+    const hangY = g.pos[1] + g.pilotY + HANG;
+    const gy = this.ground.heightAt(g.pos[0], g.pos[2]);
+    const feetY = hangY - STAND;
+    if (feetY <= gy) { this.touchdown(gy); return; }
+    if (this.phaseTime > 1.5) {
+      const o = this.ground.obstacle(g.pos[0], hangY - 0.5, g.pos[2], 0.7);
+      if (o) this.hit(o === 'house' ? 'crashed' : o);
+    }
+  }
+
+  /** A wingtip brushing the hillside folds that side. */
+  private touchTips(dt: number) {
+    const g = this.g;
+    for (const i of [0, 2, STRIPS - 3, STRIPS - 1]) {
+      g.toWorld(g.sx[i], g.sy[i], g.sz[i], this.tip);
+      const y = g.pos[1] + this.tip[1];
+      if (y > g.pos[1] + 9) continue;
+      const over = this.ground.heightAt(g.pos[0] + this.tip[0], g.pos[2] + this.tip[2]) - y;
+      if (over > 0) g.infl[i] = Math.max(0, g.infl[i] - 6 * dt);
+    }
+  }
+
+  private touchdown(gy: number) {
+    const g = this.g;
+    const e = 3, x = g.pos[0], z = g.pos[2];
+    const sx = (this.ground.heightAt(x + e, z) - this.ground.heightAt(x - e, z)) / (2 * e);
+    const sz = (this.ground.heightAt(x, z + e) - this.ground.heightAt(x, z - e)) / (2 * e);
+    const l = 1 / Math.sqrt(1 + sx * sx + sz * sz);
+    const vn = -(-g.vel[0] * sx + g.vel[1] - g.vel[2] * sz) * l; // speed into the ground
+    const gs = Math.hypot(g.vel[0], g.vel[2]);
+    this.stats.touchVs = Math.max(0, vn);
+    this.stats.touchGs = gs;
+    this.stats.toTarget = Math.hypot(x - this.target.x, z - this.target.z);
+    this.feet.x = x; this.feet.y = gy; this.feet.z = z;
+    this.vy = 0;
+    const slope = Math.acos(l) / DEG;
+    if (this.ground.isWater(x, z)) { this.hit('water'); return; }
+    const o = this.ground.obstacle(x, gy + 1.2, z, 0.5);
+    if (o) { this.hit(o === 'house' ? 'crashed' : o); return; }
+    const limit = this.assist ? 7.5 : 5.2;
+    if (vn > limit || gs > (this.assist ? 15 : 12.5) || (slope > 52 && vn > 2.5) || Math.abs(g.bank) > 1.05) { this.hit('crashed'); return; }
+    this.onEvent('touchdown');
+    // Carry on running in the direction of travel.
+    const course = gs > 1 ? Math.atan2(g.vel[0], -g.vel[2]) : g.heading;
+    this.heading = Math.abs(wrapPi(course - g.heading)) < 1.2 ? g.heading : course;
+    this.runSpeed = gs * Math.max(0.3, Math.cos(wrapPi(course - this.heading)));
+    this.pitchNow = g.pitch;
+    this.still = 0;
+    this.offGround = 0;
+    this.syncBody();
+    this.enter('runout');
+  }
+
+  private hit(p: Phase) {
+    const g = this.g;
+    this.stats.touchVs ||= Math.max(0, -g.vel[1]);
+    this.stats.touchGs ||= Math.hypot(g.vel[0], g.vel[2]);
+    this.stats.toTarget = Math.hypot(g.pos[0] - this.target.x, g.pos[2] - this.target.z);
+    this.feet.x = g.pos[0]; this.feet.z = g.pos[2];
+    this.feet.y = p === 'tree' || p === 'line' ? g.pos[1] - this.bodyHeight : this.ground.heightAt(g.pos[0], g.pos[2]);
+    this.heading = g.heading;
+    this.runSpeed = 0;
+    this.enter(p);
+    this.onEvent('crash');
+  }
+
+  // ------------------------------------------------------------------ ground
+
+  private stepGround(dt: number, inp: PilotInput) {
+    const g = this.g, f = this.feet;
+    g.updateControls({ ...inp, bar: 0 }, dt);
+    this.heading += ((inp.brakeR - inp.brakeL) * 0.8 + inp.shift * 0.35) * dt * smoothstep(0.2, 3, this.runSpeed + 0.6);
+    const dx = Math.sin(this.heading), dz = -Math.cos(this.heading);
+    const e = 1.2;
+    const rise = (this.ground.heightAt(f.x + dx * e, f.z + dz * e) - this.ground.heightAt(f.x - dx * e, f.z - dz * e)) / (2 * e);
+    const incl = Math.atan(rise);
+    const air = this.phase !== 'ready';
+    const go = inp.launch;
+
+    if (this.phase === 'ready') {
+      this.canopyPitch = this.layAngle();
+      this.inflation = 0.12;
+      this.runSpeed = damp(this.runSpeed, 0, 6, dt);
+      if (go) { this.enter('inflate'); this.onEvent('inflate'); }
+    }
+
+    // ---- wing
+    let up = 0, pull = 0;
+    if (air) {
+      const v = this.runSpeed;
+      g.vel[0] = dx * v; g.vel[1] = v * rise; g.vel[2] = dz * v;
+      const rx = g.vel[0] - g.windP[0], ry = g.vel[1] - g.windP[1], rz = g.vel[2] - g.windP[2];
+      const va = Math.hypot(rx, ry, rz);
+      const fwd = rx * dx + rz * dz;
+      const gamma = Math.atan2(-ry, Math.max(0.5, fwd)); // descent angle through the air
+      this.pitchNow = damp(this.pitchNow, clamp(0.1 - gamma, -0.55, 0.3), 5, dt);
+      g.setAttitude(this.heading, this.pitchNow, 0);
+      g.power = this.inflation * clamp01(1.15 - Math.abs(this.canopyPitch) / 0.9);
+      g.infl.fill(1); g.att.fill(1);
+      g.probe(airDensity(f.y), this.force);
+      const k = fwd > 0 ? 1 : 0;
+      up = Math.max(0, this.force[1]) * k;
+      pull = (this.force[0] * dx + this.force[2] * dz) * k;
+
+      // ---- raising the canopy and keeping it overhead
+      if (this.phase === 'inflate') {
+        if (go) {
+          const rate = lerp(0.55, 1.25, clamp01(va / 6)) * (0.55 + 0.75 * Math.sin(Math.min(1.5, this.canopyPitch)));
+          this.canopyPitch = Math.max(0, this.canopyPitch - rate * dt);
+          this.inflation = damp(this.inflation, 1, 2.6, dt);
+          if (this.canopyPitch < 0.04) { this.enter('run'); this.onEvent('run'); }
+        } else {
+          this.canopyPitch = Math.min(this.layAngle(), this.canopyPitch + 1.3 * dt);
+          this.inflation = damp(this.inflation, 0.12, 2, dt);
+          if (this.canopyPitch >= this.layAngle() - 0.02 && this.phaseTime > 0.6) this.enter('ready');
+        }
+      } else {
+        const hold = va > 3.2 && !(this.phase === 'runout' && this.still > 0.9);
+        if (hold) {
+          this.canopyPitch = damp(this.canopyPitch, 0.03 * Math.sin(this.time * 2.1), 3, dt);
+          this.inflation = damp(this.inflation, 1, 4, dt);
+        } else {
+          this.canopyPitch = Math.min(this.layAngle(), this.canopyPitch + lerp(0.15, 1.5, clamp01(this.canopyPitch * 1.5)) * dt);
+          this.inflation = damp(this.inflation, 0.14, 0.9, dt);
+        }
+      }
+    }
+
+    // ---- legs
+    const W = g.weight, support = clamp01(up / W);
+    const top = this.phase === 'inflate' ? 2.6 : 6.1 + 1.6 * clamp01(-rise * 1.6);
+    let a: number;
+    if (go && air) a = clamp((top - this.runSpeed) * 2.4, 0, 4.4) * (1 - 0.6 * support);
+    else a = -clamp(this.runSpeed * 2.6, 0, this.phase === 'runout' ? 4.2 : 3.4) * (1 - 0.35 * support);
+    if (air) {
+      a += pull / g.mass;
+      // gravity along the slope counts to the extent the wing carries the pilot
+      if (go || support > 0.3) a -= G * Math.sin(incl) * lerp(0.35, 1, support) * Math.cos(incl);
+    }
+    this.runSpeed = clamp(this.runSpeed + a * dt, 0, 16);
+
+    // ---- move; the ground can only push
+    f.x += dx * this.runSpeed * dt;
+    f.z += dz * this.runSpeed * dt;
+    const gy = this.ground.heightAt(f.x, f.z);
+    this.vy += (up / g.mass - G) * dt;
+    f.y += this.vy * dt;
+    if (f.y <= gy) {
+      f.y = gy;
+      this.vy = Math.max(this.vy, this.runSpeed * rise);
+      this.offGround = 0;
+    } else this.offGround += dt;
+    this.syncBody();
+
+    if ((this.phase === 'run' || this.phase === 'runout') && this.offGround > 0.16 && f.y - gy > 0.12 && support > 0.35) {
+      g.vel[0] = dx * this.runSpeed; g.vel[1] = this.vy; g.vel[2] = dz * this.runSpeed;
+      g.w.fill(0);
+      g.setAttitude(this.heading, this.pitchNow, 0);
+      const first = this.flightTime === 0;
+      this.enter('fly');
+      if (first) this.launchAlt = f.y;
+      this.lowPoint = g.pos[1];
+      this.onEvent('takeoff');
+      return;
+    }
+    if (this.phase === 'run' && !go && this.runSpeed < 0.6 && this.phaseTime > 1) { this.enter('runout'); this.still = 0; }
+    if (this.phase === 'runout') {
+      this.still = this.runSpeed < 0.35 && !go ? this.still + dt : 0;
+      if (this.still > 2.2) {
+        if (this.flightTime < 2) {
+          // never really left: lay the wing out again
+          this.enter('ready');
+          this.runSpeed = 0;
+        } else {
+          this.enter('landed');
+          this.onEvent('landed');
+        }
+      }
+    }
+    if (air && this.ground.isWater(f.x, f.z) && f.y <= gy + 0.01) this.hit('water');
+  }
+
+  /** After the flight the canopy sinks to the ground. */
+  private collapseOnGround(dt: number) {
+    const t = this.phase === 'landed' ? this.layAngle() : this.layAngle() * 0.92;
+    this.canopyPitch = approach(this.canopyPitch, t, dt * 1.3);
+    this.inflation = damp(this.inflation, 0.12, 1.3, dt);
+    this.runSpeed = 0;
+    this.g.vel.fill(0);
+    this.g.w.fill(0);
+    this.g.setAttitude(this.heading, damp(this.g.pitch, 0, 3, dt), damp(this.g.bank, 0, 3, dt));
+    this.syncBody();
+    this.g.brakeL = damp(this.g.brakeL, 0.2, 2, dt);
+    this.g.brakeR = damp(this.g.brakeR, 0.2, 2, dt);
+  }
+
+  // ------------------------------------------------------------------ instruments
+
+  private instruments(dt: number) {
+    const g = this.g, s = this.stats, v = g.vel;
+    const vs = this.phase === 'fly' ? v[1] : 0;
+    this.vario = damp(this.vario, vs, 3.2, dt);
+    this.varioAvg = damp(this.varioAvg, vs, 0.12, dt);
+    const gs = this.phase === 'fly' ? Math.hypot(v[0], v[2]) : this.runSpeed;
+    this.groundSpeed = damp(this.groundSpeed, gs, 2.5, dt);
+    if (gs > 0.8) this.course = Math.atan2(v[0], -v[2]);
+    this.agl = Math.max(0, g.pos[1] - this.bodyHeight - this.ground.heightAt(g.pos[0], g.pos[2]));
+    const k = Math.exp(-dt / 9);
+    this.glideAvg.d = this.glideAvg.d * k + gs * dt;
+    this.glideAvg.h = this.glideAvg.h * k - vs * dt;
+    this.glideRatio = this.glideAvg.h > 0.3 ? Math.min(99, this.glideAvg.d / this.glideAvg.h) : Infinity;
+
+    if (this.phase === 'fly') {
+      this.flightTime += dt;
+      s.duration = this.flightTime;
+      s.track += gs * dt;
+      s.maxAlt = Math.max(s.maxAlt, g.pos[1]);
+      this.lowPoint = Math.min(this.lowPoint, g.pos[1]);
+      s.gain = Math.max(s.gain, g.pos[1] - this.lowPoint);
+      if (this.flightTime > 4) {
+        s.maxClimb = Math.max(s.maxClimb, this.vario);
+        s.maxSink = Math.min(s.maxSink, this.vario);
+        s.maxG = Math.max(s.maxG, g.gLoad);
+      }
+      s.maxSpeed = Math.max(s.maxSpeed, gs);
+      s.distance = Math.max(s.distance, Math.hypot(g.pos[0] - this.launchPos.x, g.pos[2] - this.launchPos.z));
+      const c = g.collapsed > 0.12, st = g.stalled > 0.5;
+      if (c && !this.wasCollapsed) { s.collapses++; this.onEvent('collapse'); }
+      if (!c && this.wasCollapsed) this.onEvent('reopen');
+      if (st && !this.wasStalled) this.onEvent('stall');
+      this.wasCollapsed = c;
+      this.wasStalled = st;
+    }
+    this.trackTimer -= dt;
+    if (this.trackTimer <= 0 && (this.flightTime > 0 || this.phase !== 'ready') && !this.over) {
+      this.trackTimer = 1;
+      this.track.push({ t: this.time, x: g.pos[0], y: g.pos[1], z: g.pos[2], climb: this.varioAvg });
+    }
+  }
+
+  /** Feet level relative to the hang point, for planting the legs. */
+  get footY() {
+    return -STAND;
+  }
+}

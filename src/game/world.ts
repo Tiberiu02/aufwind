@@ -1,0 +1,139 @@
+/** Everything that belongs to one site: terrain, sky, weather, and what stands on the ground. */
+import * as THREE from 'three';
+import { DEG, clamp, hashString } from '../core/math';
+import { shared } from '../render/shared';
+import type { Stage } from '../render/stage';
+import { Weather, groundHeat, type Conditions } from '../sim/weather';
+import { sunDirection } from '../world/atmosphere';
+import { GeoFrame } from '../world/geo';
+import { IMAGERY } from '../world/sources';
+import { Terrain } from '../world/terrain';
+import type { Ground } from './session';
+import type { Site } from './sites';
+
+export class World implements Ground {
+  readonly geo: GeoFrame;
+  readonly terrain: Terrain;
+  weather: Weather;
+  readonly launch: { x: number; z: number };
+  readonly landing: { x: number; z: number };
+  readonly sun: [number, number, number] = [0, 1, 0];
+  private shadeTex: THREE.DataTexture | null = null;
+  private weatherReady: Promise<void> | null = null;
+  private disposed = false;
+  private readonly rgb: [number, number, number] = [0, 0, 0];
+
+  constructor(readonly stage: Stage, readonly site: Site, public cond: Conditions) {
+    this.geo = new GeoFrame({ lat: (site.launch.lat + site.landing.lat) / 2, lon: (site.launch.lon + site.landing.lon) / 2 });
+    this.launch = this.geo.toLocal(site.launch);
+    this.landing = this.geo.toLocal(site.landing);
+    const q = stage.quality;
+    this.terrain = new Terrain({
+      geo: this.geo, imagery: IMAGERY[site.imagery], elevationMax: site.elevationMax,
+      cells: q.cells, workers: q.workers, detail: q.detail, budget: q.budget, maxAnisotropy: stage.maxAnisotropy,
+    });
+    stage.scene.add(this.terrain.group);
+    this.applySun();
+    this.weather = this.makeWeather();
+  }
+
+  private makeWeather() {
+    const { site, geo } = this;
+    const c = { x: (this.launch.x + this.landing.x) / 2, z: (this.launch.z + this.landing.z) / 2 };
+    return new Weather({
+      terrain: this.terrain, geo, conditions: this.cond, sun: this.sun, centre: c, coastal: !!site.coastal, valleyWind: site.valleyWind ?? 1,
+      hotspots: (site.hotspots ?? []).map((h) => ({ ...geo.toLocal(h), strength: h.strength })),
+      colorAt: (x, z, o) => this.terrain.colorAt(x, z, o), seed: hashString(site.id),
+    });
+  }
+
+  /** Apply new conditions without reloading the terrain. */
+  setConditions(c: Conditions) {
+    this.cond = c;
+    this.applySun();
+    this.weather.dispose();
+    this.weather = this.makeWeather();
+    this.weatherReady = null;
+    return this.startWeather();
+  }
+
+  applySun() {
+    const c = this.cond;
+    const s = sunDirection(this.site.launch.lat, c.dayOfYear, c.time);
+    this.sun[0] = s[0]; this.sun[1] = s[1]; this.sun[2] = s[2];
+    this.stage.sky.setSun(...s);
+    this.stage.sky.haze = this.site.haze;
+    this.stage.sky.cirrus = 0.55;
+  }
+
+  startWeather(): Promise<void> {
+    this.weatherReady ??= this.weather.init().then(async () => {
+      if (this.disposed) return;
+      const w = this.weather;
+      const f = w.coarseField!;
+      const shade = await w.shade([...this.sun]);
+      if (this.disposed || w !== this.weather) return;
+      this.shadeTex?.dispose();
+      const t = new THREE.DataTexture(shade, f.n, f.n, THREE.RedFormat, THREE.UnsignedByteType);
+      t.magFilter = t.minFilter = THREE.LinearFilter;
+      t.unpackAlignment = 1;
+      t.needsUpdate = true;
+      this.shadeTex = t;
+      const ext = f.n * f.cell;
+      shared.uShadeMap.value = t;
+      shared.uShadeRect.value.set(f.ox + ext / 2 - f.cell / 2, f.oz + ext / 2 - f.cell / 2, 1 / ext, 1);
+    });
+    return this.weatherReady;
+  }
+
+  /** The base terrain and its weather are in place. */
+  get ready() {
+    return this.terrain.rootsReady && this.weather.ready;
+  }
+
+  update(dt: number) {
+    const { stage } = this;
+    stage.sky.update(stage.camera.position.y);
+    this.terrain.update(stage.camera, stage.pixels, dt > 0.03 ? 1 : 2);
+    if (!this.weatherReady && this.terrain.rootsReady) void this.startWeather();
+  }
+
+  // ------------------------------------------------------------------ Ground
+
+  heightAt(x: number, z: number) {
+    return this.terrain.heightAt(x, z);
+  }
+
+  isWater(x: number, z: number) {
+    const t = this.terrain, h = t.heightAt(x, z), e = 7;
+    if (h < 0.05 && this.site.coastal) return true;
+    const flat = Math.abs(t.heightAt(x + e, z) - h) < 0.02 && Math.abs(t.heightAt(x - e, z) - h) < 0.02 && Math.abs(t.heightAt(x, z + e) - h) < 0.02 && Math.abs(t.heightAt(x, z - e) - h) < 0.02;
+    return flat && t.colorAt(x, z, this.rgb) && groundHeat(this.rgb) < 0.1;
+  }
+
+  obstacle(_x: number, _y: number, _z: number, _r: number): 'tree' | 'house' | 'line' | null {
+    return null;
+  }
+
+  /** Bearing in degrees and distance in metres from one local point to another. */
+  static bearing(ax: number, az: number, bx: number, bz: number) {
+    return { deg: ((Math.atan2(bx - ax, -(bz - az)) / DEG) + 360) % 360, dist: Math.hypot(bx - ax, bz - az) };
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.stage.scene.remove(this.terrain.group);
+    this.terrain.dispose();
+    this.weather.dispose();
+    this.shadeTex?.dispose();
+    shared.uShadeRect.value.w = 0;
+    shared.uCloudRect.value.w = 0;
+    shared.uGliderShade.value = 0;
+  }
+}
+
+export function defaultConditions(site: Site): Conditions {
+  const c = site.conditions;
+  return { windDir: c.windDir, windSpeed: c.windSpeed, thermals: c.thermals, base: c.base, time: c.time, dayOfYear: c.day, turbulence: 1, clouds: true };
+}
+export { clamp };

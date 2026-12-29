@@ -413,6 +413,25 @@ export class Glider {
     if (!Number.isFinite(q[0] + vel[0] + w[0])) this.recover();
   }
 
+  /** Aerodynamic force in world axes for the current state, without moving anything. */
+  probe(rho: number, out: Float64Array) {
+    this.toBody(this.vel[0], this.vel[1], this.vel[2], this.vb);
+    this.aero(rho, 0);
+    this.toWorld(this.F[0], this.F[1], this.F[2], out);
+  }
+
+  /** Attitude from heading, pitch (nose up positive) and bank (right side low positive), radians. */
+  setAttitude(heading: number, pitch: number, bank: number) {
+    const h = -heading / 2, p = pitch / 2, r = -bank / 2;
+    const sh = Math.sin(h), ch = Math.cos(h), sp = Math.sin(p), cp = Math.cos(p), sr = Math.sin(r), cr = Math.cos(r);
+    // yaw about y, then pitch about x, then roll about z
+    const ax = ch * sp, ay = sh * cp, az = -sh * sp, aw = ch * cp;
+    this.q[0] = ax * cr + ay * sr;
+    this.q[1] = ay * cr - ax * sr;
+    this.q[2] = az * cr + aw * sr;
+    this.q[3] = aw * cr - az * sr;
+  }
+
   /** Rotate the attitude by a small body-axis rotation vector. */
   rotate(rx: number, ry: number, rz: number) {
     const q = this.q;

@@ -7,7 +7,11 @@ import { sunDirection } from './world/atmosphere';
 import { GeoFrame } from './world/geo';
 import { IMAGERY, type ImageryId } from './world/sources';
 import { Terrain } from './world/terrain';
+import { GliderView } from './render/gliderView';
+import { Glider } from './sim/glider';
+import { wingById } from './sim/wings';
 
+const W = window as unknown as Record<string, unknown>;
 const q = new URLSearchParams(location.search);
 const num = (k: string, d: number) => (q.has(k) ? Number(q.get(k)) : d);
 const canvas = document.querySelector('canvas')!;
@@ -38,14 +42,44 @@ function resize() {
   cam.updateProjectionMatrix();
 }
 resize();
-const W = window as unknown as Record<string, unknown>;
 W.terrain = terrain; W.cam = cam; W.shared = shared; W.THREE = THREE; W.sky = sky;
+let gv: GliderView | null = null;
+if (q.has('wing')) {
+  const g = new Glider(wingById(q.get('wing')!));
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 160;
+  const cx = cv.getContext('2d')!; cx.fillStyle = '#dfe6dc'; cx.fillRect(0, 0, 256, 160); cx.fillStyle = '#111'; cx.font = 'bold 60px sans-serif'; cx.fillText('+2.4', 20, 80);
+  gv = new GliderView(g, new THREE.CanvasTexture(cv), true);
+  g.reset(0, c[1], 0, num('hdg', 0) * DEG);
+  g.brakeL = num('bl', 0); g.brakeR = num('br', 0); g.shift = num('shift', 0); g.bar = num('bar', 0);
+  const inf = q.get('infl')?.split(',').map(Number); inf?.forEach((v, i) => (g.infl[i] = v));
+  scene.add(gv.group);
+  W.gv = gv; W.g = g;
+}
 let quiet = 0;
 function frame() {
   if (agl) cam.position.y = c[1] + terrain.heightAt(c[0], c[2]);
   cam.updateMatrixWorld();
   sky.update(cam.position.y);
   terrain.update(cam, innerHeight, 8);
+  if (gv) {
+    const pose = (q.get('pose') ?? 'fly') as 'fly';
+    for (let i = 0; i < 4; i++) gv.update(num('t', 3), 0.3, pose, num('spd', 0), 0.2, num('cp', 0), num('inflation', 1));
+    if (q.has('orbit')) {
+      const [yaw, pit, dist, ty] = q.get('orbit')!.split(',').map(Number);
+      const tgt = new THREE.Vector3(gv.g.pos[0], gv.g.pos[1] + (ty ?? 2.5), gv.g.pos[2]);
+      cam.position.set(Math.sin(yaw * DEG) * Math.cos(pit * DEG), Math.sin(pit * DEG), -Math.cos(yaw * DEG) * Math.cos(pit * DEG)).multiplyScalar(dist).add(tgt);
+      cam.lookAt(tgt);
+      cam.near = 0.2; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+    }
+    if (q.has('fpv')) {
+      gv.setFirstPerson(true);
+      const [yaw, pit] = q.get('fpv')!.split(',').map(Number);
+      gv.hang(cam.position); cam.position.add(new THREE.Vector3(0, 0.27, 0.10).applyQuaternion(gv.quaternion));
+      cam.quaternion.copy(gv.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(pit * DEG, -yaw * DEG, 0, 'YXZ')));
+      cam.near = 0.08; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+    }
+    gv.renderShadow(renderer, cam, terrain.heightAt(0, 0));
+  }
   renderer.render(scene, cam);
   quiet = terrain.pending === 0 && terrain.rootsReady ? quiet + 1 : 0;
   W.done = quiet > 3;

@@ -44,9 +44,9 @@ export const IMAGERY = {
   },
   sentinel: {
     id: 'sentinel',
-    url: 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg',
-    maxZoom: 14, credit: 'Sentinel-2 cloudless by EOX (contains modified Copernicus Sentinel data 2016 & 2017), CC BY 4.0', link: 'https://s2maps.eu',
-    grade: [1.05, 1.0, 1.05],
+    url: 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg',
+    maxZoom: 14, credit: 'Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2020), CC BY-NC-SA 4.0', link: 'https://s2maps.eu',
+    grade: [1.0, 0.92, 1.45],
   },
 } satisfies Record<string, ImagerySource>;
 

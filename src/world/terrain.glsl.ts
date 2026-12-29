@@ -35,6 +35,7 @@ uniform float uTexel;
 uniform sampler2D uGliderMap;
 uniform mat4 uGliderMat;
 uniform float uGliderShade;
+uniform float uGliderLod;
 out vec4 fragColor;
 
 vec3 grade(vec3 c) {
@@ -77,7 +78,7 @@ void main() {
   if (uGliderShade > 0.0) {
     vec4 q = uGliderMat * vec4(vRel, 1.0);
     vec2 e = step(vec2(0.0), q.xy) * step(q.xy, vec2(1.0));
-    sunny *= 1.0 - uGliderShade * e.x * e.y * texture(uGliderMap, q.xy).r;
+    sunny *= 1.0 - uGliderShade * e.x * e.y * textureLod(uGliderMap, q.xy, uGliderLod).r;
   }
   // The photo already carries midday shading, so our own relief shading stays moderate until the sun is low.
   float relief = mix(1.0, 0.55, smoothstep(0.25, 0.75, uSunDir.y));
