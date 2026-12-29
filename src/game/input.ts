@@ -4,6 +4,7 @@
  */
 import { approach, clamp, clamp01, damp } from '../core/math';
 import type { PilotInput } from './session';
+import { easeHands, LEVEL, Steering, type Feel } from './steering';
 
 export interface TouchZone {
   id: number;
@@ -40,7 +41,8 @@ export class Input {
   private steer = 0;
   private both = 0;
   private barKey = 0;
-  private hold = 0;
+  private readonly steering = new Steering();
+  private readonly hands = { left: 0, right: 0, shift: 0 };
   private lookId = -1;
   private lx = 0;
   private ly = 0;
@@ -73,6 +75,7 @@ export class Input {
     this.launchButton = false;
     this.lookId = this.pinchId = -1;
     this.steer = this.both = this.barKey = 0;
+    this.steering.reset();
   }
 
   private readonly down = (e: KeyboardEvent) => {
@@ -167,52 +170,20 @@ export class Input {
     return clamp(innerHeight * 0.3, 90, 190);
   }
 
-  update(dt: number) {
+  update(dt: number, feel: Feel = LEVEL) {
     const o = this.out, k = this.keys;
     const has = (...c: string[]) => c.some((x) => k.has(x));
     let bl = 0, br = 0, sh = 0, bar = 0, go = false;
 
     // ---- keyboard
     const dir = (has('ArrowRight', 'KeyD') ? 1 : 0) - (has('ArrowLeft', 'KeyA') ? 1 : 0);
-    this.hold = dir !== 0 ? this.hold + dt : 0;
-    this.steer = dir !== 0 ? approach(this.steer, dir, dt * 2.6) : damp(this.steer, 0, 6, dt);
-    if (Math.abs(this.steer) < 0.002) this.steer = 0;
+    this.steer = dir !== 0 ? approach(this.steer, dir, dt * 4) : damp(this.steer, 0, 9, dt);
+    if (Math.abs(this.steer) < 0.03 && !dir) this.steer = 0;
     this.both = has('ArrowDown', 'KeyS') ? Math.min(1, this.both + dt * (this.both < 0.35 ? 1.6 : 1.1)) : Math.max(0, this.both - dt * 2.6);
     this.barKey = has('ArrowUp', 'KeyW') ? Math.min(1, this.barKey + dt * 1.4) : Math.max(0, this.barKey - dt * 2);
-    const s = this.steer;
-    // A tap turns gently; holding the key digs in deeper.
-    const deep = 0.30 + 0.22 * clamp01((this.hold - 1.4) / 2.5);
-    bl = Math.max(this.both, this.both * 0.75 + Math.max(0, -s) * deep);
-    br = Math.max(this.both, this.both * 0.75 + Math.max(0, s) * deep);
-    if (has('KeyQ')) bl = Math.max(bl, 0.75);
-    if (has('KeyE')) br = Math.max(br, 0.75);
-    if (has('ShiftLeft', 'ShiftRight') && dir !== 0) { if (dir < 0) bl = Math.max(bl, 0.72 * -s); else br = Math.max(br, 0.72 * s); }
-    sh = s;
     bar = this.barKey;
     go = has('Space');
-
-    // ---- touch
-    let tl = 0, tr = 0, tx = 0, n = 0;
-    for (const t of this.touches.values()) {
-      const pull = clamp01((t.y - t.y0) / this.touchTravel);
-      if (t.side === 0) tl = pull; else tr = pull;
-      tx += clamp((t.x - t.x0) / (this.touchTravel * 0.75), -1, 1);
-      n++;
-    }
-    if (n) {
-      bl = Math.max(bl, ease(tl)); br = Math.max(br, ease(tr));
-      sh = clamp(sh + (tr - tl) * 1.5 + (tx / n) * 0.9, -1, 1);
-    }
-    if (this.tiltOn) {
-      sh = clamp(sh + this.tilt, -1, 1);
-      if (this.assist) {
-        // light brake follows the lean so tilt alone can steer
-        bl = Math.max(bl, Math.max(0, -this.tilt) * 0.3);
-        br = Math.max(br, Math.max(0, this.tilt) * 0.3);
-      }
-    }
-    bar = Math.max(bar, this.barButton);
-    go ||= this.launchButton;
+    let ask = this.steer;
 
     // ---- gamepad
     const pad = navigator.getGamepads?.().find((p) => p && p.connected && p.mapping === 'standard');
@@ -221,8 +192,7 @@ export class Input {
       const dz = (v: number) => (Math.abs(v) < 0.12 ? 0 : (v - Math.sign(v) * 0.12) / 0.88);
       bl = Math.max(bl, b(6)); br = Math.max(br, b(7));
       const lx = dz(pad.axes[0] ?? 0), ly = dz(pad.axes[1] ?? 0);
-      sh = clamp(sh + lx, -1, 1);
-      if (this.assist) { bl = Math.max(bl, Math.max(0, -lx) * 0.28); br = Math.max(br, Math.max(0, lx) * 0.28); }
+      ask += lx;
       bar = Math.max(bar, Math.max(0, -ly), b(5));
       const rx = dz(pad.axes[2] ?? 0), ry = dz(pad.axes[3] ?? 0);
       if (rx || ry) this.onLook(-rx * dt * 520, -ry * dt * 380);
@@ -231,6 +201,34 @@ export class Input {
       edge(3, 'camera'); edge(9, 'pause'); edge(8, 'map'); edge(11, 'recentre');
       go ||= this.padLaunch;
     }
+    if (this.tiltOn) ask += this.tilt;
+
+    // ---- keys, stick and tilt ask for a turn; the steering works out the hands
+    const st = this.steering.update(dt, clamp(ask, -1, 1), has('ShiftLeft', 'ShiftRight') && dir !== 0, feel);
+    sh = st.shift;
+    bl = Math.max(bl, this.both, this.both * 0.75 + st.left);
+    br = Math.max(br, this.both, this.both * 0.75 + st.right);
+    if (has('KeyQ')) bl = Math.max(bl, 0.75);
+    if (has('KeyE')) br = Math.max(br, 0.75);
+
+    // ---- touch: each thumb is a brake handle
+    let tl = 0, tr = 0, tx = 0, n = 0;
+    for (const t of this.touches.values()) {
+      const pull = clamp01((t.y - t.y0) / this.touchTravel);
+      if (t.side === 0) tl = pull; else tr = pull;
+      tx += clamp((t.x - t.x0) / (this.touchTravel * 0.75), -1, 1);
+      n++;
+    }
+    if (n) {
+      const h = this.hands;
+      h.left = ease(tl); h.right = ease(tr);
+      h.shift = clamp((h.right - h.left) * 1.5 + (tx / n) * 0.9, -1, 1);
+      if (this.assist) easeHands(h, feel);
+      bl = Math.max(bl, h.left); br = Math.max(br, h.right);
+      sh = clamp(sh + h.shift, -1, 1);
+    }
+    bar = Math.max(bar, this.barButton);
+    go ||= this.launchButton;
 
     if (this.assist) {
       // Leaves room before the stall unless both hands go down on purpose.

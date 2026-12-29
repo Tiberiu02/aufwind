@@ -92,8 +92,8 @@ export class Glider {
 
   /** 'relaxed' keeps the wing open and stops full stalls, 'real' does not. */
   forgiving = false;
-  /** Builds up when the brakes are released in a stall: the wing pitches forward and flies again. */
-  private surge = 0;
+  /** Builds up, for each half, when its brake is released in a stall: the wing pitches forward and flies again. */
+  private readonly surge = [0, 0];
   /** 0..1, how much of the canopy is up and flying. Used while launching and landing. */
   power = 1;
 
@@ -245,8 +245,10 @@ export class Glider {
       const upY = clamp(1 - 2 * (q[0] * q[0] + q[2] * q[2]), 0.45, 1);
       const dev = Math.atan2(-ry, Math.hypot(rx, rz) + 0.5) - Math.atan(this.steadySlope() / upY);
       heave = TUNE.heave * clamp(dev, -0.6, 0.6);
-      const hands = (this.brakeL + this.brakeR) / 2;
-      this.surge = this.stalled > 0.55 && hands < 0.45 ? Math.min(1.6, this.surge + 2.2 * dt) : Math.max(0, this.surge - 1.5 * dt);
+      for (let k = 0; k < 2; k++) {
+        const flies = this.soft(k * 2 - 1) > 0.55 && (k ? this.brakeR : this.brakeL) < 0.45;
+        this.surge[k] = flies ? Math.min(1.6, this.surge[k] + 2.2 * dt) : Math.max(0, this.surge[k] - 1.5 * dt);
+      }
     }
     for (let i = 0; i < STRIPS; i++) {
       const rx = this.sx[i] - sh, ry = this.sy[i], rz = this.sz[i];
@@ -270,7 +272,8 @@ export class Glider {
       const v2 = vq * vq + vn * vn;
       const flow = Math.atan2(-vn, vc);
       let al = flow + heave * cp;
-      if (this.surge > 0 && al > 8 * DEG) al = Math.max(8 * DEG, al - this.surge);
+      const surge = this.surge[side < 0 ? 0 : 1];
+      if (surge > 0 && al > 8 * DEG) al = Math.max(8 * DEG, al - surge);
       this.alpha[i] = al;
       const brake = (side < 0 ? this.brakeL : this.brakeR) * this.sBrake[i];
 
@@ -462,7 +465,7 @@ export class Glider {
     this.vel.set([Math.sin(heading) * speed, -speed / this.spec.trimGlide, -Math.cos(heading) * speed]);
     this.infl.fill(1);
     this.att.fill(1);
-    this.brakeL = this.brakeR = this.shift = this.bar = this.surge = 0;
+    this.brakeL = this.brakeR = this.shift = this.bar = this.surge[0] = this.surge[1] = 0;
     this.windS.fill(0);
     this.windP.fill(0);
   }
@@ -489,6 +492,18 @@ export class Glider {
     for (let i = 0; i < STRIPS; i++) s += 1 - this.infl[i];
     return s / STRIPS;
   }
+  /** Rate of roll to the right, rad/s. */
+  get roll() {
+    return -this.w[2];
+  }
+
+  /** How much of one half (-1 left, 1 right) has lost its flow, 0..1. In the hand it is the brake going soft. */
+  soft(side: number) {
+    let a = 0;
+    for (let k = 0, i = side < 0 ? 0 : STRIPS / 2; k < STRIPS / 2; k++, i++) a += 1 - this.att[i];
+    return a / (STRIPS / 2);
+  }
+
   get stalled() {
     let s = 0;
     for (let i = 0; i < STRIPS; i++) s += 1 - this.att[i];

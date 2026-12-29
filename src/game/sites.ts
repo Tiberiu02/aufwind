@@ -240,13 +240,13 @@ export const SITES: Site[] = [
   {
     id: 'pilat', name: 'Dune du Pilat', place: 'Arcachon', country: 'France', cc: 'FR', swiss: false,
     imagery: 'ign', elevationMax: 16,
-    launch: { name: 'Dune crest', lat: 44.5890, lon: -1.21205, heading: 300, altitude: 97 },
-    landing: { name: 'Beach', lat: 44.5890, lon: -1.2178, altitude: 8 },
+    launch: { name: 'South edge', lat: 44.57440, lon: -1.22594, heading: 298, altitude: 58 },
+    landing: { name: 'Beach', lat: 44.57560, lon: -1.22690, altitude: 2 },
     level: 1, kind: 'Ridge soaring',
     blurb: 'The tallest sand dune in Europe, a steady sea breeze and nothing hard to bump into. Float along the crest for as long as the wind lasts.',
-    tip: 'Fly parallel to the dune, a wingspan or two in front of the crest, and turn away from the slope every time. Touch down, run, take off again.',
-    conditions: { windDir: 298, windSpeed: 23, thermals: 0, base: 1100, time: 18, day: 180 },
-    coastal: true, look: 345, haze: 9, flora: 'pine',
+    tip: 'Fly parallel to the edge, a wingspan or two in front of it, and turn away from the slope every time. If you sink below the edge, the beach is right there.',
+    conditions: { windDir: 298, windSpeed: 28, thermals: 0, base: 1100, time: 18, day: 180 },
+    coastal: true, look: 12, haze: 9, flora: 'pine',
     peaks: [{ name: 'Cap Ferret', lat: 44.6280, lon: -1.2500, ele: 12 }, { name: 'Banc d’Arguin', lat: 44.5760, lon: -1.2420, ele: 3 }],
   },
   {

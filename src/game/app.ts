@@ -331,7 +331,7 @@ export class App {
   tick(dt: number) {
     const { world, stage, mode } = this;
     let s = this.session;
-    const inp = this.input.update(dt);
+    const inp = this.input.update(dt, s?.phase === 'fly' ? s.g : undefined);
 
     if (!world.ready && (mode === 'menu' || mode === 'loading')) {
       this.waiting += dt;
