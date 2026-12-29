@@ -118,7 +118,9 @@ export class Sky {
     this.tex.needsUpdate = true;
     const y = Math.max(0, r.req.sunY);
     shared.uSunLight.value.set(r.sun[0] / REF, r.sun[1] / REF, r.sun[2] / REF);
-    shared.uAmbient.value.set(r.ambient[0] / REF, r.ambient[1] / REF, r.ambient[2] / REF);
+    // Eyes and cameras adapt to the blue of the shade; so does this, a little.
+    const al = 0.2126 * r.ambient[0] + 0.7152 * r.ambient[1] + 0.0722 * r.ambient[2], soft = (v: number) => (v + (al - v) * 0.28) / REF;
+    shared.uAmbient.value.set(soft(r.ambient[0]), soft(r.ambient[1]), soft(r.ambient[2]));
     this.horizon.set(r.horizon[0], r.horizon[1], r.horizon[2]);
     // Like an eye or a camera: open up as the light goes, but let evenings stay darker than noon.
     const e = 0.2126 * (r.sun[0] * y + r.ambient[0]) + 0.7152 * (r.sun[1] * y + r.ambient[1]) + 0.0722 * (r.sun[2] * y + r.ambient[2]);

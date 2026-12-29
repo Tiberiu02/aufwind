@@ -144,7 +144,7 @@ vec3 waterLight(vec3 rel, vec3 body, float sunny, float sea) {
   vec2 along = uWind.xy, across = vec2(-along.y, along.x);
   // gusts ruffle the surface in patches, and leave calm streaks along the wind between them
   float gust = texture(uDetail, (p.xz - along * uTime * 1.6) / 1700.0).b * 0.6 + texture(uDetail, vec2(dot(p.xz, along) * 0.22 - uTime * 0.3, dot(p.xz, across)) / 310.0).b * 0.4;
-  float U = uWind.z * mix(0.22, 1.55, smoothstep(0.34, 0.66, gust)) * mix(1.0, 1.25, sea);
+  float U = uWind.z * mix(mix(0.22, 1.55, smoothstep(0.34, 0.66, gust)), mix(0.75, 1.55, smoothstep(0.25, 0.75, gust)), sea);
   float steep = 0.0012 + 0.0046 * U, crest = 0.0;
   vec3 s = vec3(0.0);
   if (sea > 0.0) waves(p.xz, 310.0, 9.0, 0.0022 * sea * (0.5 + 0.1 * uWind.z), 0.5, s, crest);

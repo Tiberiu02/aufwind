@@ -9,7 +9,9 @@ import { Weather, groundHeat, type Conditions } from '../sim/weather';
 import { sunDirection } from '../world/atmosphere';
 import { GeoFrame } from '../world/geo';
 import { IMAGERY } from '../world/sources';
+import { Boats } from '../world/boats';
 import { Forest } from '../world/forest';
+import { Roads } from '../world/roads';
 import { Scenery } from '../world/scenery';
 import { Terrain } from '../world/terrain';
 import { Grass } from '../render/grass';
@@ -25,6 +27,8 @@ export class World implements Ground {
   readonly terrain: Terrain;
   readonly scenery: Scenery;
   readonly forest: Forest;
+  readonly roads: Roads;
+  readonly boats: Boats;
   readonly shadows: SunShadows;
   private readonly ground = new THREE.Vector3();
   private readonly ahead = new THREE.Vector3();
@@ -59,7 +63,7 @@ export class World implements Ground {
     this.terrain = new Terrain({
       geo: this.geo, imagery: IMAGERY[site.imagery], elevationMax: site.elevationMax,
       cells: q.cells, workers: q.workers, detail: q.detail, budget: q.budget, maxAnisotropy: stage.maxAnisotropy,
-      relief: q.relief, surface: q.surface, lidar: site.swiss, trees: q.forest.reach, mirror: q.mirror,
+      relief: q.relief, surface: q.surface, lidar: site.swiss, trees: q.forest.reach, mirror: q.mirror, dune: site.id === 'pilat',
     });
     stage.scene.add(this.terrain.group);
     this.mirror = q.mirror ? new Mirror(this.terrain, IMAGERY[site.imagery].grade) : null;
@@ -74,13 +78,17 @@ export class World implements Ground {
     this.forest = new Forest(stage.renderer, this.geo, this.terrain, q.forest, site.flora, IMAGERY[site.imagery], site.swiss, site.larch ?? 0.15, this.shadows, clear);
     this.scenery.forest = this.forest;
     stage.scene.add(this.forest.group);
+    this.roads = new Roads(this.terrain, { ...q.life, leftHand: !!site.leftHand, train: site.train ?? null, postbus: site.swiss });
+    this.scenery.roads = this.roads;
+    this.boats = new Boats(this.terrain, q.life.boats, q.life.reach, site.swiss || site.id === 'annecy', (x, z) => this.scenery.waterAt(x, z));
+    stage.scene.add(this.roads.group, this.boats.group);
     this.applySun();
     this.weather = this.makeWeather();
     this.props = new Props(this);
     this.traffic = new Traffic(this, q.name === 'low' ? 6 : 10, q.name === 'low' ? 3 : 6);
     stage.scene.add(this.props.group, this.traffic.group);
     // Satellite pictures are too coarse to tell where grass grows, and dunes have none.
-    this.grass = site.imagery === 'sentinel' || site.id === 'pilat' ? null : new Grass(this.terrain, IMAGERY[site.imagery].grade, q.name, this.landing, site.flora === 'alpine' || site.flora === 'mixed' ? 0.13 : 0.03);
+    this.grass = site.imagery === 'sentinel' || site.id === 'pilat' ? null : new Grass(this.terrain, IMAGERY[site.imagery].grade, q.name, this.landing, site.flora === 'alpine' || site.flora === 'mixed' ? 0.13 : 0.03, (x, z) => this.scenery.waterAt(x, z));
     if (this.grass) stage.scene.add(this.grass.group);
   }
 
@@ -195,6 +203,7 @@ export class World implements Ground {
       const c = stage.camera.position;
       this.grass.update(dt, c, { x: this.breeze[0], z: this.breeze[2] });
     }
+    if (this.terrain.rootsReady) { this.roads.update(dt, eye); this.boats.update(dt, eye); }
     this.traffic.group.visible = this.showTraffic;
     if (this.showTraffic) this.traffic.update(dt, stage.camera.position, player);
     if (this.showLift && this.weather.ready) {
@@ -248,6 +257,8 @@ export class World implements Ground {
     this.traffic.dispose();
     if (this.lift) { this.stage.scene.remove(this.lift.mesh); this.lift.dispose(); }
     this.scenery.dispose();
+    this.roads.dispose();
+    this.boats.dispose();
     this.forest.dispose();
     this.shadows.dispose();
     this.clouds?.dispose();

@@ -41,6 +41,7 @@ uniform vec3 uPhotoSun;
 uniform float uTexel;
 uniform float uDepthOfMap;
 uniform vec2 uWrap;
+uniform float uDune; // everything that is not green is sand
 uniform vec2 uTrees;
 uniform float uReliefN;
 uniform sampler2D uGliderMap;
@@ -106,6 +107,11 @@ void main() {
   photo /= mix(1.0, baked, 0.5);
   bare /= mix(1.0, baked, 0.35);
 
+  // Shadows in the photo are blue from the sky; the ground itself hardly ever is.
+  float dim = 1.0 - smoothstep(0.05, 0.16, lumOf(bare));
+  bare.b = mix(bare.b, min(bare.b, 0.82 * max(bare.r, bare.g)), dim);
+  photo.b = mix(photo.b, min(photo.b, 0.88 * max(photo.r, photo.g)), dim * (1.0 - lake) * (1.0 - smoothstep(0.3, 0.9, max(vWater.x, vWater.y))));
+
   // ---- painted trees, houses and shadows give way to the bare ground where the real ones stand
   float trees = 1.0 - smoothstep(uTrees.x, uTrees.y, dist);
   // under a closed canopy, not under single trees: the mean height over some fifteen metres
@@ -119,7 +125,8 @@ void main() {
   float green = smoothstep(1.22, 1.7, gb) * smoothstep(0.66, 0.82, gr) * mix(1.0, smoothstep(0.86, 0.98, gr), smoothstep(0.2, 0.4, L));
   float snow = smoothstep(0.40, 0.60, L) * (1.0 - smoothstep(1.05, 1.32, rb)) * smoothstep(1100.0, 1900.0, world.y);
   float sand = smoothstep(1.35, 1.65, rb) * smoothstep(0.26, 0.42, L) * (1.0 - snow) * (1.0 - green);
-  float wall = smoothstep(0.80, 0.60, n.y) * (1.0 - 0.7 * green * smoothstep(0.56, 0.68, n.y)) * (1.0 - 0.6 * snow);
+  sand = max(sand, uDune * (1.0 - green) * smoothstep(0.10, 0.22, L));
+  float wall = (1.0 - uDune) * smoothstep(0.80, 0.60, n.y) * (1.0 - 0.7 * green * smoothstep(0.56, 0.68, n.y)) * (1.0 - 0.6 * snow);
   float paved = m.g, path = m.b * (1.0 - m.g);
 
   float close = 1.0 - smoothstep(120.0, 640.0, dist), cavity = (g.z - 0.502) * 2.0, open = 1.0;
@@ -215,7 +222,9 @@ void main() {
     // From space the white specks are clouds and glint; only sand, which is yellowish, is real.
     foam *= mix(1.0, smoothstep(1.03, 1.22, raw.r / max(raw.b, 0.01)), smoothstep(2.0, 6.0, uTexel));
     // Surveys leave the open sea blank white.
-    float blank = smoothstep(0.72, 0.82, dot(textureLod(uMap, uv, 6.0).rgb, vec3(0.3, 0.6, 0.1)));
+    float blank = max(smoothstep(0.72, 0.82, dot(textureLod(uMap, uv, 6.0).rgb, vec3(0.3, 0.6, 0.1))), smoothstep(0.88, 0.95, dot(textureLod(uMap, uv, 3.0).rgb, vec3(0.3, 0.6, 0.1))));
+    vec3 m4 = textureLod(uMap, uv, 4.0).rgb;
+    blank = max(blank, smoothstep(0.42, 0.6, dot(m4, vec3(0.3, 0.6, 0.1))) * smoothstep(0.93, 0.98, m4.b / max(m4.r, 0.01)) * smoothstep(2000.0, 5000.0, dist));
     foam *= 1.0 - blank;
     calm = mix(calm, vec3(0.012, 0.055, 0.11), blank);
     albedo = mix(albedo, calm, sea * blank);

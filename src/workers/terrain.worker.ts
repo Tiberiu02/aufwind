@@ -351,6 +351,41 @@ function average(v: Float32Array, w: Float32Array, n: number, r: number) {
   return { out, dens };
 }
 
+/**
+ * Cars, hay bales, gliders laid out on launch: small things that stand out from the even ground
+ * around them. They would lie there as flat stains. Rocky ground is full of contrast and stays.
+ */
+function clutter(px: Uint8ClampedArray, lum: Float32Array, obj: Uint8Array, geo: Uint8Array, cov: Uint8ClampedArray | null, n: number, mpp: number) {
+  const N2 = n * n, w = new Float32Array(N2), sat = new Float32Array(N2), odd = new Uint8Array(N2);
+  for (let o = 0; o < N2; o++) {
+    w[o] = obj[o] ? 0 : 1;
+    const r = px[o * 4], g = px[o * 4 + 1], b = px[o * 4 + 2];
+    sat[o] = Math.max(r, g, b) - Math.min(r, g, b);
+  }
+  const R = Math.round(8 / mpp), near = average(lum, w, n, R).out, ns = average(sat, w, n, R).out;
+  for (let o = 0; o < N2; o++) {
+    if (obj[o] || near[o] < 0 || (cov && cov[o * 4] > 60)) continue;
+    const d = lum[o] - near[o];
+    if (d > 30 || d < -30 || Math.abs(sat[o] - ns[o]) > 42) odd[o] = 1;
+  }
+  const busy = average(Float32Array.from(odd), new Float32Array(N2).fill(1), n, Math.round(22 / mpp)).out;
+  const seen = new Uint8Array(N2), stack: number[] = [], part: number[] = [];
+  for (let s = 0; s < N2; s++) {
+    if (!odd[s] || seen[s]) continue;
+    let x0 = n, x1 = 0, y0 = n, y1 = 0;
+    part.length = 0;
+    stack.push(s); seen[s] = 1;
+    while (stack.length) {
+      const o = stack.pop()!, x = o % n, y = (o / n) | 0;
+      part.push(o);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      for (const q of [x ? o - 1 : -1, x < n - 1 ? o + 1 : -1, y ? o - n : -1, y < n - 1 ? o + n : -1]) if (q >= 0 && odd[q] && !seen[q]) { seen[q] = 1; stack.push(q); }
+    }
+    const area = part.length * mpp * mpp, wide = Math.max(x1 - x0, y1 - y0) * mpp, nx = geo[s * 4] / 127 - 1, nz = geo[s * 4 + 1] / 127 - 1, paved = (cov ? cov[s * 4 + 1] > 60 : false) || nx * nx + nz * nz < 0.005;
+    if (area < 130 && wide < 22 && (busy[s] < 0.22 || (paved && busy[s] < 0.6))) for (const o of part) obj[o] = 1;
+  }
+}
+
 const GROUND = 128;
 let photoSmall: OffscreenCanvasRenderingContext2D | null = null;
 
@@ -387,6 +422,7 @@ function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, c
     const open = average(lum, w, n, Math.max(3, Math.round(16 / mpp))), dark = new Uint8Array(N2);
     for (let o = 0; o < N2; o++) if (!obj[o] && open.dens[o] < 0.985 && open.out[o] > 0 && lum[o] < open.out[o] * 0.72 && !(cov && cov.a[o * 4] > 60)) dark[o] = 1;
     for (let o = 0; o < N2; o++) if (dark[o]) obj[o] = 1;
+    if (image && mpp < 1.4 && !cfg.paint) clutter(px, lum, obj, geo, cov?.a ?? null, n, mpp);
     grow(obj, n);
   } else if (!veg) obj.fill(0);
   // soft edges

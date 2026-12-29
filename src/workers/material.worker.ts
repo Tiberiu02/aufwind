@@ -263,8 +263,8 @@ function make(name: (typeof LAYERS)[number], S: number): { c: Float32Array; h: F
       return [l, l * (0.99 + 0.02 * g), l * 0.99, rip * 0.65 + 0.12 * g];
     }), bump: 1.6 };
     default: return { ...field(S, (u, v) => {
-      const g = noise(u * 256, v * 256, 256, 8), g2 = noise(u * 128, v * 128, 128, 9), m = fbm(u, v, 4, 4, 17), crack = Math.pow(1 - Math.min(1, Math.abs(fbm(u, v, 5, 4, 23) - 0.5) * 22), 2), l = (0.86 + 0.24 * (g - 0.5) + 0.2 * (g2 - 0.5) + 0.25 * (m - 0.5)) * (1 - 0.35 * crack);
-      return [l, l, l * 1.01, clamp(0.5 + 0.3 * (g - 0.5) + 0.25 * (g2 - 0.5) - 0.4 * crack, 0, 1)];
+      const g = noise(u * 256, v * 256, 256, 8), g2 = noise(u * 128, v * 128, 128, 9), m = fbm(u, v, 4, 4, 17), crack = Math.pow(1 - Math.min(1, Math.abs(fbm(u, v, 3, 4, 23) - 0.5) * 46), 2) * smoothstep(0.52, 0.66, fbm(u, v, 3, 3, 29)), l = (0.86 + 0.20 * (g - 0.5) + 0.16 * (g2 - 0.5) + 0.16 * (m - 0.5)) * (1 - 0.22 * crack);
+      return [l, l, l * 1.01, clamp(0.5 + 0.3 * (g - 0.5) + 0.25 * (g2 - 0.5) - 0.2 * crack, 0, 1)];
     }), bump: 1.3 };
   }
 }

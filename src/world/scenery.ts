@@ -9,9 +9,11 @@ import { tint, merge } from '../render/sdf';
 import type { Quality } from '../render/stage';
 import { houseMaterial } from '../render/houses';
 import type { SunShadows } from '../render/shadows';
+import { COVER, COVER_N } from '../workers/cover';
 import type { ForgetRequest, Label, RaiseReply, RaiseRequest, VectorReply, VectorRequest } from '../workers/vector.worker';
 import type { GeoFrame } from './geo';
 import type { Forest } from './forest';
+import type { Roads } from './roads';
 import { VECTOR } from './sources';
 import type { Terrain } from './terrain';
 
@@ -77,6 +79,7 @@ export class Scenery {
   private time = 0;
   loadedTiles = 0;
   forest: Forest | null = null;
+  roads: Roads | null = null;
 
   constructor(private readonly geo: GeoFrame, private readonly terrain: Terrain, private readonly q: Quality, private readonly alpineHouses: boolean, private readonly shadows: SunShadows) {
     this.worker = new Worker(new URL('../workers/vector.worker.ts', import.meta.url), { type: 'module' });
@@ -150,6 +153,7 @@ export class Scenery {
       if (!r.ok) return;
       this.loadedTiles++;
       for (const l of r.lines) this.addCable(l.kind, l.pts);
+      this.roads?.add(key, r.roads);
     });
   }
 
@@ -211,6 +215,8 @@ export class Scenery {
 
   private dropTile(t: Tile) {
     this.takeHouses(t);
+    this.roads?.remove(t.key);
+    this.lastCover = null;
     t.data = null;
     this.worker.postMessage({ forget: t.key } satisfies ForgetRequest);
   }
@@ -403,6 +409,17 @@ export class Scenery {
 
   get cableCount() {
     return this.cables.length;
+  }
+  private lastX = -1;
+  private lastY = -1;
+  private lastCover: Uint8Array | null = null;
+  /** Open water according to the map; undefined where the map has not arrived. */
+  waterAt(x: number, z: number): boolean | undefined {
+    const c = this.geo.tileAt(Z, x, z), tx = Math.floor(c.x), ty = Math.floor(c.y);
+    if (tx !== this.lastX || ty !== this.lastY || !this.lastCover) { this.lastX = tx; this.lastY = ty; this.lastCover = this.coverOf(tx, ty); }
+    const g = this.lastCover;
+    if (!g) return undefined;
+    return g[Math.floor((c.y - Math.floor(c.y)) * COVER_N) * COVER_N + Math.floor((c.x - Math.floor(c.x)) * COVER_N)] === COVER.water;
   }
   /** Land cover of a level 14 tile, once it has arrived. */
   coverOf(x: number, y: number): Uint8Array | null {

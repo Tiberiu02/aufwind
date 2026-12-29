@@ -91,6 +91,10 @@ void main() {
   float sun = terrainShade(world.xz) * cloudShade(world.xz) * uLit * sunShadow(vRel, n);
   float nl = dot(n, uSunDir);
   vec3 light = uSunLight * max(nl, 0.0) * sun + uAmbient * (0.75 + 0.45 * n.y) + uSunLight * uSunDir.y * vec3(0.075, 0.08, 0.055) * (0.7 - 0.5 * n.y) + uGlow * (0.55 + 0.45 * n.y);
+#ifdef INSTANCED
+  // sailcloth lets the light through
+  if (abs(vColor.a - 0.07) < 0.004) light = uSunLight * (0.30 + 0.62 * abs(nl)) * sun + uAmbient * 0.95;
+#endif
   vec3 c = base * light;
   if (vColor.a > 0.02) {
     vec3 v = normalize(vRel), r = reflect(v, n);

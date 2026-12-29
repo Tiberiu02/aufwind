@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from '../core/math';
 import type { SunShadows } from '../render/shadows';
-import { COVER_N } from '../workers/vector.worker';
+import { COVER_N } from '../workers/cover';
 import { FLORA_SPECIES, FOREST_SPLIT, type ForestReply, type ForestRequest } from '../workers/forest.worker';
 import { Flora } from './flora/flora';
 import type { Species } from './flora/leaves';
