@@ -549,7 +549,7 @@ export class Scenery {
   private gather(x: number, z: number) {
     this.near.length = 0;
     this.nearX = x; this.nearZ = z;
-    const R = 34;
+    const R = 54;
     for (const c of this.chunks.values()) {
       if (Math.abs(c.x - x) > 170 || Math.abs(c.z - z) > 170) continue;
       const t = c.trees;
@@ -568,7 +568,7 @@ export class Scenery {
   }
 
   obstacle(x: number, y: number, z: number, r: number): 'tree' | 'house' | 'line' | null {
-    if (Math.hypot(x - this.nearX, z - this.nearZ) > 14) this.gather(x, z);
+    if (Math.hypot(x - this.nearX, z - this.nearZ) > 32) this.gather(x, z);
     for (const o of this.near) {
       if (y > o.y1 || y < o.y0 - 1) continue;
       const dx = x - o.x, dz = z - o.z;

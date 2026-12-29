@@ -151,7 +151,7 @@ void main() {
   vec3 rel = (modelViewMatrix * vec4(p, 1.0)).xyz * mat3(viewMatrix);
   gl_Position = project(rel);
   float d = length(rel);
-  vFade = mix(0.9, 0.42, smoothstep(4.0, 16.0, d)) * clamp(30.0 / d, 0.0, 1.0) * uCtl.w;
+  vFade = mix(0.9, 0.3, smoothstep(4.0, 16.0, d)) * clamp(30.0 / d, 0.0, 1.0) * uCtl.w;
   vColor = color;
   aerial(rel, vExt, vIns);
 }

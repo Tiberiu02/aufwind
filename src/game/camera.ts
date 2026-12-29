@@ -23,8 +23,10 @@ export class CameraRig {
   private fresh = true;
   private spotAge = 99;
   private shake = 0;
+  private raise = 0;
 
-  constructor(readonly cam: THREE.PerspectiveCamera, private readonly heightAt: (x: number, z: number) => number) {}
+  /** @param blocked whether a point lies inside a building */
+  constructor(readonly cam: THREE.PerspectiveCamera, private readonly heightAt: (x: number, z: number) => number, private readonly blocked: (x: number, y: number, z: number) => boolean = () => false) {}
 
   set(mode: CameraMode) {
     this.mode = mode;
@@ -135,6 +137,10 @@ export class CameraRig {
     cam.position.copy(p).add(this.pos);
     const floor = this.heightAt(cam.position.x, cam.position.z) + 1.1;
     if (cam.position.y < floor) cam.position.y = floor;
+    let up = 0;
+    while (up < 24 && cam.position.y < floor + 45 && this.blocked(cam.position.x, cam.position.y + up, cam.position.z)) up += 2;
+    this.raise = damp(this.raise, up, up > this.raise ? 12 : 2.5, dt);
+    cam.position.y += this.raise;
     cam.up.set(0, 1, 0);
     cam.lookAt(this.target);
     if (this.mode === 'chase' && flying) cam.rotateZ(-g.bank * 0.12);

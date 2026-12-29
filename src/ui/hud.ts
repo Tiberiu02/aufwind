@@ -111,6 +111,7 @@ export class Hud {
     this.say('', 0);
     this.sticky = '';
     this.mapOpen = false;
+    this.mapCanvas.style.visibility = '';
     this.bigMap.hidden = true;
     this.bigScale = 1;
     this.root.hidden = false;
@@ -145,6 +146,7 @@ export class Hud {
   toggleMap() {
     this.mapOpen = !this.mapOpen;
     this.bigMap.hidden = !this.mapOpen;
+    this.mapCanvas.style.visibility = this.mapOpen ? 'hidden' : '';
     this.mapTimer = 0;
   }
 
@@ -152,6 +154,7 @@ export class Hud {
     if (this.noticeUntil && performance.now() > this.noticeUntil) this.say(this.sticky, 0);
     const { input } = this, touch = input.touchMode;
     this.root.classList.toggle('touch', touch);
+    this.root.classList.toggle('inside', this.rig.mode === 'pilot' && s.phase === 'fly');
     const ground = s.phase !== 'fly' && !s.over;
     this.launchBtn.hidden = !ground || !touch;
     this.barBtn.hidden = ground || !touch || s.over;

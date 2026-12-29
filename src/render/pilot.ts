@@ -126,7 +126,7 @@ function risers(): THREE.BufferGeometry {
   for (const s of [-1, 1]) for (let r = 0; r < 4; r++) {
     const a = new V(0.22 * s, 0.05, 0), b = new V((r === 3 ? 0.262 : 0.25) * s, r === 3 ? 0.44 : 0.55, zs[r]);
     const d = b.clone().sub(a), L = d.length();
-    const g = new THREE.BoxGeometry(0.004, L, 0.016);
+    const g = new THREE.BoxGeometry(0.004, L, 0.013);
     g.translate(0, L / 2, 0);
     g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new V(0, 1, 0), d.normalize()));
     g.translate(a.x, a.y, a.z);

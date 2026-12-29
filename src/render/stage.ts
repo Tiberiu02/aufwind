@@ -25,7 +25,7 @@ export interface Quality {
 export const QUALITY: Record<QualityName, Quality> = {
   low: { name: 'low', cells: 64, detail: 2.1, budget: 110, maxPixelRatio: 1.25, scenery: 450, trees: 2500, clouds: 0.55, workers: 2 },
   medium: { name: 'medium', cells: 64, detail: 1.6, budget: 170, maxPixelRatio: 1.75, scenery: 700, trees: 6000, clouds: 0.8, workers: 2 },
-  high: { name: 'high', cells: 128, detail: 1.25, budget: 320, maxPixelRatio: 1.75, scenery: 1100, trees: 14000, clouds: 1, workers: 3 },
+  high: { name: 'high', cells: 64, detail: 1.25, budget: 320, maxPixelRatio: 1.75, scenery: 1100, trees: 14000, clouds: 1, workers: 3 },
   ultra: { name: 'ultra', cells: 128, detail: 0.95, budget: 520, maxPixelRatio: 2, scenery: 1500, trees: 26000, clouds: 1.25, workers: 4 },
 };
 
@@ -50,6 +50,12 @@ export class Stage {
   autoScale = true;
   private frameAvg = 16;
   private settle = 0;
+  private cpuAvg = 3;
+  /** Milliseconds the GPU spends on a picture; 0 where it cannot be measured. */
+  gpuAvg = 0;
+  private readonly timer: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null;
+  private readonly queries: WebGLQuery[] = [];
+  private tick = 0;
   private before = 0;
   private futile = 0;
   width = 1;
@@ -63,6 +69,7 @@ export class Stage {
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.sortObjects = true;
     this.renderer.info.autoReset = true;
+    this.timer = this.renderer.getContext().getExtension('EXT_disjoint_timer_query_webgl2');
     shared.uDetail.value = makeDetailTexture();
     this.sky = new Sky(this.renderer.capabilities.reversedDepthBuffer);
     this.scene.add(this.sky.mesh);
@@ -96,13 +103,24 @@ export class Stage {
     return this.renderer.domElement.height;
   }
 
-  /** Feed the real frame time; lowers or raises the resolution in small, infrequent steps. */
-  adapt(ms: number) {
+  /**
+   * Feed the real frame time and the time the CPU needed for it; lowers or raises the resolution
+   * in small, infrequent steps. Where the browser can time the GPU that decides, otherwise the
+   * pace of the pictures does.
+   */
+  adapt(ms: number, cpu: number) {
     if (!this.autoScale || ms > 250 || document.hidden) return;
     this.frameAvg += (ms - this.frameAvg) * 0.04;
+    this.cpuAvg += (cpu - this.cpuAvg) * 0.04;
     if (++this.settle < 75) return;
     this.settle = 0;
-    const t = this.frameAvg, old = this.scale;
+    const old = this.scale;
+    if (this.gpuAvg > 0) {
+      const busy = Math.max(this.gpuAvg, this.cpuAvg * 0.8);
+      if (busy > 22) this.setScale(old * 0.82); else if (busy > 14.5) this.setScale(old * 0.92); else if (busy < 10.5) this.setScale(old * 1.05);
+      return;
+    }
+    const t = this.frameAvg;
     if (this.before > 0) {
       // Did the last reduction help? If not, something else sets the pace, such as a battery saver.
       this.futile = t > this.before * 0.95 ? this.futile + 1 : 0;
@@ -110,11 +128,11 @@ export class Stage {
       if (this.futile >= 2) {
         this.futile = 0;
         this.settle = -1800;
-        this.setScale(Math.min(1, old / (0.88 * 0.88)));
+        this.setScale(old / (0.88 * 0.88));
         return;
       }
     }
-    if (t > 24) this.setScale(old * 0.88); else if (t > 19.5) this.setScale(old * 0.94); else if (t < 14.5 && old < 1) this.setScale(old * 1.05);
+    if (t > 24) this.setScale(old * 0.88); else if (t > 19.5) this.setScale(old * 0.94); else if (t < 14.5) this.setScale(old * 1.05);
     if (this.scale < old) this.before = t;
   }
 
@@ -131,6 +149,17 @@ export class Stage {
 
   render(time: number) {
     shared.uTime.value = time % 3600;
+    const gl = this.renderer.getContext() as WebGL2RenderingContext, x = this.timer;
+    let q: WebGLQuery | null = null;
+    if (x && this.queries.length < 3 && ++this.tick % 6 === 0) { q = gl.createQuery(); gl.beginQuery(x.TIME_ELAPSED_EXT, q); }
     this.renderer.render(this.scene, this.camera);
+    if (q && x) { gl.endQuery(x.TIME_ELAPSED_EXT); this.queries.push(q); }
+    const f = this.queries[0];
+    if (x && f && gl.getQueryParameter(f, gl.QUERY_RESULT_AVAILABLE)) {
+      this.queries.shift();
+      const ms = (gl.getQueryParameter(f, gl.QUERY_RESULT) as number) / 1e6;
+      if (!gl.getParameter(x.GPU_DISJOINT_EXT) && ms > 0) this.gpuAvg = this.gpuAvg ? this.gpuAvg + (Math.min(ms, 60) - this.gpuAvg) * 0.12 : ms;
+      gl.deleteQuery(f);
+    }
   }
 }

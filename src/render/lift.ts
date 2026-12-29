@@ -4,7 +4,7 @@ import { clamp01 } from '../core/math';
 import type { Weather } from '../sim/weather';
 import { sharedMaterial } from './shared';
 
-const COUNT = 420, LIFE = 3.2, RANGE = 420;
+const COUNT = 520, LIFE = 3.4, RANGE = 420;
 
 const VERT = /* glsl */ `
 in vec3 position;      // x: across, y: along 0..1
@@ -15,15 +15,15 @@ out float vA;
 out float vX;
 out vec3 vC;
 void main() {
-  float len = clamp(aV.w * 5.0, 2.5, 16.0);
+  float len = clamp(aV.w * 7.0, 4.0, 26.0);
   vec3 dir = normalize(aV.xyz + vec3(0.0, 0.6, 0.0));
   vec3 rel = (modelViewMatrix * vec4(aA.xyz, 1.0)).xyz * mat3(viewMatrix);
   vec3 side = normalize(cross(dir, normalize(rel)));
   float d = length(rel);
-  rel += dir * (position.y - 0.5) * len + side * position.x * max(0.13, d * 0.0011);
+  rel += dir * (position.y - 0.5) * len + side * position.x * max(0.16, d * 0.0021);
   vX = position.x;
-  vA = sin(aA.w * PI) * smoothstep(0.35, 1.4, aV.w) * smoothstep(12.0, 45.0, d) * (0.25 + 0.75 * position.y) * 0.8;
-  vC = mix(vec3(0.55, 0.75, 0.2), vec3(1.0, 0.86, 0.1), smoothstep(0.6, 3.0, aV.w));
+  vA = sin(aA.w * PI) * smoothstep(0.35, 1.4, aV.w) * smoothstep(12.0, 45.0, d) * (0.15 + 0.85 * position.y);
+  vC = mix(vec3(0.75, 0.95, 0.55), vec3(1.0, 0.82, 0.05), smoothstep(0.6, 3.5, aV.w));
   gl_Position = project(rel);
 }
 `;
@@ -74,11 +74,22 @@ export class LiftView {
       a[o + 3] += dt / LIFE;
     }
     // Look for lift at a limited number of random places per frame.
-    let tries = Math.ceil(clamp01(dt * 30) * 26);
+    const near = weather.thermals.filter((t) => { const l = weather.lean(t, p.y); return t.active > 0.15 && p.y < t.top + 150 && Math.hypot(t.x + l.x - p.x, t.z + l.z - p.z) < 1500; });
+    let tries = Math.ceil(clamp01(dt * 30) * 30);
     while (tries-- > 0) {
       const i = this.next = (this.next + 1) % COUNT, o = i * 4;
       if (a[o + 3] < 1) continue;
-      const q = Math.random() * 6.283, r = 18 + RANGE * Math.sqrt(Math.random()), x = p.x + Math.cos(q) * r, z = p.z + Math.sin(q) * r, y = p.y + (Math.random() - 0.55) * 300;
+      const q = Math.random() * 6.283;
+      let x: number, y: number, z: number;
+      const t = near.length && Math.random() < 0.7 ? near[(Math.random() * near.length) | 0] : null;
+      if (t) {
+        y = Math.max(t.ground + 15, p.y + (Math.random() - 0.5) * 420);
+        const l = weather.lean(t, y), r = t.radius * 0.95 * Math.sqrt(Math.random());
+        x = t.x + l.x + Math.cos(q) * r; z = t.z + l.z + Math.sin(q) * r;
+      } else {
+        const r = 18 + RANGE * Math.sqrt(Math.random());
+        x = p.x + Math.cos(q) * r; z = p.z + Math.sin(q) * r; y = p.y + (Math.random() - 0.55) * 300;
+      }
       weather.windAt(x, y, z, this.w);
       if (this.w[1] < 0.45) { v[o + 3] = 0; continue; }
       a[o] = x - m.x; a[o + 1] = y - m.y; a[o + 2] = z - m.z; a[o + 3] = 0;

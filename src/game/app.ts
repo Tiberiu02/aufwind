@@ -65,7 +65,7 @@ export class App {
     this.white = h('div', { class: 'white' });
     ui.append(this.white);
     this.input = new Input(canvas);
-    this.rig = new CameraRig(this.stage.camera, (x, z) => this.world.heightAt(x, z));
+    this.rig = new CameraRig(this.stage.camera, (x, z) => this.world.heightAt(x, z), (x, y, z) => this.world.obstacle(x, y, z, 0.6) === 'house');
     this.hud = new Hud(ui, this.input, this.rig, this.units, this.store, { pause: () => this.pause(), camera: () => this.act('camera'), mute: () => this.act('mute'), marks: () => this.marks() });
     this.menu = new Menu(ui, this.store, this.units, {
       select: (site) => this.open(site),
@@ -316,8 +316,9 @@ export class App {
     const dt = Math.min(0.1, Math.max(0.001, ms / 1000));
     this.frames++;
     this.time += dt;
+    const t0 = performance.now();
     this.tick(dt);
-    if (this.mode !== 'paused') this.stage.adapt(ms);
+    if (this.mode !== 'paused') this.stage.adapt(ms, performance.now() - t0);
   };
 
   tick(dt: number) {
@@ -400,8 +401,8 @@ export class App {
   get info() {
     const s = this.session, w = this.world;
     return {
-      mode: this.mode, site: w.site.id, phase: s?.phase, alt: s?.g.pos[1], agl: s?.agl, t: s?.flightTime, fps: Math.round(this.stage.fps), scale: this.stage.scale, quality: this.stage.quality.name,
-      tris: this.stage.renderer.info.render.triangles, calls: this.stage.renderer.info.render.calls, nodes: w.terrain.drawn, gpu: w.terrain.gpuNodes, pending: w.terrain.pending, failures: w.terrain.failures,
+      mode: this.mode, site: w.site.id, phase: s?.phase, alt: s?.g.pos[1], agl: s?.agl, t: s?.flightTime, fps: Math.round(this.stage.fps), gpu: +this.stage.gpuAvg.toFixed(1), scale: this.stage.scale, quality: this.stage.quality.name,
+      tris: this.stage.renderer.info.render.triangles, calls: this.stage.renderer.info.render.calls, nodes: w.terrain.drawn, kept: w.terrain.gpuNodes, pending: w.terrain.pending, failures: w.terrain.failures,
       ready: w.ready, chunks: w.scenery.treeChunks, tiles: w.scenery.loadedTiles, cables: w.scenery.cableCount, time: duration(s?.flightTime ?? 0),
     };
   }

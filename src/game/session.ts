@@ -436,6 +436,7 @@ export class Session {
     this.canopyPitch = approach(this.canopyPitch, t, dt * 1.3);
     this.inflation = damp(this.inflation, 0.12, 1.3, dt);
     this.runSpeed = 0;
+    if (this.phase === 'landed' || this.phase === 'crashed') this.feet.y = damp(this.feet.y, this.ground.heightAt(this.feet.x, this.feet.z), 6, dt); // finer terrain may still arrive
     this.g.vel.fill(0);
     this.g.w.fill(0);
     this.g.setAttitude(this.heading, damp(this.g.pitch, 0, 3, dt), damp(this.g.bank, 0, 3, dt));
