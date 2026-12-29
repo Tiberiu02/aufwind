@@ -7,7 +7,8 @@ import type { Session } from '../game/session';
 import { SITES, type Site } from '../game/sites';
 import type { Best, Settings, Store, Units } from '../game/store';
 import type { World } from '../game/world';
-import { defaultConditions } from '../game/world';
+import { conditionsOn, defaultConditions } from '../game/conditions';
+import { dateText, hours, seasonAt } from '../world/season';
 import type { Conditions } from '../sim/weather';
 import { WINGS } from '../sim/wings';
 import { ELEVATION, FOREST, IMAGERY, VECTOR } from '../world/sources';
@@ -131,10 +132,13 @@ export class Menu {
     this.summary();
   }
 
+  /** Parts of the sheet that are unfolded. */
+  private readonly folds = new Set<string>();
   private sum: HTMLElement | null = null;
   private summary() {
     const c = this.cond, u = this.units;
-    if (this.sum) this.sum.textContent = `${clock(c.time)}, wind ${compass(c.windDir)} ${u.speed(c.windSpeed / 3.6)} ${u.speedUnit}, ${thermalWord(c.thermals)}, cloud base ${u.altText(c.base)}`;
+    const s = this.site, w = seasonAt({ lat: s.launch.lat, snow: s.snow }, c.dayOfYear), snow = w.amount > 0.5 && w.line < s.launch.altitude + 900 ? `, snow from ${u.altText(Math.round(w.line / 50) * 50)}` : '';
+    if (this.sum) this.sum.textContent = `${dateText(c.dayOfYear)}, ${clock(c.time)}, wind ${compass(c.windDir)} ${u.speed(c.windSpeed / 3.6)} ${u.speedUnit}, ${thermalWord(c.thermals)}, cloud base ${u.altText(c.base)}${snow}`;
   }
 
   /** Sheet for the flight of the day: nothing to choose, just go. */
@@ -172,23 +176,26 @@ export class Menu {
     this.profile = h('canvas', { class: 'profile', width: 760, height: 190, role: 'img', 'aria-label': `Terrain between ${s.launch.name} and ${s.landing.name}` });
     this.sum = h('p', { class: 'sum' });
     this.summary();
-    const slider = (label: string, min: number, max: number, step: number, get: () => number, put: (v: number) => void, text: (v: number) => string) => {
+    const slider = (label: string, min: number, max: number, step: number, get: () => number, put: (v: number) => void, text: (v: number) => string, all = false) => {
       const out = h('output', {}, text(get()));
       const i = h('input', { type: 'range', min: String(min), max: String(max), step: String(step), 'aria-label': label });
       i.value = String(get());
       i.addEventListener('input', () => { put(Number(i.value)); out.textContent = text(Number(i.value)); this.summary(); });
-      i.addEventListener('change', () => this.changed());
+      i.addEventListener('change', () => { this.changed(); if (all) this.render(); });
       return h('label', { class: 'slider' }, h('span', {}, label), out, i);
     };
     const preset = (name: string, f: (d: Conditions) => void) => h('button', { class: 'chip', onclick: () => { this.cond = defaultConditions(s); f(this.cond); this.changed(); this.render(); } }, name);
-    const weather = h('details', { class: 'fold' }, h('summary', {}, h('span', { class: 'lb' }, 'Weather'), this.sum),
+    const fold = (id: string) => ({ class: 'fold', open: this.folds.has(id), ontoggle: (e: Event) => { if ((e.target as HTMLDetailsElement).open) this.folds.add(id); else this.folds.delete(id); } });
+    const weather = h('details', fold('weather'), h('summary', {}, h('span', { class: 'lb' }, 'Weather'), this.sum),
       h('div', { class: 'chips' },
         preset('Typical day', () => {}),
         preset('Calm morning', (d) => { d.time = 8.5; d.thermals = Math.min(0.2, d.thermals); d.windSpeed = Math.min(d.windSpeed, s.coastal ? 14 : 5); }),
         preset('Strong thermals', (d) => { d.thermals = 1.2; d.time = 14; d.base += 250; }),
         preset('Windy', (d) => { d.windSpeed = Math.max(22, d.windSpeed + 9); d.thermals *= 0.6; }),
+        ...(s.snow && s.snow[0] < s.launch.altitude ? [preset('Autumn', (d) => Object.assign(d, conditionsOn(s, 291))), preset('Winter', (d) => Object.assign(d, conditionsOn(s, 32)))] : []),
         preset('Evening light', (d) => { d.time = 19; d.thermals = 0.15; d.windSpeed = Math.min(d.windSpeed, s.coastal ? 18 : 6); })),
-      slider('Time of day', 6, 20.5, 0.25, () => c.time, (v) => (c.time = v), clock),
+      slider('Time of year', 1, 365, 2, () => c.dayOfYear, (v) => { Object.assign(c, conditionsOn(s, v), { windDir: c.windDir, windSpeed: c.windSpeed }); }, dateText, true),
+      slider('Time of day', ...hours(s.launch.lat, c.dayOfYear), 0.25, () => c.time, (v) => (c.time = v), clock),
       slider('Wind speed', 0, 40, 1, () => c.windSpeed, (v) => (c.windSpeed = v), (v) => `${u.speed(v / 3.6)} ${u.speedUnit}`),
       slider('Wind from', 0, 350, 10, () => c.windDir, (v) => (c.windDir = v), (v) => compass(v)),
       slider('Thermals', 0, 1.5, 0.05, () => c.thermals, (v) => (c.thermals = v), thermalWord),
@@ -196,7 +203,7 @@ export class Menu {
     const wingSum = h('p', { class: 'sum' });
     const wingText = () => { const w = WINGS.find((x) => x.id === set.wing)!; wingSum.textContent = `${w.name}, ${w.cls.replace(' · ', ', ')}`; };
     wingText();
-    const wings = h('details', { class: 'fold' }, h('summary', {}, h('span', { class: 'lb' }, 'Glider'), wingSum),
+    const wings = h('details', fold('glider'), h('summary', {}, h('span', { class: 'lb' }, 'Glider'), wingSum),
       h('div', { class: 'wings', role: 'radiogroup' }, ...WINGS.map((w) => {
         const r = h('input', { type: 'radio', name: 'wing', value: w.id });
         r.checked = w.id === set.wing;

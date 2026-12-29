@@ -32,8 +32,9 @@ void main() {
   float s = sin(r1 * 6.283), c = cos(r1 * 6.283);
   vec3 root = (modelViewMatrix * vec4(aP.xyz, 1.0)).xyz * mat3(viewMatrix);
   float d = length(root), size = aP.w * smoothstep(uReach, uReach * 0.62, d);
+  if (uSnow.y > 0.0) size *= 1.0 - smoothstep(0.25, 0.6, snowOn(root + uCam, vec3(0.0, 1.0, 0.0)));
   bool flower = position.w > 0.5;
-  if (flower && r2 > uBreeze.z) size = 0.0;
+  if (flower && r2 > uBreeze.z * (1.0 - max(uFall.x, uFall.y))) size = 0.0;
   float y = position.y;
   vec2 xz = position.xz * (0.55 + 0.45 * aP.w) + aBlade * y * y * size * (0.35 + 0.5 * r3);
   xz = mat2(c, s, -s, c) * xz;
@@ -42,6 +43,7 @@ void main() {
   xz += uBreeze.xy * y * y * size * (0.35 + 0.65 * gust + flick);
   vec3 rel = root + vec3(xz.x * step(0.001, size), y * size, xz.y * step(0.001, size));
   vec3 ground = grade(pow(aT.rgb, vec3(2.2)));
+  if (uFall.x + uFall.y > 0.0) ground = mix(ground, dot(ground, vec3(0.2126, 0.7152, 0.0722)) * vec3(1.36, 0.98, 0.50), 0.30 * uFall.x + 0.62 * uFall.y);
   float shade = mix(0.5, 1.55, y);
   vC = ground * shade * (0.86 + 0.28 * r2);
   if (flower) vC = r3 < 0.42 ? vec3(0.78, 0.76, 0.7) : r3 < 0.78 ? vec3(0.82, 0.58, 0.03) : r3 < 0.9 ? vec3(0.36, 0.16, 0.55) : vec3(0.7, 0.2, 0.38);
@@ -125,6 +127,7 @@ void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   vec3 root = (modelViewMatrix * vec4(aP.xyz, 1.0)).xyz * mat3(viewMatrix);
   float d = length(root), size = aP.w * smoothstep(uSpan.x, uSpan.y, d) * (1.0 - smoothstep(uSpan.z, uSpan.w, d));
+  if (uSnow.y > 0.0) size *= 1.0 - smoothstep(0.25, 0.6, snowOn(root + uCam, vec3(0.0, 1.0, 0.0)));
   if (size < 0.02) return;
   float r1 = aT.a, s = sin(r1 * 6.283), c = cos(r1 * 6.283), r2 = fract(r1 * 37.31);
   vec3 p = vec3(position.x * size * 2.3, position.y * size, position.z * size * 2.3);
@@ -135,6 +138,7 @@ void main() {
   float q = floor(r2 * 4.0);
   vUv = (vec2(mod(q, 2.0), floor(q * 0.5)) + vec2(uv.x, 1.0 - uv.y)) * 0.5;
   vC = grade(pow(aT.rgb, vec3(2.2))) * (0.85 + 0.3 * fract(r1 * 91.7));
+  if (uFall.x + uFall.y > 0.0) vC = mix(vC, dot(vC, vec3(0.2126, 0.7152, 0.0722)) * vec3(1.36, 0.98, 0.50), 0.30 * uFall.x + 0.62 * uFall.y);
   vY = position.y;
   vRel = rel;
   gl_Position = project(rel);

@@ -55,6 +55,10 @@ export const shared = {
   uShadowT: { value: new THREE.Vector4(1, 1, 1, 1) },
   uShadow0: { value: noDepth() as THREE.Texture },
   uShadow1: { value: noDepth() as THREE.Texture },
+  /** Snow line, m; how much of the snow is shown; which slopes are the shady ones, 1 or -1. */
+  uSnow: { value: new THREE.Vector4(9999, 0, 1, 0) },
+  /** Autumn colours, and bare trees. */
+  uFall: { value: new THREE.Vector2() },
   /** Landing target painted on the grass: x, z, radius, on. */
   uPad: { value: new THREE.Vector4(0, 0, 10, 0) },
 };
@@ -142,6 +146,20 @@ float terrainShade(vec2 xz) {
   vec2 uv = (xz - uShadeRect.xy) * uShadeRect.z + 0.5;
   vec2 m = step(vec2(0.0), uv) * step(uv, vec2(1.0));
   return mix(1.0, textureLod(uShadeMap, uv, 0.0).r, uShadeRect.w * m.x * m.y);
+}
+
+uniform vec4 uSnow;
+uniform vec2 uFall;
+const vec3 SNOW = vec3(0.79, 0.845, 0.92);
+/** How much of the ground at a place is under snow; n: its slope. Further down on shady slopes, in patches where it thins out. */
+float snowOn(vec3 w, vec3 n) {
+  if (uSnow.y <= 0.0) return 0.0;
+  float h = w.y - uSnow.x - 300.0 * n.z * uSnow.z;
+  if (h < -420.0) return 0.0;
+  float lie = smoothstep(-200.0, 170.0, h + (texture(uDetail, w.xz / 1900.0).b - 0.5) * 420.0);
+  if (lie <= 0.0) return 0.0;
+  float spots = texture(uDetail, w.xz / 173.0).b * 0.55 + texture(uDetail, w.xz / 31.0).b * 0.45;
+  return smoothstep(spots - 0.13, spots + 0.13, lie * 1.36 - 0.18) * uSnow.y;
 }
 
 uniform vec3 uSunRight;

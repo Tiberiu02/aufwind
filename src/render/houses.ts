@@ -118,6 +118,13 @@ void main() {
   else if (k < 5.5) { float f = fract(vWall.x / 0.14); base *= (0.8 + 0.35 * dice(floor(vWall.x / 0.14), 1.0)) * (1.0 - 0.6 * smoothstep(0.88, 1.0, f) * (1.0 - smoothstep(0.03, 0.1, w.x))); }
   else base *= 0.75 + 0.5 * noise.b;
 
+  if (uSnow.y > 0.0 && vN.y > 0.3 && k > 1.5) {
+    // a white cover on the roof, thinner towards the ridge and gone in places where it slid off
+    float white = snowOn(world, vec3(0.0, 1.0, 0.0)) * smoothstep(0.18, 0.34, noise.b + 0.30 * smoothstep(0.86, 0.6, vN.y) * (noise.g - 0.2)) * smoothstep(0.30, 0.55, vN.y);
+    base = mix(base, SNOW * (0.94 + 0.1 * noise.g), white);
+    n = normalize(mix(n, normalize(vN), white));
+    gloss *= 1.0 - white;
+  }
   float sun = terrainShade(world.xz) * cloudShade(world.xz) * sunShadow(vRel, n), nl = max(dot(n, uSunDir), 0.0);
   vec3 light = uSunLight * nl * sun + uAmbient * (0.72 + 0.38 * n.y) * ao + uSunLight * uSunDir.y * vec3(0.075, 0.08, 0.05) * (0.6 - 0.5 * n.y) * ao;
   vec3 c = base * light;

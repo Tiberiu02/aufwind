@@ -94,6 +94,7 @@ void main() {
   n.y = sqrt(max(0.02, 1.0 - dot(n.xz, n.xz)));
   float lake = m.r * step(12.5, uDepthOfMap) * smoothstep(0.90, 0.975, n.y); // water does not climb the banks
   n = normalize(mix(n, vec3(0.0, 1.0, 0.0), lake));
+  vec3 slope0 = n;
   float dist = length(vRel);
   vec3 world = vRel + uCam;
   vec2 pos = uWrap + vUv * uRel.z;
@@ -135,7 +136,9 @@ void main() {
   vec3 albedo = base;
   // hummocks and tufts between the size of a hand and a few metres, which no survey resolves
   float rough = (1.0 - smoothstep(60.0, 900.0, dist)) * (1.0 - max(paved, lake)) * (1.0 - wall) * (1.0 - 0.7 * snow);
-  if (close > 0.0 || rough > 0.01) {
+  float lies = snowOn(world, slope0), crowns = uSnow.y + uFall.x + uFall.y > 0.0 ? smoothstep(4.0, 8.0, g.a * 51.0) * (1.0 - trees) * smoothstep(2300.0, 2050.0, world.y) : 0.0;
+  bool buried = lies > 0.985 && wall < 0.01 && slope0.y > 0.80 && max(max(paved, path), max(wood, lake)) < 0.01;
+  if (!buried && (close > 0.0 || rough > 0.01)) {
     vec3 t0 = surface(8.0, pos, 5.0).xyz;
     if (close > 0.0 && wall < 0.97) {
       gMat = vec4(0.0); gSum = 1e-5;
@@ -197,6 +200,44 @@ void main() {
     open = mix(open, clamp(q.w, 0.25, 1.0), mixIn);
   }
 
+  // ---- this winter's snow
+  float ice = 0.0;
+  if (uFall.x + uFall.y > 0.0) {
+    // grass goes yellow in autumn and sleeps through the winter
+    float l = lumOf(albedo), sleep = green * (1.0 - crowns) * (1.0 - wood) * (1.0 - lake) * (0.30 * uFall.x + 0.62 * uFall.y);
+    albedo = mix(albedo, l * vec3(1.36, 0.98, 0.50), sleep);
+    // the leafy woods further down lose their colour with their leaves
+    float leafy = crowns * smoothstep(1750.0, 1100.0, world.y) * (0.45 + 0.75 * texture(uDetail, world.xz / 310.0).b);
+    albedo = mix(albedo, l * mix(vec3(1.32, 0.94, 0.72), vec3(2.6, 1.35, 0.32), uFall.x * (1.0 - uFall.y)), min(1.0, leafy) * max(uFall.x * 0.7, uFall.y));
+  }
+  if (uSnow.y > 0.0) {
+    ice = smoothstep(420.0, 620.0, world.y - uSnow.x) * uSnow.y; // small lakes high up freeze
+    float white = lies;
+    if (white > 0.0) {
+      // it slides off steep rock and stays on the ledges
+      float d0 = texture(uDetail, world.xz / 57.0).b, hold = 0.22 * (texture(uDetail, vec2(world.x + world.z, world.y * 2.6) / 610.0).g - 0.5) + clamp((L - 0.17) * 0.8, -0.10, 0.10);
+      white *= mix(smoothstep(0.50, 0.68, slope0.y + hold), smoothstep(0.46, 0.76, n.y + 0.16 * (open - 0.6) + hold), wall);
+      white *= 1.0 - paved * 0.9 * smoothstep(1100.0, 700.0, world.y - uSnow.x) - path * 0.35;
+      // painted forest far away stays dark, with white between the crowns
+      white *= (1.0 - (0.84 + 0.12 * d0) * crowns) * (1.0 - 0.25 * wood) * (1.0 - lake * (1.0 - ice));
+      vec3 lying = slope0, tone = SNOW;
+      if (dist < 2600.0) {
+        // drifts and ripples the wind has left
+        vec3 q0 = surface(8.0, pos.yx * vec2(1.0, 0.55), 6.0).xyz, q1 = surface(8.0, pos * vec2(1.0, 0.6), 3.0).xyz;
+        float k = 1.0 - smoothstep(700.0, 2600.0, dist), k1 = 1.0 - smoothstep(60.0, 500.0, dist);
+        lying += vec3((q0.x - 0.502) * 0.62 * k + (q1.x - 0.502) * 0.40 * k1, 0.0, (q0.y - 0.502) * 0.62 * k + (q1.y - 0.502) * 0.40 * k1);
+        if (close > 0.0) { vec4 s = surface(5.0, pos, 3.0); lying += vec3(s.x * 2.0 - 1.0, 0.0, s.y * 2.0 - 1.0) * 0.55 * close; tone *= mix(1.0, 0.86 + 0.17 * s.b * s.b * 4.0, close); }
+        // single crystals flash
+        if (dist < 90.0) { float f = texture(uDetail, world.xz * 2.9 + vRel.xz * 0.004).r * texture(uDetail, world.xz * 4.7 - vRel.zx * 0.005).g; tone += smoothstep(0.52, 0.62, f) * 1.6 * (1.0 - smoothstep(25.0, 90.0, dist)); }
+      }
+      tone *= 0.95 + 0.10 * d0;
+      albedo = mix(albedo, tone, white);
+      n = normalize(mix(n, normalize(lying), white));
+      open = mix(open, 1.0, white * 0.8);
+      cavity *= 1.0 - 0.6 * white;
+    }
+  }
+
   if (uPad.w > 0.0) {
     float pr = length(world.xz - uPad.xy);
     if (pr < uPad.z * 1.2) {
@@ -223,6 +264,7 @@ void main() {
   float blue = smoothstep(0.72, 0.9, raw.b / max(raw.g, 0.004)) * smoothstep(-0.012, 0.012, raw.b - raw.r * 1.02);
   float dark = smoothstep(0.06, 0.03, dot(raw, vec3(0.3, 0.6, 0.1))); // deep lakes are nearly black in some surveys, level meadows never are
   float wet = max(smoothstep(0.75, 0.98, vWater.x) * max(blue, dark), smoothstep(0.35, 0.65, lake));
+  wet *= 1.0 - ice;
   // At sea level everything is water, except surf and beaches, which are bright.
   float sea = smoothstep(0.3, 0.95, vWater.y);
   if (sea > 0.0) {

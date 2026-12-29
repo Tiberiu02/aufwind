@@ -101,6 +101,25 @@ function clump(g: G, cx: number, cy: number, r: number, R: Rand, o: { hue: numbe
   }
 }
 
+/** The same clump in winter: branchlets that fork again and again. */
+function twigs(g: G, cx: number, cy: number, r: number, R: Rand, arms: number) {
+  g.lineCap = 'round';
+  const grow = (x: number, y: number, a: number, len: number, wide: number, depth: number) => {
+    const steps = 5;
+    for (let k = 0; k < steps; k++) {
+      a += (R() - 0.5) * 0.34;
+      const nx = x + Math.cos(a) * len / steps, ny = y + Math.sin(a) * len / steps;
+      if (Math.hypot(nx - cx, ny - cy) > r) return;
+      g.strokeStyle = col(24 + 8 * R(), 12 + 8 * R(), 20 + 16 * R());
+      g.lineWidth = wide * (1 - (0.4 * k) / steps);
+      line(g, x, y, nx, ny);
+      x = nx; y = ny;
+      if (depth > 0 && k > 0) for (const s of [-1, 1]) if (R() < 0.6) grow(x, y, a + s * (0.5 + 0.5 * R()), len * (0.42 + 0.25 * R()), wide * 0.6, depth - 1);
+    }
+  };
+  for (let k = 0; k < arms; k++) { const a = (k / arms) * 6.283 + R() * 0.4; grow(cx + Math.cos(a) * r * 0.05, cy + Math.sin(a) * r * 0.05, a, r * (0.75 + 0.3 * R()), 3.6, 2); }
+}
+
 /** Long needles in star-shaped brushes. */
 function brushes(g: G, cx: number, cy: number, r: number, R: Rand, o: { hue: number; sat: number; light: number; len: number; count: number }) {
   g.lineCap = 'round';
@@ -162,11 +181,13 @@ export type Species = 'spruce' | 'larch' | 'pine' | 'beech' | 'maple' | 'tropic'
  * Pictures are 512 px squares. Conifers hold two fronds one above the other, the others hold
  * four clumps in a 2 x 2 arrangement.
  */
-function paint(sp: Species, g: G) {
+function paint(sp: Species, g: G, bare: boolean) {
   const S = LEAF_SIZE, R = rng(sp.length * 977 + sp.charCodeAt(0) * 31);
   g.clearRect(0, 0, S, S);
   const four = (f: (cx: number, cy: number, r: number) => void) => { for (let k = 0; k < 4; k++) f(((k & 1) + 0.5) * S / 2, ((k >> 1) + 0.5) * S / 2, S / 4 - 4); };
-  if (sp === 'spruce') for (let k = 0; k < 2; k++) frond(g, 2, k * S / 2 + 3, S - 6, S / 2 - 6, R, { hue: 104, sat: 26, light: 30, needle: 8, gap: 0.021, angle: 0.92, layers: 4 });
+  if (bare && sp === 'larch') for (let k = 0; k < 2; k++) frond(g, 2, k * S / 2 + 3, S - 6, S / 2 - 6, R, { hue: 28, sat: 16, light: 24, needle: 1.6, gap: 0.05, angle: 0.98, layers: 2 });
+  else if (bare) four((x, y, r) => twigs(g, x, y, r, R, x < y ? 5 : x > y ? 6 : 9));
+  else if (sp === 'spruce') for (let k = 0; k < 2; k++) frond(g, 2, k * S / 2 + 3, S - 6, S / 2 - 6, R, { hue: 104, sat: 26, light: 30, needle: 8, gap: 0.021, angle: 0.92, layers: 4 });
   else if (sp === 'larch') for (let k = 0; k < 2; k++) frond(g, 2, k * S / 2 + 3, S - 6, S / 2 - 6, R, { hue: 88, sat: 36, light: 42, needle: 6.5, gap: 0.036, angle: 0.98, layers: 3 });
   else if (sp === 'pine') four((x, y, r) => brushes(g, x, y, r, R, { hue: 96, sat: 26, light: 32, len: 34, count: 46 }));
   else if (sp === 'beech') four((x, y, r) => clump(g, x, y, r, R, { hue: 92, sat: 40, light: 36, len: 17, wid: 5.4, count: 1500 }));
@@ -182,10 +203,10 @@ function paint(sp: Species, g: G) {
  * holes borrow their colour from the leaves around them, and each level keeps the share of
  * covered pixels of the original.
  */
-export function leafTexture(sp: Species): THREE.DataTexture {
+export function leafTexture(sp: Species, bare = false): THREE.DataTexture {
   const S = LEAF_SIZE, cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(S, S) : Object.assign(document.createElement('canvas'), { width: S, height: S });
   const g = cv.getContext('2d', { willReadFrequently: true }) as G;
-  paint(sp, g);
+  paint(sp, g, bare);
   const base = new Uint8Array(g.getImageData(0, 0, S, S).data.buffer.slice(0));
   const levels: { data: Uint8Array; width: number; height: number }[] = [{ data: base, width: S, height: S }];
   let covered = 0;

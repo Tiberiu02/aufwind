@@ -115,6 +115,8 @@ export interface WeatherSetup {
   valleyWind: number;
   /** South of the equator. */
   south?: boolean;
+  /** Snow lies above this height, m. */
+  snowLine?: number;
   /** Take-off position; a dependable thermal is placed on the slope below it. */
   launch?: { x: number; z: number; heading: number };
   /** Known trigger points, always working. */
@@ -271,6 +273,8 @@ export class Weather {
       const tpi = clamp((h[o] - around) / 160, -0.6, 1.4);
       let cover = 0.8;
       if (s.colorAt(c.ox + i * cell, c.oz + j * cell, rgb)) cover = groundHeat(rgb);
+      // snow throws the sun back; what trees and rocks stick out still warms a little
+      if (s.snowLine !== undefined && cover > 0.3) cover *= 1 - 0.6 * smoothstep(-150, 250, c.heights[j * c.n + i] - s.snowLine);
       if (Math.abs(gx) + Math.abs(gz) < 1e-4 && h[o] === h[o + 1]) cover = Math.min(cover, 0.12); // lake or sea
       if (h[o] > this.cond.base - 250) cover *= 0.15;
       pot[o] = Math.pow(sun, 1.3) * cover * (0.55 + 0.75 * tpi + 0.35 * Math.min(1, Math.hypot(gx, gz)));

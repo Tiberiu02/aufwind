@@ -23,9 +23,32 @@ vec3 foliage(vec3 albedo, vec3 n, vec3 v, float ao, float sun) {
   vec3 round = uAmbient * (0.62 + 0.38 * n.y) * (0.22 + 0.78 * ao) + uSunLight * uSunDir.y * vec3(0.030, 0.036, 0.018) * ao * (1.0 - 0.5 * n.y);
   return direct + albedo * round;
 }
+/** Leaves over the year. change: colour of the autumn, and whether this kind loses its leaves. */
+vec3 leafTone(vec3 c, vec4 change) {
+  if (change.a <= 0.0 || uFall.x + uFall.y <= 0.0) return c;
+  float l = dot(c, vec3(0.25, 0.65, 0.10));
+  c = mix(c, change.rgb * (0.35 * l + 0.65 * l * l / (l + 0.05) + 0.018), uFall.x * change.a);
+  return mix(c, l * vec3(1.62, 1.43, 1.27), uFall.y * change.a);
+}
+/** Snow on the branches: on what faces up and is open to the sky. */
+vec3 laden(vec3 c, vec3 n, float ao, float snow, float grain) {
+  return snow <= 0.0 ? c : mix(c, SNOW * 0.96, snow * smoothstep(0.20, 0.72, n.y * (0.45 + 0.65 * ao) + 0.75 * (grain - 0.5)));
+}
 `;
 
-const NEAR_VERT = /* glsl */ `
+const AUTUMN = /* glsl */ `
+const vec3 GOLD[4] = vec3[4](vec3(2.65, 1.68, 0.17), vec3(2.6, 1.05, 0.12), vec3(2.2, 0.62, 0.10), vec3(2.5, 1.9, 0.3));
+/** Larches turn yellow all at once; beech and maple go from yellow to rust, each in its own time. */
+vec4 autumnOf(float falls, float rnd) {
+  if (falls <= 0.0) return vec4(0.0);
+  if (falls < 0.7) return vec4(mix(GOLD[0], GOLD[3], 0.35 * fract(rnd * 5.7)), 1.0);
+  float k = fract(rnd * 11.3) * 2.999;
+  int i = int(k);
+  return vec4(mix(GOLD[i == 0 ? 3 : i - 1], GOLD[i], fract(k)), 0.82 + 0.18 * fract(rnd * 3.1));
+}
+`;
+
+const NEAR_VERT = AUTUMN + /* glsl */ `
 in vec3 position;
 in vec3 normal;
 in vec2 uv;
@@ -35,6 +58,9 @@ in vec4 iTint; // colour (square root), random
 in vec4 iMore; // width, closeness of the stand, species, -
 uniform mat4 modelViewMatrix;
 uniform vec2 uSway;
+uniform float uFalls;
+out vec4 vChange;
+out float vSnow;
 out vec2 vUv;
 out vec3 vN;
 out vec3 vRel;
@@ -58,6 +84,8 @@ void main() {
   vLook = vec3(look.x * mix(1.0, mix(0.35, 1.0, smoothstep(0.15, 0.75, position.y)), iMore.y), look.y, 0.0);
   vTint = iTint.rgb * iTint.rgb * 4.0;
   vSun = terrainShade(world.xz) * cloudShade(world.xz);
+  vChange = autumnOf(uFalls, iTint.a);
+  vSnow = snowOn(root + uCam, vec3(0.0, 1.0, 0.0)) * (0.45 + 0.55 * fract(iTint.a * 7.7)) * (uFalls > 0.0 ? 0.55 : 1.0);
   gl_Position = project(rel);
   vRel = rel;
   aerial(rel, vExt, vIns);
@@ -73,6 +101,8 @@ in vec3 vExt;
 in vec3 vIns;
 in float vSun;
 in float vRad;
+in vec4 vChange;
+in float vSnow;
 uniform sampler2D uLeaf;
 uniform vec3 uBark;
 out vec4 fragColor;
@@ -83,14 +113,18 @@ void main() {
   float a = 1.0;
   vec3 c;
   float sun = vSun * sunShadow(vRel + uSunDir * vRad, n);
-  if (vLook.y > 1.5) c = foliage(t.rgb * 0.55 * vTint, n, v, vLook.x * 0.7, sun * 0.7);
+  float grain = vSnow > 0.0 ? texture(uDetail, vec2(world.x + world.z, world.y) * 0.37).g : 0.5;
+  if (vLook.y > 1.5) {
+    if (uFall.y * vChange.a > 0.5) discard; // no leaves, no shade inside the crown
+    c = foliage(laden(leafTone(t.rgb * 0.55 * vTint, vChange), n, vLook.x, vSnow * 0.6, grain), n, v, vLook.x * 0.7, sun * 0.7);
+  }
   else if (vLook.y > 0.5) {
     vec4 d = texture(uDetail, vec2(vUv.x * 0.6, vUv.y * 0.35));
-    c = uBark * (0.55 + 0.9 * d.g) * (uSunLight * max(dot(n, uSunDir), 0.0) * sun + uAmbient * 0.75) * mix(0.35, 1.0, vLook.x);
+    c = laden(uBark * (0.55 + 0.9 * d.g), n, 1.0, vSnow, grain) * (uSunLight * max(dot(n, uSunDir), 0.0) * sun + uAmbient * 0.75) * mix(0.35, 1.0, vLook.x);
   } else {
     a = clamp((t.a - 0.5) / max(fwidth(t.a), 1e-3) + 0.5, 0.0, 1.0);
     if (a < 0.03) discard;
-    c = foliage(t.rgb * vTint, n, v, vLook.x, sun);
+    c = foliage(laden(leafTone(t.rgb * vTint, vChange), n, vLook.x, vSnow, grain), n, v, vLook.x, sun);
   }
   fragColor = vec4(finish(c * vExt + vIns), a);
 }
@@ -117,10 +151,12 @@ in vec3 vLook;
 uniform sampler2D uLeaf;
 uniform vec3 uBark;
 uniform float uPass;
+uniform float uBare;
 out vec4 fragColor;
 void main() {
   vec4 t = texture(uLeaf, vUv);
   vec3 c = t.rgb;
+  if (uBare > 0.5 && vLook.y > 1.5) discard; // the dark inside of a leafy crown
   if (vLook.y > 1.5) c = t.rgb * 0.55;
   else if (vLook.y > 0.5) c = uBark;
   else if (t.a < 0.5) discard;
@@ -161,7 +197,7 @@ void main() {
 }
 `;
 
-const FAR_VERT = /* glsl */ `
+const FAR_VERT = AUTUMN + /* glsl */ `
 layout(location = 0) in vec2 corner;
 layout(location = 1) in vec4 iPos;
 layout(location = 2) in vec4 iTint;
@@ -170,6 +206,9 @@ uniform vec3 uBase; // corner of the map tile relative to the camera
 uniform float uRadius[8];
 uniform vec4 uNearAt; // where the close-up models were last chosen, and how far they reach
 uniform vec2 uReach;  // full density up to x, nothing beyond y
+uniform float uFalls[8];
+out vec4 vChange;
+out float vSnow;
 out vec3 vUv;
 out vec3 vTint;
 out vec3 vExt;
@@ -206,6 +245,8 @@ void main() {
   vUp = clamp(0.5 + (up.y * corner.y * hy) / H, 0.0, 1.0);
   vec3 world = centre + uCam;
   vSun = terrainShade(world.xz) * cloudShade(world.xz);
+  vChange = uFall.x + uFall.y > 0.0 ? autumnOf(uFalls[sp], rnd) : vec4(0.0);
+  vSnow = uSnow.y > 0.0 ? snowOn(root + uCam, vec3(0.0, 1.0, 0.0)) * (0.45 + 0.55 * fract(rnd * 7.7)) * (uFalls[sp] > 0.0 ? 0.55 : 1.0) : 0.0;
   vRel = rel;
   vRad = rad;
   vec3 near = rel * (1.0 - min(0.5, rad * 0.8 / d));
@@ -226,6 +267,8 @@ in vec3 vTurn;
 in float vSun;
 in float vUp;
 in float vRad;
+in vec4 vChange;
+in float vSnow;
 uniform sampler2DArray uAlb;
 uniform sampler2DArray uNor;
 out vec4 fragColor;
@@ -242,12 +285,16 @@ void main() {
   float ao = m.a * mix(1.0, mix(0.30, 1.0, smoothstep(0.15, 0.8, vUp)), vTurn.z);
   // past its own outline, which stands in the middle of the crown
   float sun = vSun * sunShadow(vRel + uSunDir * vRad * 1.1, n);
-  vec3 c = foliage(t.rgb * t.rgb * vTint, n, normalize(vRel), ao, sun);
+  float grain = vSnow > 0.0 ? texture(uDetail, vUv.xy * vec2(7.0, 9.0)).g : 0.5;
+  vec3 c = foliage(laden(leafTone(t.rgb * t.rgb * vTint, vChange), n, m.a, vSnow, grain), n, normalize(vRel), ao, sun);
   fragColor = vec4(finish(c * vExt + vIns), a);
 }
 `;
 
 const BARK: Partial<Record<Species, [number, number, number]>> = { spruce: [0.085, 0.062, 0.048], larch: [0.11, 0.082, 0.064], pine: [0.16, 0.085, 0.05], beech: [0.15, 0.14, 0.12], maple: [0.12, 0.10, 0.08], tropic: [0.14, 0.12, 0.10], palm: [0.17, 0.14, 0.11], shrub: [0.09, 0.07, 0.05] };
+
+/** Which trees change with the year: larches 0.5, broad leaves 1. */
+const FALLS: Partial<Record<Species, number>> = { larch: 0.5, beech: 1, maple: 1 };
 
 export class Flora {
   readonly models: TreeModel[] = [];
@@ -273,23 +320,37 @@ export class Flora {
       this.radii[i] = m.radius;
       this.nearMaterials.push(sharedMaterial({
         vertexShader: NEAR_VERT, fragmentShader: NEAR_FRAG, side: THREE.DoubleSide, alphaToCoverage: multisampled, ...CUTOUT,
-        uniforms: { uLeaf: { value: leaf }, uBark: { value: bark }, uSway: swayUniform },
+        uniforms: { uLeaf: { value: leaf }, uBark: { value: bark }, uSway: swayUniform, uFalls: { value: FALLS[sp] ?? 0 } },
       }));
       this.bake(renderer, i, m, leaf, bark, w, h);
     });
     this.farMaterial = sharedMaterial({
       vertexShader: FAR_VERT, fragmentShader: FAR_FRAG, side: THREE.DoubleSide, alphaToCoverage: multisampled, ...CUTOUT,
-      uniforms: { uAlb: { value: this.albedo.texture }, uNor: { value: this.normals.texture }, uRadius: { value: this.radii }, uNearAt: { value: new THREE.Vector4(0, 0, 0, 0) }, uReach: { value: new THREE.Vector2(1500, 2000) }, uBase: { value: new THREE.Vector3() } },
+      uniforms: { uAlb: { value: this.albedo.texture }, uNor: { value: this.normals.texture }, uRadius: { value: this.radii }, uNearAt: { value: new THREE.Vector4(0, 0, 0, 0) }, uReach: { value: new THREE.Vector2(1500, 2000) }, uBase: { value: new THREE.Vector3() }, uFalls: { value: Array.from({ length: 8 }, (_, i) => FALLS[species[i]] ?? 0) } },
     });
     this.corner = new THREE.BufferAttribute(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), 2);
     this.index = new THREE.BufferAttribute(new Uint16Array([0, 1, 2, 2, 1, 3]), 1);
   }
 
+  private isBare = false;
+  private readonly twigs: (THREE.Texture | null)[] = [];
+  /** Trees that lose their leaves get other branches and new pictures. */
+  setBare(r: THREE.WebGLRenderer, bare: boolean) {
+    if (bare === this.isBare) return;
+    this.isBare = bare;
+    this.species.forEach((sp, i) => {
+      if (!FALLS[sp]) return;
+      const leaf = bare ? (this.twigs[i] ??= leafTexture(sp, true)) : this.leaves[i], u = this.nearMaterials[i].uniforms;
+      u.uLeaf.value = leaf;
+      this.bake(r, i, this.models[i], leaf, u.uBark.value as THREE.Vector3, this.albedo.width, this.albedo.height, bare);
+    });
+  }
+
   /** Photograph the model from all sides. */
-  private bake(r: THREE.WebGLRenderer, layer: number, m: TreeModel, leaf: THREE.Texture, bark: THREE.Vector3, w: number, h: number) {
+  private bake(r: THREE.WebGLRenderer, layer: number, m: TreeModel, leaf: THREE.Texture, bark: THREE.Vector3, w: number, h: number, bare = false) {
     const big = () => new THREE.WebGLRenderTarget(w * 2, h * 2, { format: THREE.RGBAFormat, type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, depthBuffer: true });
     const rts = [big(), big()], scene = new THREE.Scene();
-    const mat = sharedMaterial({ vertexShader: BAKE_VERT, fragmentShader: BAKE_FRAG, side: THREE.DoubleSide, uniforms: { uLeaf: { value: leaf }, uBark: { value: bark }, uPass: { value: 0 } } });
+    const mat = sharedMaterial({ vertexShader: BAKE_VERT, fragmentShader: BAKE_FRAG, side: THREE.DoubleSide, uniforms: { uLeaf: { value: leaf }, uBark: { value: bark }, uPass: { value: 0 }, uBare: { value: bare ? 1 : 0 } } });
     const mesh = new THREE.Mesh(m.geometry, mat);
     mesh.frustumCulled = false;
     scene.add(mesh);
@@ -342,7 +403,7 @@ export class Flora {
   dispose() {
     for (const m of this.models) m.geometry.dispose();
     for (const m of this.nearMaterials) m.dispose();
-    for (const t of this.leaves) t.dispose();
+    for (const t of [...this.leaves, ...this.twigs]) t?.dispose();
     this.farMaterial.dispose();
     this.albedo.dispose();
     this.normals.dispose();

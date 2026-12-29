@@ -4,7 +4,7 @@
  * so waves too small to be seen still spread the reflections as they do in nature.
  */
 import * as THREE from 'three';
-import { clamp } from '../core/math';
+import { clamp, smoothstep } from '../core/math';
 import type { Terrain } from '../world/terrain';
 import { shared } from './shared';
 
@@ -66,8 +66,9 @@ export class Mirror {
         h[o] = THREE.DataUtils.toHalfFloat(H[o]);
         const nx = (H[w] - H[e]) / (2 * cell), nz = (H[u] - H[d]) / (2 * cell), l = Math.hypot(nx, 1, nz);
         this.terrain.colorAt(f.ox + i * cell, f.oz + j * cell, rgb, true);
+        const snow = shared.uSnow.value, white = snow.y > 0 ? snow.y * smoothstep(-150, 150, H[o] - snow.x - (300 * nz * snow.z) / l) * smoothstep(1.7, 1.2, l) : 0;
         const r = lin(rgb[0]), g = lin(rgb[1]), b = lin(rgb[2]), y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        const k = (v: number) => Math.sqrt(clamp((Math.max(0, y + (v - y) * sat) * bri) ** con, 0, 1)) * 255;
+        const k = (v: number) => Math.sqrt(clamp((Math.max(0, y + (v - y) * sat) * bri) ** con, 0, 1) * (1 - white) + 0.7 * white) * 255;
         c[o * 4] = k(r); c[o * 4 + 1] = k(g); c[o * 4 + 2] = k(b);
         c[o * 4 + 3] = clamp(((nx * s.x + s.y + nz * s.z) / l) * (shade[o] / 255), 0, 1) * 255;
       }

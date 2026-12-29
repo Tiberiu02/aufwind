@@ -594,7 +594,7 @@ export class App {
       this.white.style.opacity = mode === 'menu' || this.photo ? '0' : String((0.96 * inside).toFixed(3));
       if (!still) this.sound.update(dt, {
         airspeed: g.airspeed, vario: s.vario, flying: s.phase === 'fly' && mode !== 'menu', running: s.runSpeed, rough: s.rough, agl: s.agl, altitude: g.pos[1],
-        coastal: !!world.site.coastal, falls: world.falls.roar(g.pos[0], g.pos[1], g.pos[2]), cows: !!world.site.cows, forest: world.site.flora !== 'shrub', collapsed: g.collapsed, brake: Math.min(g.brakeL, g.brakeR),
+        coastal: !!world.site.coastal, falls: world.falls.roar(g.pos[0], g.pos[1], g.pos[2]), cows: !!world.site.cows && world.season.bare < 0.5 && world.season.line > world.site.launch.altitude + 150, forest: world.site.flora !== 'shrub', collapsed: g.collapsed, brake: Math.min(g.brakeL, g.brakeR),
       });
     } else {
       if (mode === 'menu') this.shiftView(dt);

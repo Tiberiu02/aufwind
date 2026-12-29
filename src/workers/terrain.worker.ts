@@ -412,6 +412,11 @@ function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, c
       if (tree) { obj[o] = 1; geo[o * 4 + 3] = 55; }
     }
   }
+  else for (let o = 0; o < N2; o++) {
+    // far away only the colour tells forest from pasture
+    const r = px[o * 4], g = px[o * 4 + 1], b = px[o * 4 + 2];
+    if (lum[o] < 76 && g > r * 0.96 && g > b * 0.98) geo[o * 4 + 3] = Math.min(45, (76 - lum[o]) * 2.6);
+  }
   if (fine) {
     if (cov) for (let o = 0; o < N2; o++) if (cov.b[o * 4] > 60) obj[o] = 1;
     grow(obj, n);
@@ -433,7 +438,7 @@ function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, c
   }
   // ---- colour of the open ground, holes filled from further and further around
   let W = n, c = new Float32Array(N2 * 4);
-  for (let o = 0; o < N2; o++) { const w = obj[o] ? 0.0005 : 1; for (let k = 0; k < 3; k++) c[o * 4 + k] = px[o * 4 + k] * w; c[o * 4 + 3] = w; }
+  for (let o = 0; o < N2; o++) { const w = obj[o] ? 0.0005 : cov && cov.a[o * 4] > 60 ? 0.0002 : 1; for (let k = 0; k < 3; k++) c[o * 4 + k] = px[o * 4 + k] * w; c[o * 4 + 3] = w; }
   const pyr: { c: Float32Array; n: number }[] = [];
   while (W > 1) {
     const h = W >> 1, d = new Float32Array(h * h * 4);

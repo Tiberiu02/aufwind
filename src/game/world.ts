@@ -1,6 +1,6 @@
 /** Everything that belongs to one site: terrain, sky, weather, and what stands on the ground. */
 import * as THREE from 'three';
-import { DEG, clamp, damp, hashString } from '../core/math';
+import { DEG, clamp, damp, hashString, smoothstep } from '../core/math';
 import { Clouds } from '../render/clouds';
 import { shared } from '../render/shared';
 import { SunShadows } from '../render/shadows';
@@ -14,6 +14,7 @@ import { Falls } from '../world/falls';
 import { Forest } from '../world/forest';
 import { Roads } from '../world/roads';
 import { Scenery } from '../world/scenery';
+import { hours, seasonAt, type Season } from '../world/season';
 import { Terrain } from '../world/terrain';
 import { Grass } from '../render/grass';
 import { Mirror, water } from '../render/water';
@@ -100,7 +101,7 @@ export class World implements Ground {
     const { site, geo } = this;
     const c = { x: (this.launch.x + this.landing.x) / 2, z: (this.launch.z + this.landing.z) / 2 };
     return new Weather({
-      terrain: this.terrain, geo, conditions: this.cond, sun: this.sun, centre: c, coastal: !!site.coastal, south: site.launch.lat < 0, valleyWind: site.valleyWind ?? 1,
+      terrain: this.terrain, geo, conditions: this.cond, sun: this.sun, centre: c, coastal: !!site.coastal, south: site.launch.lat < 0, snowLine: this.season.amount > 0.3 ? this.season.line : undefined, valleyWind: site.valleyWind ?? 1,
       launch: { ...this.launch, heading: site.launch.heading },
       hotspots: (site.hotspots ?? []).map((h) => ({ ...geo.toLocal(h), strength: h.strength })),
       colorAt: (x, z, o) => this.terrain.colorAt(x, z, o), seed: hashString(site.id),
@@ -118,8 +119,15 @@ export class World implements Ground {
   }
 
   applySun() {
-    const c = this.cond;
-    const s = sunDirection(this.site.launch.lat, c.dayOfYear, c.time);
+    const c = this.cond, lat = this.site.launch.lat, day = hours(lat, c.dayOfYear);
+    this.season = seasonAt({ lat, snow: this.site.snow }, c.dayOfYear);
+    shared.uSnow.value.set(this.season.line, this.season.amount, lat < 0 ? -1 : 1, 0);
+    shared.uFall.value.set(this.season.gold, this.season.bare);
+    this.forest.flora.setBare(this.stage.renderer, this.season.bare > 0.5);
+    // how white the country is around the height one flies at
+    this.stage.sky.snow = this.season.amount * smoothstep(900, -300, this.season.line - (this.site.launch.altitude * 0.7 + this.site.landing.altitude * 0.3));
+    c.time = clamp(c.time, ...day);
+    const s = sunDirection(lat, c.dayOfYear, c.time);
     this.sun[0] = s[0]; this.sun[1] = s[1]; this.sun[2] = s[2];
     this.lightTime = c.time;
     this.stage.sky.setSun(...s);
@@ -131,6 +139,7 @@ export class World implements Ground {
 
   /** Another time of day for the eye only: sun, sky and shadows move, the weather stays. */
   relight(time: number) {
+    time = clamp(time, ...hours(this.site.launch.lat, this.cond.dayOfYear));
     const s = sunDirection(this.site.launch.lat, this.cond.dayOfYear, time), turn = ++this.lightTurn;
     this.lightTime = time;
     this.sun[0] = s[0]; this.sun[1] = s[1]; this.sun[2] = s[2];
@@ -149,6 +158,7 @@ export class World implements Ground {
       });
     }, 160);
   }
+  season: Season = { line: 9999, amount: 0, gold: 0, bare: 0 };
   private lightTurn = 0;
   private lightWait = 0;
   lightTime = 0;
@@ -303,8 +313,3 @@ export class World implements Ground {
 }
 
 const q0 = (above: number) => (above < 150 ? 60 : 900);
-
-export function defaultConditions(site: Site): Conditions {
-  const c = site.conditions;
-  return { windDir: c.windDir, windSpeed: c.windSpeed, thermals: c.thermals, base: c.base, time: c.time, dayOfYear: c.day, turbulence: 1, clouds: true };
-}

@@ -150,6 +150,7 @@ export class Props {
     let n = 0;
     for (const s of this.spots) {
       if (!s.s || Math.hypot(s.x - cam.x, s.z - cam.z) > 900) continue;
+      if (world.season.bare > 0.5 || (world.season.amount > 0.3 && t.heightAt(s.x, s.z) > world.season.line - 250)) continue; // in the barn
       const nrm = t.normalAt(s.x, s.z, 1.5);
       q.setFromUnitVectors(up, nrm).multiply(yaw.setFromAxisAngle(up, s.a));
       m.compose(new THREE.Vector3(s.x, t.heightAt(s.x, s.z) - 0.03, s.z), q, new THREE.Vector3(s.s, s.s, s.s));

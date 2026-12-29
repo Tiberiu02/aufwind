@@ -4,6 +4,7 @@ import { WINGS, type WingSpec } from '../sim/wings';
 import type { Conditions } from '../sim/weather';
 import { challengesFor, soaring, type Challenge, type ChallengeId } from './challenges';
 import { SITES, type Site } from './sites';
+import { conditionsOn } from './conditions';
 
 export interface Daily {
   /** Local date, 2026-12-30. */
@@ -26,12 +27,14 @@ export function dailyFor(d: Date): Daily {
   const site = order[day % SITES.length].s, c = site.conditions, soar = soaring(site), height = site.launch.altitude - site.landing.altitude;
   const kinds: ChallengeId[] = soar ? ['rings', 'low', 'climb', 'spot', 'race'] : ['rings', 'rings', 'race', 'spot', 'climb', height > 800 ? 'tricks' : 'race'];
   const id = pick(kinds), wing = pick(WINGS.filter((w) => !(soar && w.id === 'falcon')));
-  const cond: Conditions = { windDir: c.windDir, windSpeed: c.windSpeed, thermals: c.thermals, base: c.base, time: c.time, dayOfYear: c.day, turbulence: 1, clouds: true };
-  const kindOfDay = id === 'climb' && !soar ? pick(['typical', 'strong'] as const) : pick(['typical', 'evening', 'morning', 'strong', 'windy'] as const);
+  let cond: Conditions = { windDir: c.windDir, windSpeed: c.windSpeed, thermals: c.thermals, base: c.base, time: c.time, dayOfYear: c.day, turbulence: 1, clouds: true };
+  const kindOfDay = id === 'climb' && !soar ? pick(['typical', 'strong'] as const) : pick(['typical', 'evening', 'morning', 'strong', 'windy', ...(site.snow && site.snow[0] < site.launch.altitude - 300 ? (['winter', 'autumn'] as const) : [])] as const);
   let weather = 'a typical day';
   if (kindOfDay === 'evening') { cond.time = 19; if (!soar) { cond.thermals = Math.min(cond.thermals, 0.25); cond.windSpeed = Math.min(cond.windSpeed, 7); } weather = 'evening light'; }
   else if (kindOfDay === 'morning') { cond.time = 8; if (!soar) { cond.thermals = Math.min(cond.thermals, 0.15); cond.windSpeed = Math.min(cond.windSpeed, 5); } weather = 'early morning'; }
   else if (kindOfDay === 'strong') { cond.thermals = clamp(cond.thermals + 0.35, 0, 1.3); cond.base += 250; weather = soar ? 'warm afternoon' : 'strong thermals'; }
+  else if (kindOfDay === 'winter') { cond = conditionsOn(site, 32); weather = 'winter'; }
+  else if (kindOfDay === 'autumn') { cond = conditionsOn(site, 291); weather = 'golden autumn'; }
   else if (kindOfDay === 'windy') { cond.windSpeed += soar ? 4 : 7; weather = 'a windy day'; }
   return { key, site, wing, challenge: challengesFor(site).find((x) => x.id === id)!, cond, weather };
 }
