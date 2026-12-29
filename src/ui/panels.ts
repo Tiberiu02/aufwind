@@ -127,7 +127,7 @@ export class Menu {
         r.checked = w.id === set.wing;
         r.addEventListener('change', () => { set.wing = w.id; store.save(); wingText(); });
         return h('label', { class: 'wing' }, r, h('i', { style: { background: `linear-gradient(90deg, ${w.colors.top} 0 55%, ${w.colors.accent} 55% 88%, ${w.colors.accent2} 88%)` } }),
-          h('b', {}, w.name), h('span', {}, `${w.cls.replace(' · ', ', ')}. ${u.speed(w.trimSpeed / 3.6)} to ${u.speed(w.topSpeed / 3.6)} ${u.speedUnit}, glides ${w.trimGlide.toFixed(1)} to 1`), h('small', {}, w.blurb));
+          h('b', {}, w.name), h('span', {}, `${w.cls.replace(' · ', ', ')}. ${u.speed(w.trimSpeed / 3.6)} to ${u.speed(w.topSpeed / 3.6)} ${u.speedUnit}, glide ${w.trimGlide.toFixed(1)}`), h('small', {}, w.blurb));
       })));
     const real = h('input', { type: 'checkbox', role: 'switch' });
     real.checked = !set.relaxed;

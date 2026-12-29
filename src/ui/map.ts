@@ -69,7 +69,7 @@ export class MapView {
       g.strokeStyle = c.color; g.lineWidth = 2 * scale;
       if (c.fill) { g.globalAlpha = 0.28; g.fillStyle = c.color; g.fill(); g.globalAlpha = 1; }
       g.stroke();
-      if (c.label) this.text(g, c.label, X(c.x), Y(c.z), scale, 'center');
+      if (c.label) this.text(g, c.label, X(c.x), Y(c.z) - (c.label.length > 1 ? Math.max(2, c.r / mpp) + 9 * scale : 0), scale, 'center');
     }
     if (m.line && m.line.length > 1) {
       g.beginPath();

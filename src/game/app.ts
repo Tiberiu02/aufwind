@@ -91,14 +91,14 @@ export class App {
     requestAnimationFrame(this.frame);
   }
 
+  /** What the map shows besides the track: other pilots, race course, lift, and official landing fields nearby. */
   private marks() {
-    const w = this.world, y = this.session?.g.pos[1] ?? 0;
-    const t = this.task;
-    return {
-      others: w.showTraffic ? w.traffic.positions : [],
-      line: t ? [w.launch, ...t.points] : undefined,
-      circles: w.showLift ? w.weather.thermals.filter((t) => t.active > 0.15).map((t) => { const l = w.weather.lean(t, y); return { x: t.x + l.x, z: t.z + l.z, r: t.radius, color: '#0b7a3b', fill: true }; }) : t ? t.points.map((p, i) => ({ x: p.x, z: p.z, r: p.r, color: i < t.index ? '#8e969b' : '#d52b1e', label: i < 2 ? String(i + 1) : undefined, fill: i === t.index })) : [],
-    };
+    const w = this.world, y = this.session?.g.pos[1] ?? 0, t = this.task;
+    const circles: { x: number; z: number; r: number; color: string; label?: string; fill?: boolean }[] = [];
+    for (const f of w.site.alternates ?? []) circles.push({ ...w.geo.toLocal(f), r: 45, color: '#1a5c9e', label: f.name });
+    if (t) t.points.forEach((p, i) => circles.push({ x: p.x, z: p.z, r: p.r, color: i < t.index ? '#8e969b' : '#d52b1e', label: i < 2 ? String(i + 1) : undefined, fill: i === t.index }));
+    if (w.showLift) for (const q of w.weather.thermals) if (q.active > 0.15) { const l = w.weather.lean(q, y); circles.push({ x: q.x + l.x, z: q.z + l.z, r: q.radius, color: '#0b7a3b', fill: true }); }
+    return { others: w.showTraffic ? w.traffic.positions : [], line: t ? [w.launch, ...t.points] : undefined, circles };
   }
 
   // ------------------------------------------------------------------ worlds
@@ -109,6 +109,7 @@ export class App {
     if (this.world) this.world.dispose();
     this.store.settings.site = site.id;
     this.store.save();
+    history.replaceState(null, '', `?site=${site.id}`); // so that the address can be shared
     this.world = new World(this.stage, site, cond);
     this.world.showLift = false;
     this.world.showTraffic = this.store.settings.traffic;
@@ -334,7 +335,7 @@ export class App {
 
     if (!world.ready && (mode === 'menu' || mode === 'loading')) {
       this.waiting += dt;
-      if (this.waiting > 9) this.menu.setStatus(world.terrain.failures > 3 ? 'The map servers do not answer. Check the connection and reload the page.' : 'Loading the terrain');
+      if (this.waiting > 1.5) this.menu.setStatus(this.waiting > 9 && world.terrain.failures > 3 ? 'The map servers do not answer. Check the connection and reload the page.' : 'Loading the terrain');
     } else if (this.waiting > 0) { this.waiting = 0; if (mode === 'menu') this.menu.setStatus(''); }
     if (mode === 'menu') {
       if (!s && world.ready) { this.demo(); s = this.session; }

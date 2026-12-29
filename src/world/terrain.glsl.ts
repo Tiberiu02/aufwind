@@ -96,7 +96,9 @@ void main() {
   vec3 c = albedo * light;
 
   // ---- water: level ground that is bluer than it is red
-  float wet = smoothstep(0.75, 0.98, vWater.x) * smoothstep(0.72, 0.9, photo.b / max(photo.g, 0.004)) * smoothstep(-0.012, 0.012, photo.b - photo.r * 1.02);
+  float blue = smoothstep(0.72, 0.9, photo.b / max(photo.g, 0.004)) * smoothstep(-0.012, 0.012, photo.b - photo.r * 1.02);
+  float dark = smoothstep(0.06, 0.03, dot(photo, vec3(0.3, 0.6, 0.1))); // deep lakes are nearly black in some surveys, level meadows never are
+  float wet = smoothstep(0.75, 0.98, vWater.x) * max(blue, dark);
   // At sea level everything is water, except surf and beaches, which are bright.
   float sea = smoothstep(0.3, 0.95, vWater.y);
   if (sea > 0.0) {
