@@ -53,20 +53,26 @@ export class Mirror {
 
   constructor(private readonly terrain: Terrain, private readonly grade: readonly [number, number, number]) {}
 
-  set(f: { n: number; cell: number; ox: number; oz: number; heights: Float32Array }, shade: Uint8Array) {
+  private turn = 0;
+
+  /** Takes a few rows per picture, so that flying never stutters. */
+  async set(f: { n: number; cell: number; ox: number; oz: number; heights: Float32Array }, shade: Uint8Array) {
     const { n, cell, heights: H } = f, h = new Uint16Array(n * n), c = new Uint8Array(n * n * 4), s = shared.uSunDir.value, [sat, con, bri] = this.grade;
-    const rgb: [number, number, number] = [60, 70, 50];
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const o = j * n + i, e = o + (i < n - 1 ? 1 : 0), w = o - (i > 0 ? 1 : 0), d = o + (j < n - 1 ? n : 0), u = o - (j > 0 ? n : 0);
-      h[o] = THREE.DataUtils.toHalfFloat(H[o]);
-      const nx = (H[w] - H[e]) / (2 * cell), nz = (H[u] - H[d]) / (2 * cell), l = Math.hypot(nx, 1, nz);
-      this.terrain.colorAt(f.ox + i * cell, f.oz + j * cell, rgb, true);
-      const r = lin(rgb[0]), g = lin(rgb[1]), b = lin(rgb[2]), y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      const k = (v: number) => Math.sqrt(clamp((Math.max(0, y + (v - y) * sat) * bri) ** con, 0, 1)) * 255;
-      c[o * 4] = k(r); c[o * 4 + 1] = k(g); c[o * 4 + 2] = k(b);
-      c[o * 4 + 3] = clamp(((nx * s.x + s.y + nz * s.z) / l) * (shade[o] / 255), 0, 1) * 255;
+    const rgb: [number, number, number] = [60, 70, 50], turn = ++this.turn;
+    for (let j = 0; j < n; j++) {
+      if (j % 16 === 15) { await new Promise((res) => setTimeout(res, 12)); if (turn !== this.turn) return; }
+      for (let i = 0; i < n; i++) {
+        const o = j * n + i, e = o + (i < n - 1 ? 1 : 0), w = o - (i > 0 ? 1 : 0), d = o + (j < n - 1 ? n : 0), u = o - (j > 0 ? n : 0);
+        h[o] = THREE.DataUtils.toHalfFloat(H[o]);
+        const nx = (H[w] - H[e]) / (2 * cell), nz = (H[u] - H[d]) / (2 * cell), l = Math.hypot(nx, 1, nz);
+        this.terrain.colorAt(f.ox + i * cell, f.oz + j * cell, rgb, true);
+        const r = lin(rgb[0]), g = lin(rgb[1]), b = lin(rgb[2]), y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        const k = (v: number) => Math.sqrt(clamp((Math.max(0, y + (v - y) * sat) * bri) ** con, 0, 1)) * 255;
+        c[o * 4] = k(r); c[o * 4 + 1] = k(g); c[o * 4 + 2] = k(b);
+        c[o * 4 + 3] = clamp(((nx * s.x + s.y + nz * s.z) / l) * (shade[o] / 255), 0, 1) * 255;
+      }
     }
-    this.dispose();
+    this.drop();
     this.height = new THREE.DataTexture(h, n, n, THREE.RedFormat, THREE.HalfFloatType);
     this.color = new THREE.DataTexture(c, n, n);
     for (const t of [this.height, this.color]) { t.magFilter = t.minFilter = THREE.LinearFilter; t.unpackAlignment = 1; t.needsUpdate = true; }
@@ -76,11 +82,16 @@ export class Mirror {
     water.uReliefRect.value.set(f.ox + ext / 2 - cell / 2, f.oz + ext / 2 - cell / 2, 1 / ext, 1);
   }
 
-  dispose() {
+  private drop() {
     this.height?.dispose();
     this.color?.dispose();
     this.height = this.color = null;
     water.uReliefRect.value.w = 0;
+  }
+
+  dispose() {
+    this.turn++;
+    this.drop();
   }
 }
 

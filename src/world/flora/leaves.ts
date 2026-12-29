@@ -84,11 +84,20 @@ function clump(g: G, cx: number, cy: number, r: number, R: Rand, o: { hue: numbe
     g.lineWidth = 2.2;
     line(g, cx, cy, cx + Math.cos(a) * d, cy + Math.sin(a) * d);
   }
-  for (let k = 0; k < o.count; k++) {
-    const q = k / o.count, a = R() * 6.283, d = Math.sqrt(R()) * r * (0.92 - 0.12 * q), x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
-    const len = o.len * (0.7 + 0.5 * R());
-    if (Math.hypot(x - cx, y - cy) + len * 0.6 > r) continue;
-    leaf(g, x, y, a + (R() - 0.5) * 2.4, len, o.wid * (0.8 + 0.4 * R()), o.hue + (R() - 0.5) * 18, o.sat + (R() - 0.5) * 14, o.light * (0.34 + 0.72 * q) * (0.82 + 0.36 * R()));
+  // Leaves sit along twigs that reach outwards; dark ones behind, light ones in front.
+  const per = 24, twigs = Math.round(o.count / per);
+  for (let k = 0; k < twigs; k++) {
+    const q = k / twigs, a0 = R() * 6.283, from = r * (0.02 + 0.5 * R()), reach = r * (0.70 + 0.28 * R()) - from;
+    let x = cx + Math.cos(a0) * from, y = cy + Math.sin(a0) * from, a = a0 + (R() - 0.5) * 1.5;
+    const step = reach / per, tone = 0.84 + 0.32 * R(), hue = (R() - 0.5) * 12;
+    for (let i = 0; i < per; i++) {
+      a += (R() - 0.5) * 0.28;
+      x += Math.cos(a) * step * 1.15; y += Math.sin(a) * step * 1.15;
+      const len = o.len * (0.7 + 0.5 * R()) * (1 - 0.25 * (i / per));
+      if (Math.hypot(x - cx, y - cy) + len * 1.5 > r) break;
+      const off = (R() - 0.5) * o.len * 1.5, ox = -Math.sin(a) * off, oy = Math.cos(a) * off;
+      leaf(g, x + ox, y + oy, a + (R() - 0.5) * 3.2, len, o.wid * (0.8 + 0.4 * R()), o.hue + hue + (R() - 0.5) * 12, o.sat + (R() - 0.5) * 14, o.light * (0.36 + 0.70 * q) * tone * (0.88 + 0.24 * R()));
+    }
   }
 }
 
@@ -160,10 +169,10 @@ function paint(sp: Species, g: G) {
   if (sp === 'spruce') for (let k = 0; k < 2; k++) frond(g, 2, k * S / 2 + 3, S - 6, S / 2 - 6, R, { hue: 104, sat: 26, light: 30, needle: 8, gap: 0.021, angle: 0.92, layers: 4 });
   else if (sp === 'larch') for (let k = 0; k < 2; k++) frond(g, 2, k * S / 2 + 3, S - 6, S / 2 - 6, R, { hue: 88, sat: 36, light: 42, needle: 6.5, gap: 0.036, angle: 0.98, layers: 3 });
   else if (sp === 'pine') four((x, y, r) => brushes(g, x, y, r, R, { hue: 96, sat: 26, light: 32, len: 34, count: 46 }));
-  else if (sp === 'beech') four((x, y, r) => clump(g, x, y, r, R, { hue: 92, sat: 40, light: 36, len: 30, wid: 8.5, count: 330 }));
-  else if (sp === 'maple') four((x, y, r) => clump(g, x, y, r, R, { hue: 84, sat: 42, light: 41, len: 34, wid: 12, count: 250 }));
-  else if (sp === 'tropic') four((x, y, r) => clump(g, x, y, r, R, { hue: 104, sat: 42, light: 33, len: 42, wid: 11, count: 210 }));
-  else if (sp === 'shrub') four((x, y, r) => clump(g, x, y, r, R, { hue: 80, sat: 30, light: 36, len: 22, wid: 6, count: 420 }));
+  else if (sp === 'beech') four((x, y, r) => clump(g, x, y, r, R, { hue: 92, sat: 40, light: 36, len: 17, wid: 5.4, count: 1500 }));
+  else if (sp === 'maple') four((x, y, r) => clump(g, x, y, r, R, { hue: 84, sat: 42, light: 41, len: 20, wid: 7.4, count: 1150 }));
+  else if (sp === 'tropic') four((x, y, r) => clump(g, x, y, r, R, { hue: 104, sat: 42, light: 33, len: 27, wid: 7.4, count: 820 }));
+  else if (sp === 'shrub') four((x, y, r) => clump(g, x, y, r, R, { hue: 80, sat: 30, light: 36, len: 14, wid: 4.2, count: 1400 }));
   else if (sp === 'grass') for (let k = 0; k < 4; k++) tussock(g, (k & 1) * S / 2 + 2, ((k >> 1) + 1) * S / 2 - 1, S / 2 - 4, S / 2 - 8, R, k * 2);
   else for (let k = 0; k < 2; k++) palmLeaf(g, 2, k * S / 2 + 3, S - 6, S / 2 - 6, R);
 }

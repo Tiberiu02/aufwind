@@ -112,9 +112,10 @@ function crown(o: CrownSpec): TreeModel {
   const lumps: { x: number; y: number; z: number; r: number }[] = [];
   for (let l = 0; l < o.lumps; l++) {
     // spread over an ellipsoid, a few inside
-    const v = 1 - (2 * (l + 0.5)) / o.lumps, a = l * 2.39996 + (R() - 0.5) * 0.7, h = Math.sqrt(1 - v * v), k = l % 5 === 4 ? 0.35 : 0.62 + 0.12 * R();
-    const top = v > 0 ? 1 : o.flat, r = o.width * lerp(0.36, 0.5, R()) * (v < -0.6 ? 0.8 : 1);
-    lumps.push({ x: Math.cos(a) * h * k * o.width, y: cy + v * k * ry * top, z: Math.sin(a) * h * k * o.width, r });
+    const v = 1 - (2 * (l + 0.5)) / o.lumps, a = l * 2.39996 + (R() - 0.5) * 0.9, h = Math.sqrt(1 - v * v), k = l % 5 === 4 ? 0.35 : 0.52 + 0.30 * R();
+    // no tree is a ball: it leans to the light and has limbs of its own
+    const lobe = 1 + 0.15 * Math.sin(a + o.seed) + 0.12 * Math.sin(2 * a + o.seed * 1.7), top = v > 0 ? 1 : o.flat, r = o.width * lerp(0.31, 0.5, R()) * (v < -0.6 ? 0.8 : v > 0.75 ? 0.86 : 1);
+    lumps.push({ x: Math.cos(a) * h * k * o.width * lobe, y: cy + v * Math.min(0.76, k + 0.08) * ry * top, z: Math.sin(a) * h * k * o.width * lobe, r });
   }
   if (o.trunk > 0) {
     b.tube([[0, -0.03, 0], [0.006, o.base * 0.6, 0.004], [0, o.base + ry * 0.8, 0]], o.trunk, o.trunk * 0.5, 6, 1, o.bare ? 0.95 : 0.6);

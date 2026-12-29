@@ -52,11 +52,11 @@ uniform sampler3D uNoise;
 uniform vec3 uDrift;
 
 vec4 cloudMap(vec2 xz) {
-  vec2 q = (xz - uNearRect.xy) * uNearRect.z;
-  if (max(abs(q.x), abs(q.y)) < 0.49) return textureLod(uNear, q + 0.5, 0.0);
-  q = (xz - uFarRect.xy) * uFarRect.z;
-  if (max(abs(q.x), abs(q.y)) > 0.495) return vec4(0.0);
-  return textureLod(uFar, q + 0.5, 0.0);
+  vec2 q = (xz - uNearRect.xy) * uNearRect.z, p = (xz - uFarRect.xy) * uFarRect.z;
+  vec4 m = vec4(0.0);
+  if (max(abs(q.x), abs(q.y)) < 0.49) m = textureLod(uNear, q + 0.5, 0.0);
+  else if (max(abs(p.x), abs(p.y)) < 0.495) m = textureLod(uFar, p + 0.5, 0.0);
+  return m;
 }
 /** Density at a point; h is the height in the cloud, 0 at its base. */
 float cloudAt(vec3 p, vec4 m, bool fine, out float h) {

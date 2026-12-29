@@ -151,9 +151,9 @@ export class World implements Ground {
     shared.uShadeMap.value = t;
     shared.uShadeRect.value.set(f.ox + ext / 2 - f.cell / 2, f.oz + ext / 2 - f.cell / 2, 1 / ext, 1);
     if (this.mirror) {
-      this.mirror.set(f, shade);
+      void this.mirror.set(f, shade);
       // Once more when the finer pictures have arrived.
-      setTimeout(() => { if (!this.disposed && w === this.weather && f === w.coarseField) this.mirror!.set(f, shade); }, 9000);
+      setTimeout(() => { if (!this.disposed && w === this.weather && f === w.coarseField) void this.mirror!.set(f, shade); }, 9000);
     }
   }
 
