@@ -83,7 +83,7 @@ void main() {
   }
 
   // ---- light
-  float sunny = terrainShade(world.xz) * cloudShade(world.xz);
+  float sunny = terrainShade(world.xz) * cloudShade(world.xz) * nearShade(world.xz);
   if (uGliderShade > 0.0) {
     vec4 q = uGliderMat * vec4(vRel, 1.0);
     vec2 e = step(vec2(0.0), q.xy) * step(q.xy, vec2(1.0));

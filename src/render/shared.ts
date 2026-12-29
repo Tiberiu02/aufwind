@@ -35,6 +35,9 @@ export const shared = {
   uGliderMat: { value: new THREE.Matrix4().makeScale(0, 0, 0) },
   uGliderShade: { value: 0 },
   uGliderLod: { value: 0 },
+  /** Shadows of trees and houses near the camera, same layout as the maps above. */
+  uNearShade: { value: tex1(0, 0, 0) as THREE.Texture },
+  uNearRect: { value: new THREE.Vector4(0, 0, 1 / 700, 0) },
   /** Landing target painted on the grass: x, z, radius, on. */
   uPad: { value: new THREE.Vector4(0, 0, 10, 0) },
 };
@@ -109,6 +112,16 @@ float terrainShade(vec2 xz) {
   vec2 uv = (xz - uShadeRect.xy) * uShadeRect.z + 0.5;
   vec2 m = step(vec2(0.0), uv) * step(uv, vec2(1.0));
   return mix(1.0, textureLod(uShadeMap, uv, 0.0).r, uShadeRect.w * m.x * m.y);
+}
+
+uniform sampler2D uNearShade;
+uniform vec4 uNearRect;
+/** Sunlight left between the shadows of trees and houses. Call it where derivatives are defined. */
+float nearShade(vec2 xz) {
+  vec2 q = (xz - uNearRect.xy) * uNearRect.z;
+  float edge = 1.0 - smoothstep(0.38, 0.49, max(abs(q.x), abs(q.y)));
+  // The picture is seen from above with north up, so its rows run against z.
+  return 1.0 - uNearRect.w * edge * texture(uNearShade, vec2(q.x, -q.y) + 0.5).r;
 }
 
 /** Linear up to the shoulder, then rolls off smoothly; keeps photographs looking like photographs. */

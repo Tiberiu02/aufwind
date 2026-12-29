@@ -9,7 +9,7 @@ A paragliding simulator that runs in the browser, over real terrain. *Aufwind* i
 | | |
 | --- | --- |
 | ![The signpost menu](docs/menu.jpg) | ![In front of the Eiger](docs/eiger.jpg) |
-| ![Pilot's view](docs/pilot.jpg) | ![On a phone](docs/phone.jpg) |
+| ![Pilot's view towards the Matterhorn](docs/pilot.jpg) | ![On a phone](docs/phone.jpg) |
 
 ## Where you can fly
 

@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three';
 import { clamp, hash2, lerp, smoothstep } from '../core/math';
+import { NearShade } from '../render/nearShade';
 import { solidMaterial } from '../render/objects';
 import { tint, merge, lin, type V3 } from '../render/sdf';
 import type { Quality } from '../render/stage';
@@ -15,6 +16,8 @@ import type { Terrain } from './terrain';
 
 const Z = 14;
 const SPLIT = 8; // tree chunks per tile side
+/** Crown radius as a share of the height. */
+const CROWN: Record<PlantKind, number> = { spruce: 0.2, pine: 0.25, broad: 0.4, palm: 0.28, bush: 0.75 };
 type Flora = 'alpine' | 'mixed' | 'pine' | 'tropical' | 'shrub';
 
 interface Chunk {
@@ -24,6 +27,7 @@ interface Chunk {
   meshes: { kind: PlantKind; near: THREE.Mesh; far: THREE.Mesh; count: number }[];
   /** x, y, z, height for collisions. */
   trees: Float32Array;
+  shade: THREE.Mesh | null;
   res: number;
   used: number;
 }
@@ -38,6 +42,7 @@ interface Tile {
   size: number;
   data: VectorReply | null;
   houses: THREE.InstancedMesh[];
+  shade: THREE.Mesh | null;
   houseRes: number;
   used: number;
 }
@@ -91,7 +96,9 @@ export class Scenery {
   private readonly labelTiles = new Set<string>();
   private readonly rgb: [number, number, number] = [0, 0, 0];
   private time = 0;
+  private readonly tmpN = new THREE.Vector3();
   loadedTiles = 0;
+  readonly shade: NearShade;
   /** Strips kept free of trees: the take-off run and the landing field. */
   readonly clear: { ax: number; az: number; bx: number; bz: number; r: number }[] = [];
 
@@ -109,6 +116,7 @@ export class Scenery {
       this.waits.get(e.data.id)?.(e.data);
       this.waits.delete(e.data.id);
     };
+    this.shade = q.name === 'low' ? new NearShade(420, 512) : q.name === 'medium' ? new NearShade(640, 1024) : q.name === 'high' ? new NearShade(760, 1024) : new NearShade(900, 2048);
     this.geoGable = gableRoof();
     this.geoWalls = walls();
     this.geoFlat = flatRoof();
@@ -172,7 +180,7 @@ export class Scenery {
 
   private loadTile(x: number, y: number) {
     const o = this.geo.tileOrigin(Z, x, y), key = `${x}/${y}`;
-    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size: this.geo.tileSize(Z), data: null, houses: [], houseRes: Infinity, used: this.frame };
+    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size: this.geo.tileSize(Z), data: null, houses: [], shade: null, houseRes: Infinity, used: this.frame };
     this.tiles.set(key, t);
     void this.ask(Z, x, y, false).then((r) => {
       t.state = r.ok ? 'ready' : 'failed';
@@ -240,7 +248,7 @@ export class Scenery {
     const per = COVER_N / SPLIT;
     const res = this.terrain.resolutionAt(x0 + s / 2, z0 + s / 2);
     const lists = new Map<PlantKind, number[]>();
-    const tr: number[] = [];
+    const tr: number[] = [], sa: number[] = [], sb: number[] = [];
     const step = this.flora === 'shrub' ? 7 : 8.4, n = Math.floor(s / step);
     const order: number[] = [];
     for (let k = 0; k < n * n; k++) order.push(k);
@@ -290,6 +298,9 @@ export class Scenery {
       if (!a) lists.set(kind, (a = []));
       a.push(x - x0, y - 0.3, z - z0, h, tc(r, 0.95), tc(Math.max(g, r * 1.05), 1.04), tc(b, 0.8), h1 * 255);
       tr.push(x, y, z, h);
+      const nm = this.terrain.normalAt(x, z, 5, this.tmpN);
+      sa.push(x - x0, z - z0, h, h * CROWN[kind]);
+      sb.push(-nm.x / nm.y, -nm.z / nm.y, kind === 'spruce' ? 1 : 0, wood ? 0.6 : 1);
     }
     const meshes: Chunk['meshes'] = [];
     for (const [kind, a] of lists) {
@@ -312,11 +323,13 @@ export class Scenery {
       };
       meshes.push({ kind, near: make(this.plants[kind][0]), far: make(this.plants[kind][1]), count: cnt });
     }
-    this.chunks.set(key, { key, x: x0 + s / 2, z: z0 + s / 2, meshes, trees: new Float32Array(tr), res, used: this.frame });
+    this.chunks.set(key, { key, x: x0 + s / 2, z: z0 + s / 2, meshes, trees: new Float32Array(tr), shade: sa.length ? this.shade.addTrees(sa, sb, x0, z0) : null, res, used: this.frame });
     this.nearX = 1e9;
   }
 
   private dropChunk(c: Chunk) {
+    if (c.shade) this.shade.remove(c.shade);
+    c.shade = null;
     for (const m of c.meshes) for (const x of [m.near, m.far]) {
       this.group.remove(x);
       // only the per-chunk buffers belong to this geometry
@@ -336,8 +349,10 @@ export class Scenery {
     if (d > R * 0.9 || !t.data!.houses.length) return;
     const res = this.terrain.resolutionAt(t.ox + t.size / 2, t.oz + t.size / 2);
     if (res > 9 || t.houseRes <= res * 2.1) return;
-    for (const m of t.houses) { this.group.remove(m); m.dispose(); }
+    for (const m of t.houses) { this.group.remove(m); m.geometry.dispose(); m.dispose(); }
     t.houses = [];
+    if (t.shade) this.shade.remove(t.shade);
+    const sa: number[] = [], sb: number[] = [];
     t.houseRes = res;
     const H = t.data!.houses, n = H.length / 6, rgb = this.rgb;
     const gable: number[] = [], flat: number[] = [];
@@ -394,10 +409,18 @@ export class Scenery {
     };
     build(gable, this.geoGable, true);
     build(flat, this.geoFlat, false);
+    for (let i = 0; i < n; i++) {
+      const o = i * 6, nm = this.terrain.normalAt(H[o], H[o + 1], 8, this.tmpN);
+      sa.push(H[o] - t.ox, H[o + 1] - t.oz, H[o + 2], H[o + 3]);
+      sb.push(H[o + 4], Math.max(3, H[o + 5]), -nm.x / nm.y, -nm.z / nm.y);
+    }
+    t.shade = this.shade.addHouses(sa, sb, t.ox, t.oz);
     this.nearX = 1e9;
   }
 
   private dropTile(t: Tile) {
+    if (t.shade) this.shade.remove(t.shade);
+    t.shade = null;
     for (const m of t.houses) { this.group.remove(m); m.geometry.dispose(); m.dispose(); }
     t.houses = [];
     t.data = null;
@@ -612,6 +635,7 @@ export class Scenery {
     this.houseMat.dispose();
     this.cabinMat.dispose();
     this.solid.dispose();
+    this.shade.dispose();
     this.group.removeFromParent();
   }
 }

@@ -146,6 +146,7 @@ export class World implements Ground {
     stage.sky.update(stage.camera.position.y);
     this.terrain.update(stage.camera, stage.pixels, dt > 0.03 ? 1 : 2);
     this.scenery.update(dt, stage.camera.position, focus);
+    this.scenery.shade.render(stage.renderer, dt, stage.camera.position.x, stage.camera.position.z);
     this.clouds?.update(dt, stage.camera.position);
     if (this.terrain.rootsReady) this.props.update(dt, stage.camera.position);
     if (this.grass && this.terrain.rootsReady && this.weather.ready) {

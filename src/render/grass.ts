@@ -61,7 +61,7 @@ uniform float uGliderLod;
 out vec4 fragColor;
 void main() {
   vec3 world = vRel + uCam;
-  float sun = terrainShade(world.xz) * cloudShade(world.xz);
+  float sun = terrainShade(world.xz) * cloudShade(world.xz) * nearShade(world.xz);
   if (uGliderShade > 0.0) {
     vec4 q = uGliderMat * vec4(vRel, 1.0);
     vec2 e = step(vec2(0.0), q.xy) * step(q.xy, vec2(1.0));
