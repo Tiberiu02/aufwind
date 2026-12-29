@@ -7,9 +7,9 @@ import { VectorTile, type VectorTileFeature } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { VECTOR, fill } from '../world/sources';
 
-const EXT = 4096, LEVEL = 14;
+export const EXT = 4096, LEVEL = 14;
 
-interface Shapes {
+export interface Shapes {
   wood: Path2D; grass: Path2D; farm: Path2D; sand: Path2D; rock: Path2D; town: Path2D; lake: Path2D; sea: Path2D; streams: Path2D;
   /** Road centre lines by width class. */
   roads: { width: number; casing: string; fill: string; path: Path2D }[];
@@ -37,7 +37,7 @@ function trace(f: VectorTileFeature, p: Path2D, close: boolean) {
   }
 }
 
-function shapes(x: number, y: number): Promise<Shapes | null> {
+export function shapes(x: number, y: number): Promise<Shapes | null> {
   const key = `${x}/${y}`;
   let s = cache.get(key);
   if (s) return s;

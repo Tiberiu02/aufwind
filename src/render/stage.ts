@@ -1,6 +1,7 @@
 /** Renderer, scene and picture quality, including automatic resolution to hold the frame rate. */
 import * as THREE from 'three';
 import { clamp } from '../core/math';
+import type { ForestQuality } from '../world/forest';
 import { makeDetailTexture, shared } from './shared';
 import { Sky } from './sky';
 
@@ -15,18 +16,23 @@ export interface Quality {
   /** Terrain nodes kept in memory. */
   budget: number;
   maxPixelRatio: number;
-  /** Radius for trees and houses, m, and tree count. */
+  /** Pixels a side of the relief per terrain node, and of the close-up surfaces. */
+  relief: number;
+  surface: number;
+  /** Radius for houses, m. */
   scenery: number;
-  trees: number;
+  forest: ForestQuality;
+  /** Sun shadow maps from near to far: half width in metres and pixels a side. */
+  shadows: { half: number; pixels: number }[];
   clouds: number;
   workers: number;
 }
 
 export const QUALITY: Record<QualityName, Quality> = {
-  low: { name: 'low', cells: 64, detail: 2.1, budget: 110, maxPixelRatio: 1.25, scenery: 450, trees: 2500, clouds: 0.55, workers: 2 },
-  medium: { name: 'medium', cells: 64, detail: 1.6, budget: 170, maxPixelRatio: 1.75, scenery: 700, trees: 6000, clouds: 0.8, workers: 2 },
-  high: { name: 'high', cells: 64, detail: 1.25, budget: 320, maxPixelRatio: 1.75, scenery: 1100, trees: 14000, clouds: 1, workers: 3 },
-  ultra: { name: 'ultra', cells: 128, detail: 0.95, budget: 520, maxPixelRatio: 2, scenery: 1500, trees: 26000, clouds: 1.25, workers: 4 },
+  low: { name: 'low', cells: 64, detail: 2.5, budget: 90, maxPixelRatio: 1.25, relief: 128, surface: 256, scenery: 700, clouds: 0.55, workers: 2, forest: { reach: 650, near: 26, density: 0.6, frame: 64, detail: 0.5, workers: 1 }, shadows: [{ half: 420, pixels: 1024 }] },
+  medium: { name: 'medium', cells: 64, detail: 2.0, budget: 130, maxPixelRatio: 1.75, relief: 128, surface: 512, scenery: 1200, clouds: 0.8, workers: 2, forest: { reach: 1100, near: 50, density: 0.85, frame: 96, detail: 0.7, workers: 1 }, shadows: [{ half: 90, pixels: 1024 }, { half: 700, pixels: 1536 }] },
+  high: { name: 'high', cells: 64, detail: 1.6, budget: 220, maxPixelRatio: 1.75, relief: 256, surface: 512, scenery: 2200, clouds: 1, workers: 3, forest: { reach: 1900, near: 95, density: 1, frame: 128, detail: 1, workers: 2 }, shadows: [{ half: 110, pixels: 2048 }, { half: 1000, pixels: 2048 }] },
+  ultra: { name: 'ultra', cells: 128, detail: 1.15, budget: 380, maxPixelRatio: 2, relief: 256, surface: 1024, scenery: 3200, clouds: 1.25, workers: 4, forest: { reach: 3000, near: 140, density: 1, frame: 160, detail: 1, workers: 2 }, shadows: [{ half: 130, pixels: 2048 }, { half: 1400, pixels: 4096 }] },
 };
 
 /** First guess from the device; the player can change it and the resolution adapts anyway. */

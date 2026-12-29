@@ -36,6 +36,8 @@ export interface Site {
   /** Direction of the best view, degrees; the menu starts there. */
   look?: number;
   hotspots?: (LatLon & { strength: number })[];
+  /** Share of larches near the tree line; high in the dry inner valleys. */
+  larch?: number;
   /** Trees that grow here. */
   flora: 'alpine' | 'mixed' | 'pine' | 'tropical' | 'shrub';
   cows?: boolean;
@@ -107,7 +109,7 @@ export const SITES: Site[] = [
     blurb: 'High and thin air in front of the most famous mountain there is. The Matterhorn stands ahead and to the left from your first step.',
     tip: 'At this altitude everything happens faster: you need more speed to lift off and to land. The valley wind in Zermatt can be strong in the afternoon.',
     conditions: { windDir: 300, windSpeed: 9, thermals: 0.8, base: 4200, time: 12.5, day: 205 },
-    look: 262, haze: 3.5, flora: 'alpine',
+    look: 262, haze: 3.5, larch: 0.6, flora: 'alpine',
     hotspots: [{ lat: 45.9975, lon: 7.7545, strength: 0.8 }],
     peaks: [
       { name: 'Matterhorn', lat: 45.9764, lon: 7.6586, ele: 4478 }, { name: 'Dent Blanche', lat: 46.0342, lon: 7.6119, ele: 4357 },
@@ -125,7 +127,7 @@ export const SITES: Site[] = [
     blurb: 'The motorway of the Alps. Strong thermals along the Upper Valais ridge and, just behind the launch, the Aletsch Glacier.',
     tip: 'Climb first, then follow the ridge north-east towards the Grimsel or south-west above Bettmeralp. Get high enough and you can look down on the glacier.',
     conditions: { windDir: 200, windSpeed: 10, thermals: 1.1, base: 3900, time: 13.5, day: 196 },
-    look: 205, haze: 4, flora: 'alpine', cows: true,
+    look: 205, haze: 4, larch: 0.6, flora: 'alpine', cows: true,
     hotspots: [{ lat: 46.4168, lon: 8.1048, strength: 0.95 }, { lat: 46.4270, lon: 8.1290, strength: 0.9 }],
     peaks: [
       { name: 'Eggishorn', lat: 46.4297, lon: 8.0933, ele: 2927 }, { name: 'Bettmerhorn', lat: 46.4181, lon: 8.0733, ele: 2872 },
@@ -143,7 +145,7 @@ export const SITES: Site[] = [
     blurb: 'A sunny bowl facing south-west over the Val de Bagnes, with the Grand Combin on one side and the Mont Blanc range on the other.',
     tip: 'The afternoon sun hits this side square on. Hop from spur to spur above the village before you head down to the valley floor.',
     conditions: { windDir: 235, windSpeed: 9, thermals: 0.9, base: 3500, time: 14.5, day: 200 },
-    look: 200, haze: 4.5, flora: 'alpine', cows: true,
+    look: 200, haze: 4.5, larch: 0.6, flora: 'alpine', cows: true,
     hotspots: [{ lat: 46.0945, lon: 7.2560, strength: 0.85 }],
     peaks: [
       { name: 'Grand Combin', lat: 45.9375, lon: 7.2992, ele: 4314 }, { name: 'Mont Blanc', lat: 45.8326, lon: 6.8652, ele: 4806 },
@@ -229,7 +231,7 @@ export const SITES: Site[] = [
     blurb: 'Granite needles overhead, seracs next door and the roof of Western Europe behind you. Serious mountains, unforgettable flight.',
     tip: 'Smoothest in the morning. Cross to the Brévent side, which gets the sun, if you want to climb and look back at Mont Blanc.',
     conditions: { windDir: 280, windSpeed: 7, thermals: 0.7, base: 3700, time: 12, day: 200 },
-    look: 185, haze: 3.5, flora: 'alpine',
+    look: 185, haze: 3.5, larch: 0.45, flora: 'alpine',
     hotspots: [{ lat: 45.9385, lon: 6.8500, strength: 0.85 }],
     peaks: [
       { name: 'Mont Blanc', lat: 45.8326, lon: 6.8652, ele: 4806 }, { name: 'Aiguille du Midi', lat: 45.8789, lon: 6.8875, ele: 3842 },

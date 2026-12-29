@@ -4,7 +4,8 @@
  * samples heights with exact tile-to-tile continuity, computes normals and finds water.
  */
 import { fill } from '../world/sources';
-import { paintMap } from './mapPaint';
+import { EXT, LEVEL, paintMap, shapes, type Shapes } from './mapPaint';
+import { vegetation } from './lidar';
 import type { FromWorker, GridRequest, InitMsg, NodeRequest, ToWorker } from './protocol';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -127,35 +128,35 @@ function patch(a: Float32Array, w: number, h: number) {
 
 // ------------------------------------------------------------------ node geometry
 
-async function buildHeights(m: NodeRequest) {
-  const N = cfg.cells;
+/** Heights at the corners of an N x N grid over the node, with `pad` more on every side. */
+async function sample(m: NodeRequest, N: number, pad: number) {
   // Level at which one elevation pixel is one cell: 512 px tiles, N cells per node.
   const shift = Math.log2(DEM / N);
   const want = m.z - shift;
   const fx = (m.x + 0.5) / 2 ** shift, fy = (m.y + 0.5) / 2 ** shift;
   const l = await demLevel(want, fx, fy);
   const step = 2 ** (l - want); // elevation pixels per cell, <= 1
-  const M = N + 3; // one extra ring for normals
+  const M = N + 1 + 2 * pad;
   const H = new Float32Array(M * M);
   const gx = m.x * N * step, gy = m.y * N * step; // global pixel position of the node corner
 
   if (step >= 1) {
     // Vertices sit on pixel corners: average the four pixels around each.
     const W = M + 1;
-    const p = await window(l, gx - 2, gy - 2, W, W);
+    const p = await window(l, gx - pad - 1, gy - pad - 1, W, W);
     for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) {
       const k = j * W + i;
       H[j * M + i] = (p[k] + p[k + 1] + p[k + W] + p[k + W + 1]) * 0.25;
     }
   } else {
     // Finer than the data: cubic interpolation keeps slopes smooth.
-    const x0 = Math.floor(gx - step - 0.5) - 1, y0 = Math.floor(gy - step - 0.5) - 1;
-    const W = Math.ceil((N + 2) * step) + 5;
+    const x0 = Math.floor(gx - pad * step - 0.5) - 1, y0 = Math.floor(gy - pad * step - 0.5) - 1;
+    const W = Math.ceil((N + 2 * pad) * step) + 5;
     const p = await window(l, x0, y0, W, W);
     const tmp = new Float32Array(W * M);
     const wx = new Float32Array(4);
     for (let i = 0; i < M; i++) {
-      const u = gx + (i - 1) * step - 0.5 - x0, iu = Math.floor(u);
+      const u = gx + (i - pad) * step - 0.5 - x0, iu = Math.floor(u);
       cubic(u - iu, wx);
       for (let j = 0; j < W; j++) {
         const k = j * W + iu;
@@ -163,13 +164,41 @@ async function buildHeights(m: NodeRequest) {
       }
     }
     for (let j = 0; j < M; j++) {
-      const v = gy + (j - 1) * step - 0.5 - y0, iv = Math.floor(v);
+      const v = gy + (j - pad) * step - 0.5 - y0, iv = Math.floor(v);
       cubic(v - iv, wx);
       for (let i = 0; i < M; i++) {
         H[j * M + i] = tmp[(iv - 1) * M + i] * wx[0] + tmp[iv * M + i] * wx[1] + tmp[(iv + 1) * M + i] * wx[2] + tmp[(iv + 2) * M + i] * wx[3];
       }
     }
   }
+  return { H, M, step };
+}
+
+/** Relief picture: slopes for the light, cavities for the shade in gullies, both from the full elevation data. */
+async function buildRelief(m: NodeRequest) {
+  const N = cfg.relief, pad = 12, { H, M } = await sample(m, N, pad), out = new Uint8Array(N * N * 4), cell = m.size / N;
+  // running sums give the mean height around every point
+  const S = new Float64Array((M + 1) * (M + 1));
+  for (let j = 0; j < M; j++) { let r = 0; for (let i = 0; i < M; i++) { r += H[j * M + i]; S[(j + 1) * (M + 1) + i + 1] = S[j * (M + 1) + i + 1] + r; } }
+  const mean = (i: number, j: number, r: number) => {
+    const x0 = i - r, x1 = i + r + 1, y0 = j - r, y1 = j + r + 1, W = M + 1;
+    return (S[y1 * W + x1] - S[y0 * W + x1] - S[y1 * W + x0] + S[y0 * W + x0]) / ((x1 - x0) * (y1 - y0));
+  };
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    // pixel centres lie between four corners
+    const x = i + pad, y = j + pad, k = y * M + x, a = H[k], b = H[k + 1], c = H[k + M], d = H[k + M + 1];
+    const nx = (a + c - b - d) / (2 * cell), nz = (a + b - c - d) / (2 * cell), q = 1 / Math.sqrt(nx * nx + nz * nz + 1), o = (j * N + i) * 4;
+    const h = (a + b + c + d) / 4, near = (h - mean(x, y, 2)) / (2 * cell), wide = (h - mean(x, y, 11)) / (11 * cell);
+    // a little noise hides the steps of eight bits on smooth slopes
+    out[o] = Math.round((nx * q * 0.5 + 0.5) * 254 + Math.random() - 0.5);
+    out[o + 1] = Math.round((nz * q * 0.5 + 0.5) * 254 + Math.random() - 0.5);
+    out[o + 2] = Math.max(0, Math.min(255, Math.round(128 + near * 260 + wide * 300)));
+  }
+  return out;
+}
+
+async function buildHeights(m: NodeRequest) {
+  const N = cfg.cells, { H, M, step } = await sample(m, N, 1); // one extra ring for normals
 
   const V = N + 1;
   const heights = new Float32Array(V * V);
@@ -225,7 +254,7 @@ async function buildImage(m: NodeRequest, signal: AbortSignal) {
   } else {
     any = await drawTile(g, z - 1, m.x, m.y, 0, 0, IMG, signal);
   }
-  if (!any) return { image: null, colors: null };
+  if (!any) return { canvas: null, colors: null };
   if (cfg.paint) await paintMap(g, m.z, m.x, m.y, IMG, m.size);
   if (!thumb) {
     thumb = new OffscreenCanvas(64, 64).getContext('2d', { willReadFrequently: true })!;
@@ -233,7 +262,7 @@ async function buildImage(m: NodeRequest, signal: AbortSignal) {
   }
   thumb.drawImage(cv, 0, 0, 64, 64);
   const colors = new Uint8Array(thumb.getImageData(0, 0, 64, 64).data.buffer);
-  return { image: cv.transferToImageBitmap(), colors };
+  return { canvas: cv, colors };
 }
 
 /** Draws a map tile; if it does not exist, the matching part of the closest coarser one. */
@@ -258,6 +287,149 @@ async function drawTile(g: OffscreenCanvasRenderingContext2D, z: number, x: numb
   return false;
 }
 
+// ------------------------------------------------------------------ cover and bare ground
+
+const WIDE = [1.6, 3, 4, 6.2, 8.5, 14]; // metres, in the order of the road classes in mapPaint
+
+/** Draws map shapes into the channels of one picture; `lighter` keeps the channels apart. */
+async function drawCover(m: NodeRequest, px: number): Promise<{ a: Uint8ClampedArray; b: Uint8ClampedArray } | null> {
+  if (m.z < LEVEL - 1) return null;
+  const jobs: { s: Shapes; dx: number; dy: number; size: number; metres: number }[] = [];
+  if (m.z < LEVEL) {
+    await Promise.all([0, 1, 2, 3].map(async (q) => {
+      const s = await shapes(m.x * 2 + (q & 1), m.y * 2 + (q >> 1));
+      if (s) jobs.push({ s, dx: (q & 1) * px / 2, dy: (q >> 1) * px / 2, size: px / 2, metres: m.size / 2 });
+    }));
+  } else {
+    const k = 2 ** (m.z - LEVEL), s = await shapes(Math.floor(m.x / k), Math.floor(m.y / k));
+    if (s) jobs.push({ s, dx: -(m.x % k) * px, dy: -(m.y % k) * px, size: px * k, metres: m.size * k });
+  }
+  if (!jobs.length) return null;
+  const one = new OffscreenCanvas(px, px).getContext('2d', { willReadFrequently: true })!, two = new OffscreenCanvas(px, px).getContext('2d', { willReadFrequently: true })!;
+  for (const g of [one, two]) { g.fillStyle = '#000'; g.fillRect(0, 0, px, px); g.globalCompositeOperation = 'lighter'; g.lineCap = g.lineJoin = 'round'; }
+  for (const { s, dx, dy, size, metres } of jobs) {
+    const k = size / EXT, unit = EXT / metres;
+    for (const g of [one, two]) {
+      g.save();
+      g.beginPath();
+      g.rect(Math.max(0, dx), Math.max(0, dy), Math.min(px, dx + size) - Math.max(0, dx), Math.min(px, dy + size) - Math.max(0, dy));
+      g.clip();
+      g.setTransform(k, 0, 0, k, dx, dy);
+    }
+    one.fillStyle = '#f00';
+    one.fill(s.lake, 'evenodd'); one.fill(s.sea, 'evenodd');
+    s.roads.forEach((r, i) => { one.strokeStyle = i < 2 ? '#00f' : '#0f0'; one.lineWidth = Math.max(WIDE[i], (metres / size) * 0.7) * unit; one.stroke(r.path); });
+    two.fillStyle = '#f00';
+    for (const r of s.roofs) two.fill(r, 'evenodd');
+    two.fillStyle = '#0f0'; two.fill(s.wood, 'evenodd');
+    two.fillStyle = '#00f'; two.fill(s.rock, 'evenodd');
+    one.restore(); two.restore();
+  }
+  return { a: one.getImageData(0, 0, px, px).data, b: two.getImageData(0, 0, px, px).data };
+}
+
+/** Grow a mask by one pixel. */
+function grow(a: Uint8Array, n: number) {
+  const t = a.slice();
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const o = y * n + x;
+    if (t[o]) continue;
+    if ((x && t[o - 1]) || (x < n - 1 && t[o + 1]) || (y && t[o - n]) || (y < n - 1 && t[o + n])) a[o] = 1;
+  }
+}
+
+/** Mean over a square, ignoring pixels of no weight. */
+function average(v: Float32Array, w: Float32Array, n: number, r: number) {
+  const A = new Float64Array((n + 1) * (n + 1)), B = new Float64Array((n + 1) * (n + 1)), W = n + 1, out = new Float32Array(n * n), dens = new Float32Array(n * n);
+  for (let y = 0; y < n; y++) { let p = 0, q = 0; for (let x = 0; x < n; x++) { const o = y * n + x; p += v[o] * w[o]; q += w[o]; A[(y + 1) * W + x + 1] = A[y * W + x + 1] + p; B[(y + 1) * W + x + 1] = B[y * W + x + 1] + q; } }
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const x0 = Math.max(0, x - r), x1 = Math.min(n, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(n, y + r + 1), o = y * n + x;
+    const s = A[y1 * W + x1] - A[y0 * W + x1] - A[y1 * W + x0] + A[y0 * W + x0], c = B[y1 * W + x1] - B[y0 * W + x1] - B[y1 * W + x0] + B[y0 * W + x0];
+    out[o] = c > 0.5 ? s / c : -1;
+    dens[o] = c / ((x1 - x0) * (y1 - y0));
+  }
+  return { out, dens };
+}
+
+const GROUND = 128;
+let photoSmall: OffscreenCanvasRenderingContext2D | null = null;
+
+/**
+ * Finds what is painted on the ground in the photo, trees, houses and the shadows they cast, and
+ * the colour of the ground without it. Those things stand there in three dimensions.
+ */
+function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, cov: { a: Uint8ClampedArray; b: Uint8ClampedArray } | null, veg: Uint8Array | null) {
+  const n = cfg.relief, mask = new Uint8Array(n * n * 4), ground = new Uint8Array(GROUND * GROUND * 4).fill(255), mpp = m.size / n;
+  photoSmall ??= new OffscreenCanvas(n, n).getContext('2d', { willReadFrequently: true })!;
+  photoSmall.imageSmoothingQuality = 'high';
+  photoSmall.fillStyle = '#6b7355'; photoSmall.fillRect(0, 0, n, n);
+  if (image) photoSmall.drawImage(image, 0, 0, n, n);
+  const px = photoSmall.getImageData(0, 0, n, n).data, N2 = n * n, lum = new Float32Array(N2), obj = new Uint8Array(N2);
+  for (let o = 0; o < N2; o++) lum[o] = px[o * 4] * 0.3 + px[o * 4 + 1] * 0.59 + px[o * 4 + 2] * 0.11;
+  const fine = mpp < 3.6; // in coarser pictures single things cannot be told apart
+  if (cov) for (let o = 0; o < N2; o++) { mask[o * 4] = cov.a[o * 4]; mask[o * 4 + 1] = cov.a[o * 4 + 1]; mask[o * 4 + 2] = cov.a[o * 4 + 2]; }
+  if (veg) for (let o = 0; o < N2; o++) { geo[o * 4 + 3] = veg[o]; if (veg[o] > 8) obj[o] = 1; }
+  else if (cov && fine) {
+    const one = new Float32Array(N2).fill(1), around = average(lum, one, n, Math.round(14 / mpp)).out;
+    for (let o = 0; o < N2; o++) {
+      const r = px[o * 4], g = px[o * 4 + 1], b = px[o * 4 + 2], wood = cov.b[o * 4 + 1] > 127, green = g > r * 0.99 && g > b * 1.04;
+      const tree = cfg.paint ? wood : wood ? lum[o] < 122 && (green || lum[o] < 78) : green && lum[o] < around[o] * 0.8 && lum[o] < 84;
+      if (tree) { obj[o] = 1; geo[o * 4 + 3] = 55; }
+    }
+  }
+  if (fine) {
+    if (cov) for (let o = 0; o < N2; o++) if (cov.b[o * 4] > 60) obj[o] = 1;
+    grow(obj, n);
+    if (mpp < 1.2) grow(obj, n);
+    // Shadows are much darker than the open ground around them and touch the thing that casts them.
+    const w = new Float32Array(N2);
+    for (let o = 0; o < N2; o++) w[o] = obj[o] ? 0 : 1;
+    const open = average(lum, w, n, Math.max(3, Math.round(16 / mpp))), dark = new Uint8Array(N2);
+    for (let o = 0; o < N2; o++) if (!obj[o] && open.dens[o] < 0.985 && open.out[o] > 0 && lum[o] < open.out[o] * 0.72 && !(cov && cov.a[o * 4] > 60)) dark[o] = 1;
+    for (let o = 0; o < N2; o++) if (dark[o]) obj[o] = 1;
+    grow(obj, n);
+  } else if (!veg) obj.fill(0);
+  // soft edges
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    let s = 0;
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) s += obj[Math.min(n - 1, Math.max(0, y + j)) * n + Math.min(n - 1, Math.max(0, x + i))];
+    mask[(y * n + x) * 4 + 3] = (s * 255) / 9;
+  }
+  // ---- colour of the open ground, holes filled from further and further around
+  let W = n, c = new Float32Array(N2 * 4);
+  for (let o = 0; o < N2; o++) { const w = obj[o] ? 0.0005 : 1; for (let k = 0; k < 3; k++) c[o * 4 + k] = px[o * 4 + k] * w; c[o * 4 + 3] = w; }
+  const pyr: { c: Float32Array; n: number }[] = [];
+  while (W > 1) {
+    const h = W >> 1, d = new Float32Array(h * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < h; x++) for (let k = 0; k < 4; k++) { const o = (y * 2 * W + x * 2) * 4 + k; d[(y * h + x) * 4 + k] = c[o] + c[o + 4] + c[o + W * 4] + c[o + W * 4 + 4]; }
+    c = d; W = h;
+    pyr.push({ c, n: h });
+  }
+  let up: Float32Array | null = null;
+  for (let l = pyr.length - 1; l >= 0; l--) {
+    const { c: q, n: h } = pyr[l], r = new Float32Array(h * h * 3), full = (n / h) ** 2;
+    for (let y = 0; y < h; y++) for (let x = 0; x < h; x++) {
+      const o = y * h + x, w = q[o * 4 + 3], t = Math.min(1, (w / full) * 3);
+      for (let k = 0; k < 3; k++) {
+        let below = q[o * 4 + k] / w;
+        if (up) {
+          // bilinear from the coarser level
+          const H2 = h >> 1, u = Math.max(0, Math.min(H2 - 1.001, (x - 0.5) / 2)), v = Math.max(0, Math.min(H2 - 1.001, (y - 0.5) / 2)), i = u | 0, j = v | 0, fu = u - i, fv = v - j, a = (j * H2 + i) * 3 + k, i1 = Math.min(H2 - 1, i + 1) - i, j1 = (Math.min(H2 - 1, j + 1) - j) * H2;
+          below = (up[a] * (1 - fu) + up[a + i1 * 3] * fu) * (1 - fv) + (up[a + j1 * 3] * (1 - fu) + up[a + (i1 + j1) * 3] * fu) * fv;
+        }
+        r[o * 3 + k] = below * (1 - t) + (w > 0 ? q[o * 4 + k] / w : below) * t;
+      }
+    }
+    up = r;
+    if (h === GROUND) break;
+  }
+  const src = up!, sn = Math.round(Math.sqrt(src.length / 3));
+  for (let y = 0; y < GROUND; y++) for (let x = 0; x < GROUND; x++) { const o = (((y * sn) / GROUND) | 0) * sn + (((x * sn) / GROUND) | 0); for (let k = 0; k < 3; k++) ground[(y * GROUND + x) * 4 + k] = src[o * 3 + k]; }
+  const groundColors = new Uint8Array(64 * 64 * 4);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) for (let k = 0; k < 4; k++) { const o = (y * 2 * GROUND + x * 2) * 4 + k; groundColors[(y * 64 + x) * 4 + k] = (ground[o] + ground[o + 4] + ground[o + GROUND * 4] + ground[o + GROUND * 4 + 4]) >> 2; }
+  return { mask, ground, groundColors };
+}
+
 // ------------------------------------------------------------------ messages
 
 const running = new Map<number, AbortController>();
@@ -266,10 +438,15 @@ async function node(m: NodeRequest) {
   const ac = new AbortController();
   running.set(m.id, ac);
   try {
-    const [geo, img] = await Promise.all([buildHeights(m), buildImage(m, ac.signal)]);
-    const msg: FromWorker = { type: 'node', id: m.id, ...geo, ...img };
-    const tr: Transferable[] = [geo.heights.buffer, geo.surface.buffer];
-    if (img.image) tr.push(img.image);
+    const [mesh, img, geo, cov, veg] = await Promise.all([
+      buildHeights(m), buildImage(m, ac.signal), buildRelief(m), drawCover(m, cfg.relief).catch(() => null),
+      cfg.lidar && m.z >= 15 ? vegetation(m.z, m.x, m.y, cfg.relief, ac.signal).catch(() => null) : Promise.resolve(null),
+    ]);
+    const { mask, ground, groundColors } = strip(m, img.canvas, geo, cov, veg);
+    const image = img.canvas ? img.canvas.transferToImageBitmap() : null;
+    const msg: FromWorker = { type: 'node', id: m.id, ...mesh, image, colors: img.colors, geo, mask, ground, groundColors };
+    const tr: Transferable[] = [mesh.heights.buffer, mesh.surface.buffer, geo.buffer, mask.buffer, ground.buffer, groundColors.buffer];
+    if (image) tr.push(image);
     if (img.colors) tr.push(img.colors.buffer);
     ctx.postMessage(msg, tr);
   } catch (e) {

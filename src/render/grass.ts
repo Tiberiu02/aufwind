@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import { clamp, hash2, smoothstep } from '../core/math';
 import type { Terrain } from '../world/terrain';
-import { sharedMaterial } from './shared';
+import { leafTexture } from '../world/flora/leaves';
+import { CUTOUT, sharedMaterial } from './shared';
 
 const VERT = /* glsl */ `
 in vec4 position;   // x, y 0..1, z, kind: 0 blade, 1 flower
@@ -61,7 +62,7 @@ uniform float uGliderLod;
 out vec4 fragColor;
 void main() {
   vec3 world = vRel + uCam;
-  float sun = terrainShade(world.xz) * cloudShade(world.xz) * nearShade(world.xz);
+  float sun = terrainShade(world.xz) * cloudShade(world.xz) * sunShadow(vRel, vec3(0.0, 1.0, 0.0));
   if (uGliderShade > 0.0) {
     vec4 q = uGliderMat * vec4(vRel, 1.0);
     vec2 e = step(vec2(0.0), q.xy) * step(q.xy, vec2(1.0));
@@ -97,54 +98,133 @@ function tuft(blades: number): THREE.InstancedBufferGeometry {
   return g;
 }
 
-export class Grass {
+// ---------------------------------------------------------------------- tufts further out
+
+const CARD_VERT = /* glsl */ `
+in vec3 position;   // x, y 0..1, z of two crossed cards
+in vec2 uv;
+in vec4 aP;
+in vec4 aT;
+uniform mat4 modelViewMatrix;
+uniform vec4 uSpan; // fade in from x to y, out from z to w
+uniform vec3 uGrade;
+uniform vec3 uBreeze;
+out vec2 vUv;
+out vec3 vC;
+out vec3 vRel;
+out vec3 vExt;
+out vec3 vIns;
+out float vY;
+vec3 grade(vec3 c) {
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float hi = max(c.r, max(c.g, c.b)), sat = (hi - min(c.r, min(c.g, c.b))) / max(hi, 1e-3);
+  c = max(vec3(0.0), mix(vec3(l), c, mix(uGrade.x, 0.8, smoothstep(0.45, 0.95, sat))));
+  return pow(c * uGrade.z, vec3(uGrade.y));
+}
+void main() {
+  gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  vec3 root = (modelViewMatrix * vec4(aP.xyz, 1.0)).xyz * mat3(viewMatrix);
+  float d = length(root), size = aP.w * smoothstep(uSpan.x, uSpan.y, d) * (1.0 - smoothstep(uSpan.z, uSpan.w, d));
+  if (size < 0.02) return;
+  float r1 = aT.a, s = sin(r1 * 6.283), c = cos(r1 * 6.283), r2 = fract(r1 * 37.31);
+  vec3 p = vec3(position.x * size * 2.3, position.y * size, position.z * size * 2.3);
+  p.xz = mat2(c, s, -s, c) * p.xz;
+  float gust = sin(uTime * 1.7 + dot(root.xz + uCam.xz, vec2(0.21, 0.17))) * 0.5 + 0.5;
+  p.xz += uBreeze.xy * position.y * position.y * size * (0.25 + 0.6 * gust);
+  vec3 rel = root + p;
+  float q = floor(r2 * 4.0);
+  vUv = (vec2(mod(q, 2.0), floor(q * 0.5)) + vec2(uv.x, 1.0 - uv.y)) * 0.5;
+  vC = grade(pow(aT.rgb, vec3(2.2))) * (0.85 + 0.3 * fract(r1 * 91.7));
+  vY = position.y;
+  vRel = rel;
+  gl_Position = project(rel);
+  aerial(rel, vExt, vIns);
+}
+`;
+const CARD_FRAG = /* glsl */ `
+in vec2 vUv;
+in vec3 vC;
+in vec3 vRel;
+in vec3 vExt;
+in vec3 vIns;
+in float vY;
+uniform sampler2D uLeaf;
+out vec4 fragColor;
+void main() {
+  vec4 t = texture(uLeaf, vUv);
+  float a = clamp((t.a - 0.5) / max(fwidth(t.a), 1e-3) + 0.5, 0.0, 1.0);
+  if (a < 0.03) discard;
+  vec3 world = vRel + uCam, v = normalize(vRel);
+  float sun = terrainShade(world.xz) * cloudShade(world.xz) * sunShadow(vRel, vec3(0.0, 1.0, 0.0));
+  float through = pow(max(dot(v, uSunDir), 0.0), 3.0) * 0.6;
+  // the texture brings light and dark, the place brings the colour
+  float l = dot(t.rgb, vec3(0.3, 0.6, 0.1)) * 9.0;
+  vec3 c = vC * mix(0.62, 1.32, clamp(l, 0.0, 1.4) * 0.72) * (uSunLight * (0.22 + 0.78 * max(uSunDir.y, 0.0) + through) * sun * mix(0.6, 1.0, vY) + uAmbient * mix(0.55, 1.0, vY));
+  fragColor = vec4(finish(c * vExt + vIns), a);
+}
+`;
+
+function cards(): THREE.InstancedBufferGeometry {
+  const p: number[] = [], t: number[] = [], idx: number[] = [];
+  for (let k = 0; k < 2; k++) {
+    const a = k * 1.5708 + 0.2, c = Math.cos(a) * 0.5, s = Math.sin(a) * 0.5, o = k * 4;
+    p.push(-c, 0, -s, c, 0, s, -c, 1, -s, c, 1, s);
+    t.push(0, 0, 1, 0, 0, 1, 1, 1);
+    idx.push(o, o + 1, o + 2, o + 2, o + 1, o + 3);
+  }
+  const g = new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p), 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(t), 2));
+  g.setIndex(idx);
+  return g;
+}
+
+interface RingSpec { n: number; cell: number; ceiling: number; height: (h: number) => number; geometry: THREE.InstancedBufferGeometry; material: THREE.RawShaderMaterial }
+
+/** Plants on a grid that wraps around the camera, so moving only refreshes the edge. */
+class Ring {
   readonly mesh: THREE.Mesh;
-  private readonly geo: THREE.InstancedBufferGeometry;
-  private readonly mat: THREE.RawShaderMaterial;
   private readonly aP: Float32Array;
   private readonly aT: Uint8Array;
   private readonly at: Int32Array;
-  private readonly n: number;
-  private readonly cell: number;
   private stale = 0;
+  private full = false;
   private readonly rgb: [number, number, number] = [0, 0, 0];
 
-  constructor(private readonly terrain: Terrain, grade: [number, number, number], quality: 'low' | 'medium' | 'high' | 'ultra', private readonly mown: { x: number; z: number }, flowers: number) {
-    const [n, cell, blades] = quality === 'low' ? [46, 0.48, 8] : quality === 'medium' ? [70, 0.42, 10] : quality === 'high' ? [90, 0.38, 12] : [120, 0.36, 13];
-    this.n = n; this.cell = cell;
-    this.geo = tuft(blades);
-    this.aP = new Float32Array(n * n * 4);
-    this.aT = new Uint8Array(n * n * 4);
-    this.at = new Int32Array(n * n * 2).fill(2 ** 30);
-    this.geo.setAttribute('aP', new THREE.InstancedBufferAttribute(this.aP, 4).setUsage(THREE.DynamicDrawUsage));
-    this.geo.setAttribute('aT', new THREE.InstancedBufferAttribute(this.aT, 4, true).setUsage(THREE.DynamicDrawUsage));
-    this.geo.instanceCount = n * n;
-    this.mat = sharedMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, uniforms: { uReach: { value: (n * cell) / 2 }, uGrade: { value: new THREE.Vector3(...grade) }, uBreeze: { value: new THREE.Vector3(0, 0, flowers) } } });
-    this.mesh = new THREE.Mesh(this.geo, this.mat);
+  constructor(private readonly s: RingSpec, private readonly terrain: Terrain, private readonly mown: { x: number; z: number }) {
+    const n2 = s.n * s.n, g = s.geometry;
+    this.aP = new Float32Array(n2 * 4);
+    this.aT = new Uint8Array(n2 * 4);
+    this.at = new Int32Array(n2 * 2).fill(2 ** 30);
+    g.setAttribute('aP', new THREE.InstancedBufferAttribute(this.aP, 4).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('aT', new THREE.InstancedBufferAttribute(this.aT, 4, true).setUsage(THREE.DynamicDrawUsage));
+    g.instanceCount = n2;
+    this.mesh = new THREE.Mesh(g, s.material);
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;
   }
 
-  /** @param wind horizontal wind near the ground, m/s */
-  update(dt: number, cam: THREE.Vector3, wind: { x: number; z: number }) {
-    const { terrain: T, n, cell, at, aP, aT, rgb } = this;
-    const up = cam.y - T.heightAt(cam.x, cam.z);
-    this.mesh.visible = up < 26 && T.resolutionAt(cam.x, cam.z) < 1.6;
+  update(dt: number, cam: THREE.Vector3, up: number, res: number) {
+    const { terrain: T, at, aP, aT, rgb } = this, { n, cell, ceiling, height } = this.s;
+    this.mesh.visible = up < ceiling && res < 2.4;
     if (!this.mesh.visible) return;
     const m = this.mesh.position;
     if (Math.hypot(m.x - cam.x, m.z - cam.z) > 300) {
       m.set(Math.round(cam.x), Math.round(cam.y), Math.round(cam.z));
       at.fill(2 ** 30);
+      aP.fill(0);
+      this.full = false;
     }
     // Finer terrain may arrive under grass that is already there.
     this.stale += dt;
-    const row = Math.floor(this.stale * 60) % n;
+    const row = Math.floor(this.stale * (this.full ? 60 : 240)) % n;
     const ci = Math.floor(cam.x / cell), cj = Math.floor(cam.z / cell), half = n >> 1;
-    let changed = false;
-    for (let b = 0; b < n; b++) for (let a = 0; a < n; a++) {
+    let left = 2600, changed = false;
+    for (let b = 0; b < n && left > 0; b++) for (let a = 0; a < n; a++) {
       // the grid cell with these remainders that is closest to the camera
       const i = ci - half + ((((a - ci + half) % n) + n) % n), j = cj - half + ((((b - cj + half) % n) + n) % n), k = b * n + a;
       if (at[k * 2] === i && at[k * 2 + 1] === j && b !== row) continue;
+      if (left-- <= 0) break;
       at[k * 2] = i; at[k * 2 + 1] = j;
       changed = true;
       const h1 = hash2(i, j, 1), h2 = hash2(i, j, 2), h3 = hash2(i, j, 3);
@@ -153,21 +233,57 @@ export class Grass {
       if (T.colorAt(x, z, rgb)) {
         const [r, g, bl] = rgb, l = 0.3 * r + 0.59 * g + 0.11 * bl;
         // Meadow is greener than it is blue; roads, rock, snow, water and sand are not.
-        const green = smoothstep(1.04, 1.2, g / Math.max(1, bl)) * smoothstep(0.9, 0.99, g / Math.max(1, r)) * smoothstep(34, 52, l) * (1 - smoothstep(175, 205, l));
+        const green = smoothstep(1.04, 1.2, g / Math.max(1, bl)) * smoothstep(0.86, 0.97, g / Math.max(1, r)) * smoothstep(34, 52, l) * (1 - smoothstep(175, 205, l));
         const short = smoothstep(60, 130, Math.hypot(x - this.mown.x, z - this.mown.z));
         size = green > 0.2 ? clamp(green, 0, 1) * (0.11 + (0.12 + 0.3 * h3 * h3) * short) : 0;
+        if (size) size = height(size);
         aT[o] = r; aT[o + 1] = g; aT[o + 2] = bl;
       }
       aT[o + 3] = Math.floor(hash2(i, j, 4) * 255);
-      aP[o] = x - m.x; aP[o + 1] = T.heightAt(x, z) - m.y - 0.015; aP[o + 2] = z - m.z; aP[o + 3] = size;
+      aP[o] = x - m.x; aP[o + 1] = T.heightAt(x, z) - m.y - 0.02 - cell * 0.02; aP[o + 2] = z - m.z; aP[o + 3] = size;
     }
-    if (changed) this.geo.attributes.aP.needsUpdate = this.geo.attributes.aT.needsUpdate = true;
-    const u = this.mat.uniforms.uBreeze.value as THREE.Vector3, s = Math.hypot(wind.x, wind.z), f = Math.min(0.75, s * 0.12) / Math.max(0.1, s);
+    if (left > 0) this.full = true;
+    if (changed) this.mesh.geometry.attributes.aP.needsUpdate = this.mesh.geometry.attributes.aT.needsUpdate = true;
+  }
+
+  dispose() {
+    this.s.geometry.dispose();
+    this.s.material.dispose();
+  }
+}
+
+export class Grass {
+  readonly group = new THREE.Group();
+  private readonly rings: Ring[] = [];
+  private readonly breeze = { value: new THREE.Vector3() };
+  private readonly leaf: THREE.Texture | null = null;
+
+  constructor(private readonly terrain: Terrain, grade: [number, number, number], quality: 'low' | 'medium' | 'high' | 'ultra', mown: { x: number; z: number }, flowers: number) {
+    const [n, cell, blades] = quality === 'low' ? [46, 0.48, 8] : quality === 'medium' ? [70, 0.42, 10] : quality === 'high' ? [96, 0.38, 13] : [124, 0.36, 14];
+    const uGrade = { value: new THREE.Vector3(...grade) }, reach = (n * cell) / 2;
+    this.breeze.value.z = flowers;
+    this.rings.push(new Ring({ n, cell, ceiling: 26, height: (h) => h, geometry: tuft(blades), material: sharedMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, uniforms: { uReach: { value: reach }, uGrade, uBreeze: this.breeze } }) }, terrain, mown));
+    const outer: [number, number, number, number][] = quality === 'low' ? [] : quality === 'medium' ? [[92, 1.0, 40, 0.18]] : quality === 'high' ? [[150, 1.0, 60, 0.18], [120, 3.4, 110, 0.4]] : [[190, 1.0, 75, 0.18], [150, 3.4, 130, 0.4]];
+    if (outer.length) this.leaf = leafTexture('grass');
+    let from = reach * 0.6;
+    for (const [on, oc, ceiling, extra] of outer) {
+      const to = (on * oc) / 2, uSpan = { value: new THREE.Vector4(from * 0.8, from * 1.25, to * 0.72, to * 0.98) };
+      this.rings.push(new Ring({ n: on, cell: oc, ceiling, height: (h) => h * 0.75 + extra, geometry: cards(), material: sharedMaterial({ vertexShader: CARD_VERT, fragmentShader: CARD_FRAG, side: THREE.DoubleSide, alphaToCoverage: true, ...CUTOUT, uniforms: { uLeaf: { value: this.leaf }, uSpan, uGrade, uBreeze: this.breeze } }) }, terrain, mown));
+      from = to * 0.8;
+    }
+    for (const r of this.rings) this.group.add(r.mesh);
+  }
+
+  /** @param wind horizontal wind near the ground, m/s */
+  update(dt: number, cam: THREE.Vector3, wind: { x: number; z: number }) {
+    const up = cam.y - this.terrain.heightAt(cam.x, cam.z), res = this.terrain.resolutionAt(cam.x, cam.z);
+    for (const r of this.rings) r.update(dt, cam, up, res);
+    const u = this.breeze.value, s = Math.hypot(wind.x, wind.z), f = Math.min(0.75, s * 0.12) / Math.max(0.1, s);
     u.x = wind.x * f; u.y = wind.z * f;
   }
 
   dispose() {
-    this.geo.dispose();
-    this.mat.dispose();
+    for (const r of this.rings) r.dispose();
+    this.leaf?.dispose();
   }
 }

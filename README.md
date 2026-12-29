@@ -39,7 +39,7 @@ A gamepad works too: the triggers are the brakes. "First flight lesson" explains
 
 - **The glider.** Lift, drag and moment are computed for 14 strips along the canopy, 200 times per second. Each strip has its own airspeed, angle of attack and internal pressure, so stalls, spins, spirals, asymmetric collapses and surges come out of the physics and are not scripted. Five wings are matched to typical data-sheet numbers, from a school glider to a mini wing. "Real air" off softens the turbulence, keeps the wing open and helps you stay in the core of a thermal.
 - **The air.** The wind is solved over the actual terrain with a potential-flow model, so there is lift in front of ridges, sink and rotor behind them, and stronger wind over crests. On top come valley and slope winds that follow the sun, and thermals that start where sunny, dry, steep ground really is, lean with the wind and build the clouds you see. The other pilots and the birds use the same air: where they climb, you can climb.
-- **The place.** Elevation, aerial photos, houses, forests and cableways are streamed while you fly, with more detail the closer you get. In Switzerland that is elevation from laser scans and aerial photos sharp enough to see footpaths. Where only satellite pictures exist, roads, roofs and woods are painted on from map data.
+- **The place.** Elevation, houses, forests and cableways are streamed while you fly, with more detail the closer you get. In Switzerland every tree stands where the national laser scan found one, at its measured height, as a conifer or a broadleaf according to the forest inventory. Elsewhere trees are found in the aerial photo. The ground is built from real surfaces (turf, forest floor, stones, layered rock, snow, sand) lit by the sun; the aerial photo only gives them their colour and shows through in the distance.
 - **The light.** Sky, haze and sunlight come from an atmosphere model for the date, time and position of the sun.
 
 It is a game. It cannot teach you to fly: for that, find a certified school.
@@ -75,6 +75,7 @@ The code is under the [MIT licence](LICENSE). The map data belongs to others and
 | Aerial photos, Japan | [GSI](https://maps.gsi.go.jp/development/ichiran.html) tiles |
 | Aerial photos, United States | [USGS](https://basemap.nationalmap.gov) The National Map |
 | Satellite images elsewhere | [Sentinel-2 cloudless 2020](https://s2maps.eu) by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2020), CC BY-NC-SA 4.0 |
+| Trees in Switzerland: laser-measured heights and forest mix | © BAFU, [Swiss National Forest Inventory](https://opendata.swiss/en/dataset/vegetationshohenmodell-lidar-lfi1) |
 | Elevation | © [Mapterhorn](https://mapterhorn.com/attribution) and its sources |
 | Buildings, forests, cableways, names | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, served by [OpenFreeMap](https://openfreemap.org) |
 

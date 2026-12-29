@@ -3,11 +3,13 @@ import * as THREE from 'three';
 import { DEG, hashString } from '../core/math';
 import { Clouds } from '../render/clouds';
 import { shared } from '../render/shared';
+import { SunShadows } from '../render/shadows';
 import type { Stage } from '../render/stage';
 import { Weather, groundHeat, type Conditions } from '../sim/weather';
 import { sunDirection } from '../world/atmosphere';
 import { GeoFrame } from '../world/geo';
 import { IMAGERY } from '../world/sources';
+import { Forest } from '../world/forest';
 import { Scenery } from '../world/scenery';
 import { Terrain } from '../world/terrain';
 import { Grass } from '../render/grass';
@@ -21,6 +23,10 @@ export class World implements Ground {
   readonly geo: GeoFrame;
   readonly terrain: Terrain;
   readonly scenery: Scenery;
+  readonly forest: Forest;
+  readonly shadows: SunShadows;
+  private readonly ground = new THREE.Vector3();
+  private readonly ahead = new THREE.Vector3();
   weather: Weather;
   readonly launch: { x: number; z: number };
   readonly landing: { x: number; z: number };
@@ -48,15 +54,20 @@ export class World implements Ground {
     this.terrain = new Terrain({
       geo: this.geo, imagery: IMAGERY[site.imagery], elevationMax: site.elevationMax,
       cells: q.cells, workers: q.workers, detail: q.detail, budget: q.budget, maxAnisotropy: stage.maxAnisotropy,
+      relief: q.relief, surface: q.surface, lidar: site.swiss, trees: q.forest.reach,
     });
     stage.scene.add(this.terrain.group);
-    this.scenery = new Scenery(this.geo, this.terrain, q, site.flora, site.swiss || site.id === 'chamonix' || site.id === 'annecy');
+    this.scenery = new Scenery(this.geo, this.terrain, q, site.swiss || site.id === 'chamonix' || site.id === 'annecy');
     stage.scene.add(this.scenery.group);
     const L = this.launch, T = this.landing, hd = site.launch.heading * DEG, a = Math.atan2(L.x - T.x, L.z - T.z);
-    this.scenery.clear.push(
+    const clear = [
       { ax: L.x - Math.sin(hd) * 8, az: L.z + Math.cos(hd) * 8, bx: L.x + Math.sin(hd) * 140, bz: L.z - Math.cos(hd) * 140, r: 24 },
       { ax: T.x, az: T.z, bx: T.x + Math.sin(a) * 60, bz: T.z + Math.cos(a) * 60, r: 32 },
-    );
+    ];
+    this.shadows = new SunShadows(stage.renderer, q.shadows);
+    this.forest = new Forest(stage.renderer, this.geo, this.terrain, q.forest, site.flora, IMAGERY[site.imagery], site.swiss, site.larch ?? 0.15, this.shadows, clear);
+    this.scenery.forest = this.forest;
+    stage.scene.add(this.forest.group);
     this.applySun();
     this.weather = this.makeWeather();
     this.props = new Props(this);
@@ -64,7 +75,7 @@ export class World implements Ground {
     stage.scene.add(this.props.group, this.traffic.group);
     // Satellite pictures are too coarse to tell where grass grows, and dunes have none.
     this.grass = site.imagery === 'sentinel' || site.id === 'pilat' ? null : new Grass(this.terrain, IMAGERY[site.imagery].grade, q.name, this.landing, site.flora === 'alpine' || site.flora === 'mixed' ? 0.13 : 0.03);
-    if (this.grass) stage.scene.add(this.grass.mesh);
+    if (this.grass) stage.scene.add(this.grass.group);
   }
 
   private makeWeather() {
@@ -146,7 +157,14 @@ export class World implements Ground {
     stage.sky.update(stage.camera.position.y);
     this.terrain.update(stage.camera, stage.pixels, dt > 0.03 ? 1 : 2);
     this.scenery.update(dt, stage.camera.position, focus);
-    this.scenery.shade.render(stage.renderer, dt, stage.camera.position.x, stage.camera.position.z);
+    const eye = stage.camera.position, under = this.terrain.heightAt(eye.x, eye.z), above = Math.max(0, eye.y - under);
+    this.forest.update(eye, (x, y) => this.scenery.coverOf(x, y));
+    // Shadows matter most where the view meets the ground.
+    stage.camera.getWorldDirection(this.ahead);
+    const lead = Math.min(q0(above) * 0.55, above * 1.2), flat = Math.hypot(this.ahead.x, this.ahead.z) || 1;
+    this.ground.set(eye.x + (this.ahead.x / flat) * lead, 0, eye.z + (this.ahead.z / flat) * lead);
+    this.ground.y = this.terrain.heightAt(this.ground.x, this.ground.z);
+    this.shadows.update(dt, eye, this.ground, above);
     this.clouds?.update(dt, stage.camera.position);
     if (this.terrain.rootsReady) this.props.update(dt, stage.camera.position);
     if (this.grass && this.terrain.rootsReady && this.weather.ready) {
@@ -192,10 +210,12 @@ export class World implements Ground {
     this.disposed = true;
     this.stage.scene.remove(this.terrain.group, this.props.group, this.traffic.group);
     this.props.dispose();
-    if (this.grass) { this.stage.scene.remove(this.grass.mesh); this.grass.dispose(); }
+    if (this.grass) { this.stage.scene.remove(this.grass.group); this.grass.dispose(); }
     this.traffic.dispose();
     if (this.lift) { this.stage.scene.remove(this.lift.mesh); this.lift.dispose(); }
     this.scenery.dispose();
+    this.forest.dispose();
+    this.shadows.dispose();
     this.clouds?.dispose();
     this.terrain.dispose();
     this.weather.dispose();
@@ -205,6 +225,8 @@ export class World implements Ground {
     shared.uGliderShade.value = 0;
   }
 }
+
+const q0 = (above: number) => (above < 150 ? 60 : 900);
 
 export function defaultConditions(site: Site): Conditions {
   const c = site.conditions;

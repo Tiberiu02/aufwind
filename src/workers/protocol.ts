@@ -10,6 +10,10 @@ export interface InitMsg {
   elevationMax: number;
   /** Cells along one side of a terrain node. */
   cells: number;
+  /** Pixels along one side of the relief and cover pictures. */
+  relief: number;
+  /** Laser-measured vegetation heights exist here. */
+  lidar: boolean;
 }
 
 export interface NodeRequest {
@@ -32,8 +36,15 @@ export interface NodeResult {
   min: number;
   max: number;
   image: ImageBitmap | null;
-  /** 64x64 RGBA overview of the image for tinting trees and houses. */
+  /** 64x64 RGBA overview of the image for tinting roofs. */
   colors: Uint8Array | null;
+  /** Relief: normal x, normal z, cavity (128 = even), vegetation height in 0.2 m. */
+  geo: Uint8Array;
+  /** Water, paved, gravel path, and how much of the photo here is a painted tree, house or shadow. */
+  mask: Uint8Array;
+  /** 128x128 sRGB colour of the bare ground, with those objects removed; and a 64x64 copy. */
+  ground: Uint8Array;
+  groundColors: Uint8Array;
 }
 
 export interface CancelMsg {

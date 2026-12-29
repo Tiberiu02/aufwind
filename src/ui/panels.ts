@@ -7,7 +7,7 @@ import type { World } from '../game/world';
 import { defaultConditions } from '../game/world';
 import type { Conditions } from '../sim/weather';
 import { WINGS } from '../sim/wings';
-import { ELEVATION, IMAGERY, VECTOR } from '../world/sources';
+import { ELEVATION, FOREST, IMAGERY, VECTOR } from '../world/sources';
 import { ICON, clock, compass, duration, h, svg } from './dom';
 import { MapView, climbColor } from './map';
 
@@ -256,7 +256,7 @@ export function creditsPanel(parent: HTMLElement) {
     h('p', {}, 'Aufwind is German for rising air. Terrain, photos, houses, forests and cableways are real and load while you fly. Wind is computed over the actual terrain, and every glider flies by its own aerodynamics.'),
     h('p', {}, 'It is a game. It cannot teach you to fly: for that, find a certified school.'),
     h('h3', {}, 'Data'),
-    h('ul', {}, ...Object.values(IMAGERY).map((i) => h('li', {}, a(i.credit, i.link))), h('li', {}, a(ELEVATION.credit, ELEVATION.link)), h('li', {}, a(VECTOR.credit, VECTOR.link)), h('li', {}, a('Swiss National Map © swisstopo', 'https://www.swisstopo.admin.ch'))),
+    h('ul', {}, ...Object.values(IMAGERY).map((i) => h('li', {}, a(i.credit, i.link))), h('li', {}, a(ELEVATION.credit, ELEVATION.link)), h('li', {}, a(VECTOR.credit, VECTOR.link)), h('li', {}, a(FOREST.credit, FOREST.link)), h('li', {}, a('Swiss National Map © swisstopo', 'https://www.swisstopo.admin.ch'))),
     h('h3', {}, 'Code'),
     h('p', {}, 'Open source under the MIT licence: ', a('github.com/Tiberiu02/aufwind', 'https://github.com/Tiberiu02/aufwind'), '. Built with three.js. Typefaces: Istok Web and B612.'),
     h('button', { class: 'go', onclick: () => d.close() }, 'Close'));

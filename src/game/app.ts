@@ -415,7 +415,7 @@ export class App {
     return {
       mode: this.mode, site: w.site.id, phase: s?.phase, alt: s?.g.pos[1], agl: s?.agl, t: s?.flightTime, fps: Math.round(this.stage.fps), gpu: +this.stage.gpuAvg.toFixed(1), scale: this.stage.scale, quality: this.stage.quality.name,
       tris: this.stage.renderer.info.render.triangles, calls: this.stage.renderer.info.render.calls, nodes: w.terrain.drawn, kept: w.terrain.gpuNodes, pending: w.terrain.pending, failures: w.terrain.failures,
-      ready: w.ready, chunks: w.scenery.treeChunks, tiles: w.scenery.loadedTiles, cables: w.scenery.cableCount, time: duration(s?.flightTime ?? 0),
+      ready: w.ready, trees: w.forest.trees, tiles: w.scenery.loadedTiles, cables: w.scenery.cableCount, time: duration(s?.flightTime ?? 0),
     };
   }
 }

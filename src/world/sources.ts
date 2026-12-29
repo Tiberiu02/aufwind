@@ -60,6 +60,12 @@ export const ELEVATION = {
   link: 'https://mapterhorn.com/attribution',
 };
 
+/** Swiss sites: laser-measured vegetation heights and the share of conifers. */
+export const FOREST = {
+  credit: '© BAFU, Swiss National Forest Inventory (vegetation height, forest mix)',
+  link: 'https://opendata.swiss/en/dataset/vegetationshohenmodell-lidar-lfi1',
+};
+
 export const VECTOR = {
   tilejson: 'https://tiles.openfreemap.org/planet',
   credit: '© OpenStreetMap contributors, OpenMapTiles, OpenFreeMap',
@@ -67,7 +73,7 @@ export const VECTOR = {
 };
 
 /** Short line shown over the view; the full credits are in the About panel. */
-export const attribution = (id: ImageryId) => `© ${{ swisstopo: 'swisstopo', ign: 'IGN France', pnoa: 'IGN España', gsi: 'GSI Japan', usgs: 'USGS', sentinel: 'EOX, Copernicus Sentinel 2020' }[id]}, Mapterhorn, OpenStreetMap contributors`;
+export const attribution = (id: ImageryId) => `© ${{ swisstopo: 'swisstopo, BAFU', ign: 'IGN France', pnoa: 'IGN España', gsi: 'GSI Japan', usgs: 'USGS', sentinel: 'EOX, Copernicus Sentinel 2020' }[id]}, Mapterhorn, OpenStreetMap contributors`;
 
 export const fill = (t: string, z: number, x: number, y: number) =>
   t.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y));

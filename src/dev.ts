@@ -23,7 +23,7 @@ const scene = new THREE.Scene();
 shared.uDetail.value = makeDetailTexture();
 const geo = new GeoFrame({ lat: num('lat', 46.6863), lon: num('lon', 7.8632) });
 const src = (q.get('src') ?? 'swisstopo') as ImageryId;
-const terrain = new Terrain({ geo, imagery: IMAGERY[src], elevationMax: num('dem', 16), cells: num('cells', 128), workers: 3, detail: num('detail', 1.2), budget: 400, maxAnisotropy: renderer.capabilities.getMaxAnisotropy() });
+const terrain = new Terrain({ geo, imagery: IMAGERY[src], elevationMax: num('dem', 16), cells: num('cells', 128), workers: 3, detail: num('detail', 1.2), budget: 400, maxAnisotropy: renderer.capabilities.getMaxAnisotropy(), relief: 256, surface: 512, lidar: src === 'swisstopo', trees: 0 });
 scene.add(terrain.group);
 const sky = new Sky(renderer.capabilities.reversedDepthBuffer);
 sky.haze = num('haze', 6);

@@ -6,6 +6,7 @@
  */
 import * as THREE from 'three';
 import { clamp } from '../core/math';
+import { groundMaterials, paintGround } from '../render/ground';
 import { sharedMaterial } from '../render/shared';
 import type { GeoFrame } from './geo';
 import { ELEVATION, type ImagerySource } from './sources';
@@ -24,6 +25,14 @@ export interface TerrainOptions {
   /** Nodes kept on the GPU. */
   budget: number;
   maxAnisotropy: number;
+  /** Pixels a side of the relief and cover pictures. */
+  relief: number;
+  /** Pixels a side of the close-up surfaces. */
+  surface: number;
+  /** Laser-measured vegetation exists here. */
+  lidar: boolean;
+  /** How far trees stand in three dimensions; from there on the photo shows them. */
+  trees: number;
 }
 
 const ROOT_Z = 9;
@@ -37,6 +46,8 @@ class Node {
   data: NodeResult | null = null;
   heights: Float32Array | null = null;
   colors: Uint8Array | null = null;
+  bare: Uint8Array | null = null;
+  maps: THREE.Texture[] = [];
   min: number;
   max: number;
   kids: Node[] | null = null;
@@ -96,13 +107,23 @@ export class Terrain {
         uUv: { value: new THREE.Vector3(0, 0, 1) },
         uGrade: { value: new THREE.Vector3(...imagery.grade) },
         uTexel: { value: 1 },
-        uCells: { value: cells },
+        uGeo: { value: null },
+        uMask: { value: null },
+        uGround: { value: null },
+        uWrap: { value: new THREE.Vector2() },
+        uDepthOfMap: { value: 0 },
+        uReliefN: { value: opt.relief },
+        uTrees: { value: new THREE.Vector2(opt.trees * 0.55, opt.trees) },
+        // Surveys are flown around noon, with the sun in the south, or in the north below the equator.
+        uPhotoSun: { value: new THREE.Vector3(0.27, 0.766, geo.origin.lat < 0 ? -0.58 : 0.58) },
+        ...groundMaterials,
       },
     });
+    paintGround(opt.surface, opt.maxAnisotropy);
     for (let i = 0; i < opt.workers; i++) {
       const w = new Worker(new URL('../workers/terrain.worker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
-      const init: ToWorker = { type: 'init', imageryUrl: imagery.url, imageryMax: imagery.maxZoom, paint, elevationUrl: ELEVATION.url, elevationMax: opt.elevationMax, cells };
+      const init: ToWorker = { type: 'init', imageryUrl: imagery.url, imageryMax: imagery.maxZoom, paint, elevationUrl: ELEVATION.url, elevationMax: opt.elevationMax, cells, relief: opt.relief, lidar: opt.lidar };
       w.postMessage(init);
       this.workers.push(w);
     }
@@ -142,6 +163,7 @@ export class Terrain {
     n.min = m.min; n.max = m.max;
     n.heights = m.heights;
     n.colors = m.colors;
+    n.bare = m.groundColors;
     n.state = S.Loaded;
     this.uploads.push(n);
   }
@@ -276,6 +298,9 @@ export class Terrain {
       tex.onUpdate = () => { (d.image as ImageBitmap).close(); tex!.onUpdate = null; };
     }
     n.tex = tex;
+    const R = this.opt.relief;
+    n.maps = [picture(d.geo, R), picture(d.mask, R), picture(d.ground, 128, true)];
+    const [geo, mask, ground] = n.maps;
     const uv = new THREE.Vector3(0, 0, 1);
     let a: Node = n;
     while (!a.tex && a.parent) {
@@ -299,6 +324,11 @@ export class Terrain {
       u.uMap.value = map;
       u.uUv.value.copy(uv);
       u.uTexel.value = texel;
+      u.uGeo.value = geo;
+      u.uMask.value = mask;
+      u.uGround.value = ground;
+      u.uWrap.value.set(((n.ox % 4096) + 4096) % 4096, ((n.oz % 4096) + 4096) % 4096);
+      u.uDepthOfMap.value = n.z;
       this.material.uniformsNeedUpdate = true;
     };
     mesh.visible = false;
@@ -327,7 +357,8 @@ export class Terrain {
       n.mesh.geometry.dispose();
     }
     n.tex?.dispose();
-    n.mesh = null; n.tex = null; n.heights = null; n.colors = null; n.kids = null;
+    for (const t of n.maps) t.dispose();
+    n.mesh = null; n.tex = null; n.maps = []; n.heights = null; n.colors = null; n.bare = null; n.kids = null;
     n.state = S.New;
     this.gpu.delete(n);
   }
@@ -365,13 +396,17 @@ export class Terrain {
     return out.set(-hx / (2 * r), 1, -hz / (2 * r)).normalize();
   }
 
-  /** Average picture colour (sRGB 0..255) near a point; `null` while nothing is loaded. */
-  colorAt(x: number, z: number, out: [number, number, number]): boolean {
+  /**
+   * Average colour (sRGB 0..255) of the open ground near a point, without the trees and houses in
+   * the photo; `raw` takes the photo as it is. False while nothing is loaded.
+   */
+  colorAt(x: number, z: number, out: [number, number, number], raw = false): boolean {
     for (let n = this.find(x, z); n; n = n.parent) {
-      if (!n.colors) continue;
+      const c = raw ? n.colors : n.bare;
+      if (!c || !n.colors) continue;
       const i = clamp((((x - n.ox) / n.size) * 64) | 0, 0, 63), j = clamp((((z - n.oz) / n.size) * 64) | 0, 0, 63);
       const k = (j * 64 + i) * 4;
-      out[0] = n.colors[k]; out[1] = n.colors[k + 1]; out[2] = n.colors[k + 2];
+      out[0] = c[k]; out[1] = c[k + 1]; out[2] = c[k + 2];
       return true;
     }
     return false;
@@ -399,6 +434,17 @@ export class Terrain {
     for (const n of [...this.gpu]) this.drop(n);
     this.material.dispose();
   }
+}
+
+function picture(d: Uint8Array, n: number, srgb = false) {
+  const t = new THREE.DataTexture(d as Uint8Array<ArrayBuffer>, n, n, THREE.RGBAFormat);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 2;
+  t.needsUpdate = true;
+  return t;
 }
 
 /** Unit grid with a skirt. position = (u, skirt, v). */

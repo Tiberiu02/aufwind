@@ -12,6 +12,13 @@ const tex1 = (r: number, g: number, b: number, a = 255) => {
   return t;
 };
 
+function noDepth() {
+  const d = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
+  d.compareFunction = THREE.AlwaysCompare;
+  d.needsUpdate = true; // must exist on the card even while no shadows are drawn
+  return d;
+}
+
 export const shared = {
   uTime: { value: 0 },
   uSunDir: { value: new THREE.Vector3(0.3, 0.8, 0.5) },
@@ -35,9 +42,17 @@ export const shared = {
   uGliderMat: { value: new THREE.Matrix4().makeScale(0, 0, 0) },
   uGliderShade: { value: 0 },
   uGliderLod: { value: 0 },
-  /** Shadows of trees and houses near the camera, same layout as the maps above. */
-  uNearShade: { value: tex1(0, 0, 0) as THREE.Texture },
-  uNearRect: { value: new THREE.Vector4(0, 0, 1 / 700, 0) },
+  /** Sun shadow maps: axes of the sun's view, then per map the camera relative to its middle and 1 / half width. */
+  uSunRight: { value: new THREE.Vector3(1, 0, 0) },
+  uSunUp: { value: new THREE.Vector3(0, 0, -1) },
+  uShadowA: { value: new THREE.Vector4() },
+  uShadowB: { value: new THREE.Vector4() },
+  /** 1 / depth range of both, on, reversed depth. */
+  uShadowR: { value: new THREE.Vector4() },
+  /** Metres per texel of both, 1 / pixels of both. */
+  uShadowT: { value: new THREE.Vector4(1, 1, 1, 1) },
+  uShadow0: { value: noDepth() as THREE.Texture },
+  uShadow1: { value: noDepth() as THREE.Texture },
   /** Landing target painted on the grass: x, z, radius, on. */
   uPad: { value: new THREE.Vector4(0, 0, 10, 0) },
 };
@@ -46,6 +61,7 @@ export const GLSL_COMMON = /* glsl */ `
 precision highp float;
 precision highp int;
 precision highp sampler2D;
+precision highp sampler2DShadow;
 uniform mat4 projectionMatrix;
 uniform mat4 viewMatrix;
 uniform vec3 cameraPosition;
@@ -113,14 +129,39 @@ float terrainShade(vec2 xz) {
   return mix(1.0, textureLod(uShadeMap, uv, 0.0).r, uShadeRect.w * m.x * m.y);
 }
 
-uniform sampler2D uNearShade;
-uniform vec4 uNearRect;
-/** Sunlight left between the shadows of trees and houses. Call it where derivatives are defined. */
-float nearShade(vec2 xz) {
-  vec2 q = (xz - uNearRect.xy) * uNearRect.z;
-  float edge = 1.0 - smoothstep(0.38, 0.49, max(abs(q.x), abs(q.y)));
-  // The picture is seen from above with north up, so its rows run against z.
-  return 1.0 - uNearRect.w * edge * texture(uNearShade, vec2(q.x, -q.y) + 0.5).r;
+uniform vec3 uSunRight;
+uniform vec3 uSunUp;
+uniform vec4 uShadowA;
+uniform vec4 uShadowB;
+uniform vec4 uShadowR;
+uniform vec4 uShadowT;
+uniform sampler2DShadow uShadow0;
+uniform sampler2DShadow uShadow1;
+
+float shadowTap(sampler2DShadow m, vec2 uv, float d) {
+  return textureLod(m, vec3(uv, uShadowR.w > 0.5 ? 1.0 - d : d), 0.0);
+}
+float shadowSoft(sampler2DShadow m, vec2 uv, float d, float px) {
+  // five taps in a pentagon, each already an average of four
+  float s = shadowTap(m, uv, d) * 0.28;
+  s += (shadowTap(m, uv + px * vec2(1.27, 0.41), d) + shadowTap(m, uv + px * vec2(-0.0, 1.33), d) + shadowTap(m, uv + px * vec2(-1.27, 0.41), d)
+      + shadowTap(m, uv + px * vec2(-0.78, -1.08), d) + shadowTap(m, uv + px * vec2(0.78, -1.08), d)) * 0.144;
+  return s;
+}
+/** Sunlight left between the shadows of trees and houses, at a point given relative to the camera. */
+float sunShadow(vec3 rel, vec3 n) {
+  if (uShadowR.z < 0.5) return 1.0;
+  float slope = 1.0 - clamp(dot(n, uSunDir), 0.0, 1.0);
+  if (uShadowA.w > 0.0) {
+    vec3 p = rel + uShadowA.xyz + n * uShadowT.x * (1.0 + 2.0 * slope);
+    vec2 q = vec2(dot(p, uSunRight), dot(p, uSunUp)) * uShadowA.w;
+    if (max(abs(q.x), abs(q.y)) < 0.97) return shadowSoft(uShadow0, q * 0.5 + 0.5, 0.5 - dot(p, uSunDir) * uShadowR.x * 0.5 - 0.00006, uShadowT.z);
+  }
+  vec3 p = rel + uShadowB.xyz + n * uShadowT.y * (1.0 + 2.0 * slope);
+  vec2 q = vec2(dot(p, uSunRight), dot(p, uSunUp)) * uShadowB.w;
+  float edge = max(abs(q.x), abs(q.y));
+  if (uShadowB.w <= 0.0 || edge > 0.99) return 1.0;
+  return mix(shadowSoft(uShadow1, q * 0.5 + 0.5, 0.5 - dot(p, uSunDir) * uShadowR.y * 0.5 - 0.0001, uShadowT.w), 1.0, smoothstep(0.86, 0.99, edge));
 }
 
 /** Linear up to the shoulder, then rolls off smoothly; keeps photographs looking like photographs. */
@@ -132,6 +173,15 @@ vec3 finish(vec3 c) {
   return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
 }
 `;
+
+/**
+ * For soft, multisampled cut-outs: the fragment's alpha chooses the samples and must not reach
+ * the canvas, or the page behind it would shine through.
+ */
+export const CUTOUT = {
+  blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor,
+  blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+} as const;
 
 /** ShaderMaterial wired to the shared uniforms. */
 export function sharedMaterial(p: THREE.ShaderMaterialParameters & { uniforms?: Record<string, THREE.IUniform> }) {
