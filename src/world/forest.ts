@@ -1,6 +1,7 @@
 /** The trees around the viewer: which map tiles are planted, and how each tree is drawn. */
 import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from '../core/math';
+import { Batch, type Part } from '../render/batch';
 import type { SunShadows } from '../render/shadows';
 import { COVER_N } from '../workers/cover';
 import { FLORA_SPECIES, FOREST_SPLIT, type ForestReply, type ForestRequest } from '../workers/forest.worker';
@@ -28,11 +29,16 @@ export type FloraName = ForestRequest['flora'];
 interface Chunk {
   from: number;
   n: number;
-  geometry: THREE.InstancedBufferGeometry;
-  mesh: THREE.Mesh;
-  caster: THREE.Mesh | null;
+  /** How many of them are drawn at this distance. */
+  show: number;
+  part: Part;
+  tile: Tile;
   x: number;
   z: number;
+  /** Middle height and radius of what stands here, and the distance when last looked at. */
+  y: number;
+  r: number;
+  d: number;
 }
 
 interface Tile {
@@ -45,6 +51,8 @@ interface Tile {
   size: number;
   data: ForestReply | null;
   chunks: Chunk[];
+  /** Positions, colours and the rest on the graphics card. */
+  buffers: WebGLBuffer[];
   /** Ground resolution the trees were last set on. */
   res: number;
   used: number;
@@ -99,9 +107,59 @@ export class Forest {
       this.nearSets.push({ mesh, pos, tint, more, n: 0 });
     });
     this.flora.farMaterial.uniforms.uReach.value.set(q.reach * 0.55, q.reach);
-    this.casterMaterial = shadows ? shadows.treeMaterial(this.flora.albedo.texture, this.flora.radii) : null;
+    const B = (this.batch = new Batch(renderer, this.flora.farMaterial, 0, (b, cam) => this.paint(b, cam)));
+    this.common = B.free(() => [B.buffer(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1])), B.buffer(new Uint16Array([0, 1, 2, 2, 1, 3]), true)]);
+    this.group.add(B.mesh);
+    this.caster = shadows ? new Batch(renderer, shadows.treeMaterial(this.flora.albedo.texture, this.flora.radii), 0, (b) => this.cast(b)) : null;
+    if (this.caster) shadows!.scene.add(this.caster.mesh);
   }
-  private readonly casterMaterial: THREE.Material | null;
+  private readonly batch: Batch;
+  private readonly caster: Batch | null;
+  private readonly common: WebGLBuffer[];
+  private readonly frustum = new THREE.Frustum();
+  private readonly sphere = new THREE.Sphere();
+  private readonly seen: Chunk[] = [];
+  /** Trees drawn as pictures in the last picture. */
+  drawn = 0;
+
+  /** Every patch of forest in view, nearest first. */
+  private paint(b: Batch, cam: THREE.Camera) {
+    const { gl } = b, c = cam.position, base = b.at('uBase');
+    this.frustum.setFromProjectionMatrix(this.m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    this.seen.length = 0;
+    this.drawn = 0;
+    for (const t of this.tiles.values()) for (const k of t.chunks) {
+      if (!k.show) continue;
+      this.sphere.center.set(k.x, k.y, k.z);
+      this.sphere.radius = k.r;
+      if (!this.frustum.intersectsSphere(this.sphere)) continue;
+      k.d = Math.hypot(k.x - c.x, k.z - c.z);
+      this.seen.push(k);
+    }
+    this.seen.sort((p, q) => p.d - q.d);
+    let last: Tile | null = null;
+    for (const k of this.seen) {
+      if (k.tile !== last) { last = k.tile; gl.uniform3f(base, last.ox - c.x, -c.y, last.oz - c.z); }
+      gl.bindVertexArray(k.part.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0, k.show);
+      this.drawn += k.show;
+    }
+  }
+  private readonly m4 = new THREE.Matrix4();
+
+  /** The same trees as the sun sees them. */
+  private cast(b: Batch) {
+    const { gl } = b, { x, z, reach } = this.shadows!.now, base = b.at('uBase');
+    for (const t of this.tiles.values()) {
+      if (!t.chunks.length) continue;
+      gl.uniform3f(base, t.ox, 0, t.oz);
+      for (const k of t.chunks) {
+        if (!k.show || Math.hypot(k.x - x, k.z - z) > reach + k.r) continue;
+        gl.bindVertexArray(k.part.vao);
+        gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0, k.show);
+      }
+    }
+  }
 
   private arrive(r: ForestReply) {
     const t = this.byId.get(r.id);
@@ -163,7 +221,7 @@ export class Forest {
 
   private load(x: number, y: number, big: Uint8Array) {
     const { geo, terrain } = this, o = geo.tileOrigin(Z, x, y), size = geo.tileSize(Z), key = `${x}/${y}`;
-    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size, data: null, chunks: [], res: Infinity, used: this.frame };
+    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size, data: null, chunks: [], buffers: [], res: Infinity, used: this.frame };
     this.tiles.set(key, t);
     const n = COVER_N / 4, cover = new Uint8Array(n * n), cx = (x & 3) * n, cy = (y & 3) * n;
     for (let j = 0; j < n; j++) cover.set(big.subarray((cy + j) * COVER_N + cx, (cy + j) * COVER_N + cx + n), j * n);
@@ -189,33 +247,24 @@ export class Forest {
     if (near) for (let i = 0; i < d.pos.length; i += 4) if (this.cleared(t.ox + d.pos[i], t.oz + d.pos[i + 2])) d.pos[i + 3] = 0;
     this.heights(t);
     t.state = 'planted';
-    for (let k = 0; k < S * S; k++) {
-      const from = d.start[k], n = d.start[k + 1] - from;
-      if (!n) continue;
-      const g = new THREE.InstancedBufferGeometry();
-      g.setAttribute('corner', this.flora.corner);
-      g.setIndex(this.flora.index);
-      g.setAttribute('iPos', new THREE.InstancedBufferAttribute(d.pos.subarray(from * 4, (from + n) * 4), 4));
-      g.setAttribute('iTint', new THREE.InstancedBufferAttribute(d.tint.subarray(from * 4, (from + n) * 4), 4, true));
-      g.setAttribute('iMore', new THREE.InstancedBufferAttribute(d.more.subarray(from * 4, (from + n) * 4), 4, true));
-      g.instanceCount = n;
-      const mesh = new THREE.Mesh(g, this.flora.farMaterial);
-      mesh.position.set(t.ox, 0, t.oz);
-      const x = t.ox + (((k % S) + 0.5) * t.size) / S, z = t.oz + ((((k / S) | 0) + 0.5) * t.size) / S;
-      let caster: THREE.Mesh | null = null;
-      if (this.casterMaterial) {
-        caster = new THREE.Mesh(g, this.casterMaterial);
-        caster.position.copy(mesh.position);
-        caster.frustumCulled = false;
-        caster.userData = { x, z, r: t.size / S };
-        this.shadows!.scene.add(caster);
+    const B = this.batch;
+    B.free(() => {
+      const [pos, tint, more] = (t.buffers = [B.buffer(d.pos, false, true), B.buffer(d.tint), B.buffer(d.more)]);
+      for (let k = 0; k < S * S; k++) {
+        const from = d.start[k], n = d.start[k + 1] - from;
+        if (!n) continue;
+        const part = B.part([
+          [this.common[0], { location: 0, size: 2, type: 'float' }],
+          [pos, { location: 1, size: 4, type: 'float', instanced: true, offset: from * 16 }],
+          [tint, { location: 2, size: 4, type: 'ubyte', normalized: true, instanced: true, offset: from * 4 }],
+          [more, { location: 3, size: 4, type: 'ubyte', normalized: true, instanced: true, offset: from * 4 }],
+        ], this.common[1], []);
+        const c: Chunk = { from, n, show: n, part, tile: t, x: t.ox + (((k % S) + 0.5) * t.size) / S, z: t.oz + ((((k / S) | 0) + 0.5) * t.size) / S, y: 0, r: 0, d: 0 };
+        this.bound(t, c, d.pos);
+        t.chunks.push(c);
+        this.trees += n;
       }
-      const c: Chunk = { from, n, geometry: g, mesh, caster, x, z };
-      this.bound(t, c, d.pos);
-      this.group.add(mesh);
-      t.chunks.push(c);
-      this.trees += n;
-    }
+    });
   }
 
   private heights(t: Tile) {
@@ -229,16 +278,17 @@ export class Forest {
 
   private seat(t: Tile) {
     this.heights(t);
-    for (const c of t.chunks) {
-      c.geometry.attributes.iPos.needsUpdate = true;
-      this.bound(t, c, t.data!.pos);
-    }
+    const { gl } = this.batch;
+    gl.bindBuffer(gl.ARRAY_BUFFER, t.buffers[0]);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, t.data!.pos);
+    for (const c of t.chunks) this.bound(t, c, t.data!.pos);
   }
 
   private bound(t: Tile, c: Chunk, p: Float32Array) {
     let lo = Infinity, hi = -Infinity;
     for (let i = c.from * 4; i < (c.from + c.n) * 4; i += 4) { lo = Math.min(lo, p[i + 1]); hi = Math.max(hi, p[i + 1] + p[i + 3]); }
-    c.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(c.x - t.ox, (lo + hi) / 2, c.z - t.oz), Math.hypot((t.size / FOREST_SPLIT) * 0.72, (hi - lo) / 2) + 8);
+    c.y = (lo + hi) / 2;
+    c.r = Math.hypot((t.size / FOREST_SPLIT) * 0.72, (hi - lo) / 2) + 8;
   }
 
   /** Fewer trees further out; the shader fades the same ones. */
@@ -246,8 +296,7 @@ export class Forest {
     const R = this.q.reach, half = this.geo.tileSize(Z) / FOREST_SPLIT * 0.72;
     for (const t of this.tiles.values()) for (const c of t.chunks) {
       const d = Math.max(0, Math.hypot(c.x - cam.x, c.z - cam.z) - half), keep = 1 - smoothstep(R * 0.55, R, d);
-      c.geometry.instanceCount = Math.ceil(c.n * Math.min(1, keep + 0.01));
-      c.mesh.visible = keep > 0;
+      c.show = keep > 0 ? Math.ceil(c.n * Math.min(1, keep + 0.01)) : 0;
     }
   }
 
@@ -306,14 +355,9 @@ export class Forest {
   }
 
   private drop(t: Tile) {
-    for (const c of t.chunks) {
-      this.group.remove(c.mesh);
-      if (c.caster) this.shadows!.scene.remove(c.caster);
-      c.geometry.deleteAttribute('corner');
-      c.geometry.setIndex(null);
-      c.geometry.dispose();
-      this.trees -= c.n;
-    }
+    for (const c of t.chunks) { this.batch.drop(c.part); this.trees -= c.n; }
+    for (const b of t.buffers) this.batch.gl.deleteBuffer(b);
+    t.buffers = [];
     t.chunks = [];
     t.data = null;
     this.nearDirty = true;
@@ -322,6 +366,9 @@ export class Forest {
   dispose() {
     for (const w of this.workers) w.terminate();
     for (const t of this.tiles.values()) this.drop(t);
+    for (const b of this.common) this.batch.gl.deleteBuffer(b);
+    this.batch.dispose();
+    this.caster?.dispose();
     for (const s of this.nearSets) {
       const g = s.mesh.geometry;
       for (const n of ['position', 'normal', 'uv', 'look']) g.deleteAttribute(n);

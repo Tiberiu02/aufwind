@@ -1,9 +1,9 @@
 import { WATER_GLSL } from '../render/water';
 
 export const TERRAIN_VERT = /* glsl */ `
-in vec3 position;
-in float aH;
-in vec4 aS;
+layout(location = 0) in vec3 position;
+layout(location = 1) in float aH;
+layout(location = 2) in vec4 aS;
 uniform vec4 uRel; // node corner x, z relative to the camera, size, -camera height
 uniform float uSkirt;
 out vec2 vUv;

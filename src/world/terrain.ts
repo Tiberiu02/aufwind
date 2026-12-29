@@ -6,6 +6,7 @@
  */
 import * as THREE from 'three';
 import { clamp } from '../core/math';
+import { Batch, type Part } from '../render/batch';
 import { groundMaterials, paintGround } from '../render/ground';
 import { sharedMaterial } from '../render/shared';
 import { makeWaves, water } from '../render/water';
@@ -38,6 +39,7 @@ export interface TerrainOptions {
   mirror: number;
   /** A dune: open ground is sand. */
   dune?: boolean;
+  renderer: THREE.WebGLRenderer;
 }
 
 const ROOT_Z = 9;
@@ -46,7 +48,15 @@ const enum S { New, Loading, Loaded, Ready, Failed }
 class Node {
   state: S = S.New;
   id = 0;
-  mesh: THREE.Mesh | null = null;
+  part: Part | null = null;
+  /** Its photo or that of the closest parent that has one, and which part of it. */
+  map: THREE.Texture | null = null;
+  readonly uv = [0, 0, 1];
+  /** Photo, relief, cover and bare ground on the graphics card. */
+  gl: (WebGLTexture | null)[] = [];
+  /** Distance and size on the screen when last seen. */
+  d = 0;
+  px = 0;
   tex: THREE.Texture | null = null;
   data: NodeResult | null = null;
   heights: Float32Array | null = null;
@@ -79,7 +89,12 @@ export class Terrain {
   private readonly byId = new Map<number, Node>();
   private readonly gpu = new Set<Node>();
   private readonly uploads: Node[] = [];
-  private readonly grid: { position: THREE.BufferAttribute; index: THREE.BufferAttribute };
+  private readonly grid: { position: Float32Array; index: Uint16Array; full: number; half: number };
+  private readonly batch: Batch;
+  private readonly shared: WebGLBuffer[];
+  private readonly show: Node[] = [];
+  /** Triangles drawn last, for statistics. */
+  tris = 0;
   private readonly material: THREE.RawShaderMaterial;
   private readonly frustum = new THREE.Frustum();
   private readonly box = new THREE.Box3();
@@ -126,6 +141,9 @@ export class Terrain {
         ...water,
       },
     });
+    this.batch = new Batch(opt.renderer, this.material, 0, (b, cam) => this.paint(b, cam));
+    this.shared = this.batch.free(() => [this.batch.buffer(this.grid.position), this.batch.buffer(this.grid.index, true)]);
+    this.group.add(this.batch.mesh);
     paintGround(opt.surface, opt.maxAnisotropy);
     makeWaves(opt.maxAnisotropy);
     for (let i = 0; i < opt.workers; i++) {
@@ -187,11 +205,12 @@ export class Terrain {
       this.uploads.sort((a, b) => b.priority - a.priority);
       this.upload(this.uploads.shift()!);
     }
-    for (const n of this.gpu) n.mesh!.visible = false;
+    this.show.length = 0;
     this.want.length = 0;
     this.drawn = 0;
     if (this.frame % 40 === 0) this.grow(p.x, p.z);
     for (const r of this.roots) this.visit(r, p, focal);
+    this.show.sort((a, b) => a.d - b.d); // what is in front hides the rest before it costs anything
     this.want.sort((a, b) => b.priority - a.priority);
     this.pending = this.want.length + this.inflight + this.uploads.length;
     const limit = this.workers.length * 4 + 2;
@@ -223,6 +242,7 @@ export class Terrain {
     const seen = this.frustum.intersectsBox(this.box);
     const px = ((n.size / 512) * focal) / d;
     n.priority = px * (seen ? 1 : 0.3);
+    n.d = d; n.px = px;
     if (n.state === S.New) {
       this.want.push(n);
       return false;
@@ -250,7 +270,7 @@ export class Terrain {
       }
     }
     if (seen) {
-      n.mesh!.visible = true;
+      this.show.push(n);
       this.drawn++;
     }
     return true;
@@ -284,12 +304,11 @@ export class Terrain {
       h[o] = d.heights[k];
       s[o * 4] = d.surface[k * 4]; s[o * 4 + 1] = d.surface[k * 4 + 1]; s[o * 4 + 2] = d.surface[k * 4 + 2];
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', this.grid.position);
-    g.setIndex(this.grid.index);
-    g.setAttribute('aH', new THREE.BufferAttribute(h, 1));
-    g.setAttribute('aS', new THREE.BufferAttribute(s, 4, true));
-    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
+    const B = this.batch;
+    n.part = B.free(() => {
+      const ha = B.buffer(h), sa = B.buffer(s);
+      return B.part([[this.shared[0], { location: 0, size: 3, type: 'float' }], [ha, { location: 1, size: 1, type: 'float' }], [sa, { location: 2, size: 4, type: 'byte', normalized: true }]], this.shared[1], [ha, sa]);
+    });
 
     // Where the survey has no finer picture, borrow the parent's.
     let tex: THREE.Texture | null = null;
@@ -308,43 +327,42 @@ export class Terrain {
     n.tex = tex;
     const R = this.opt.relief;
     n.maps = [picture(d.geo, R), picture(d.mask, R), picture(d.ground, 128, true)];
-    const [geo, mask, ground] = n.maps;
-    const uv = new THREE.Vector3(0, 0, 1);
+    n.uv[0] = n.uv[1] = 0; n.uv[2] = 1;
     let a: Node = n;
     while (!a.tex && a.parent) {
-      uv.x = (uv.x + (a.x & 1)) / 2;
-      uv.y = (uv.y + (a.y & 1)) / 2;
-      uv.z /= 2;
+      n.uv[0] = (n.uv[0] + (a.x & 1)) / 2;
+      n.uv[1] = (n.uv[1] + (a.y & 1)) / 2;
+      n.uv[2] /= 2;
       a = a.parent;
     }
-    const map = a.tex;
-    const mesh = new THREE.Mesh(g, this.material);
-    mesh.frustumCulled = false;
-    mesh.matrixAutoUpdate = false;
-    mesh.position.set(n.ox + n.size / 2, (n.min + n.max) / 2, n.oz + n.size / 2);
-    mesh.updateMatrix();
-    const cell = n.size / N;
-    const u = this.material.uniforms;
-    const texel = (n.size / 512) * (1 / uv.z);
-    mesh.onBeforeRender = (_r, _s, cam) => {
-      u.uRel.value.set(n.ox - cam.position.x, n.oz - cam.position.z, n.size, -cam.position.y);
-      u.uSkirt.value = cell * 2 + (n.max - n.min) * 0.06;
-      u.uMap.value = map;
-      u.uUv.value.copy(uv);
-      u.uTexel.value = texel;
-      u.uGeo.value = geo;
-      u.uMask.value = mask;
-      u.uGround.value = ground;
-      u.uWrap.value.set(((n.ox % 4096) + 4096) % 4096, ((n.oz % 4096) + 4096) % 4096);
-      u.uDepthOfMap.value = n.z;
-      this.material.uniformsNeedUpdate = true;
-    };
-    mesh.visible = false;
-    n.mesh = mesh;
+    n.map = a.tex;
+    // Send the pictures now, one piece at a time, and not all at once when the piece is first drawn.
+    n.gl = [n.map, ...n.maps].map((t) => (t ? B.handle(t) : null));
     n.born = performance.now();
-    this.group.add(mesh);
     this.gpu.add(n);
     n.state = S.Ready;
+  }
+
+  /** All pieces in view, nearest first. */
+  private paint(b: Batch, cam: THREE.Camera) {
+    const { gl } = b, c = cam.position, N = this.opt.cells, { full, half } = this.grid;
+    const rel = b.at('uRel'), uv = b.at('uUv'), skirt = b.at('uSkirt'), texel = b.at('uTexel'), wrap = b.at('uWrap'), depth = b.at('uDepthOfMap');
+    const units = [b.unit('uMap'), b.unit('uGeo'), b.unit('uMask'), b.unit('uGround')], mod = (v: number) => ((v % 4096) + 4096) % 4096;
+    this.tris = 0;
+    for (const n of this.show) {
+      // Where a cell would only be a few pixels wide, every other point of the grid is enough.
+      const coarse = (n.px * 512) / N < 9.5;
+      gl.uniform4f(rel, n.ox - c.x, n.oz - c.z, n.size, -c.y);
+      gl.uniform3f(uv, n.uv[0], n.uv[1], n.uv[2]);
+      gl.uniform1f(skirt, (n.size / N) * (coarse ? 4 : 2) + (n.max - n.min) * 0.06);
+      gl.uniform1f(texel, n.size / 512 / n.uv[2]);
+      gl.uniform2f(wrap, mod(n.ox), mod(n.oz));
+      gl.uniform1f(depth, n.z);
+      for (let k = 0; k < 4; k++) { gl.activeTexture(units[k]); gl.bindTexture(gl.TEXTURE_2D, n.gl[k]); }
+      gl.bindVertexArray(n.part!.vao);
+      gl.drawElements(gl.TRIANGLES, coarse ? half : full, gl.UNSIGNED_SHORT, coarse ? full * 2 : 0);
+      this.tris += (coarse ? half : full) / 3;
+    }
   }
 
   private evict() {
@@ -358,15 +376,10 @@ export class Terrain {
   }
 
   private drop(n: Node) {
-    if (n.mesh) {
-      this.group.remove(n.mesh);
-      n.mesh.geometry.deleteAttribute('position');
-      n.mesh.geometry.setIndex(null);
-      n.mesh.geometry.dispose();
-    }
+    if (n.part) this.batch.drop(n.part);
     n.tex?.dispose();
     for (const t of n.maps) t.dispose();
-    n.mesh = null; n.tex = null; n.maps = []; n.heights = null; n.colors = null; n.bare = null; n.kids = null;
+    n.part = null; n.map = null; n.gl = []; n.tex = null; n.maps = []; n.heights = null; n.colors = null; n.bare = null; n.kids = null;
     n.state = S.New;
     this.gpu.delete(n);
   }
@@ -440,6 +453,8 @@ export class Terrain {
     this.disposed = true;
     for (const w of this.workers) w.terminate();
     for (const n of [...this.gpu]) this.drop(n);
+    for (const b of this.shared) this.opt.renderer.getContext().deleteBuffer(b);
+    this.batch.dispose();
     this.material.dispose();
   }
 }
@@ -455,7 +470,7 @@ function picture(d: Uint8Array, n: number, srgb = false) {
   return t;
 }
 
-/** Unit grid with a skirt. position = (u, skirt, v). */
+/** Unit grid with a skirt, position = (u, skirt, v), and its triangles twice: all of them, then those of every other point. */
 function makeGrid(N: number) {
   const V = N + 1;
   const pos = new Float32Array((V * V + 4 * V) * 3);
@@ -466,18 +481,22 @@ function makeGrid(N: number) {
     pos[o++] = 1;
     pos[o++] = e < 2 ? (e === 0 ? 0 : 1) : i / N;
   }
-  const idx: number[] = [];
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const a = j * V + i, b = a + 1, c = a + V, d = c + 1;
-    idx.push(a, c, b, b, c, d);
-  }
-  const base = V * V;
-  for (let e = 0; e < 4; e++) for (let i = 0; i < N; i++) {
-    const s0 = base + e * V + i, s1 = s0 + 1;
-    const t0 = e === 0 ? i : e === 1 ? N * V + i : e === 2 ? i * V : i * V + N;
-    const t1 = e < 2 ? t0 + 1 : t0 + V;
-    if (e === 0 || e === 3) idx.push(t0, t1, s0, t1, s1, s0);
-    else idx.push(t0, s0, t1, t1, s0, s1);
-  }
-  return { position: new THREE.BufferAttribute(pos, 3), index: new THREE.BufferAttribute(new Uint16Array(idx), 1) };
+  const idx: number[] = [], base = V * V;
+  const mesh = (q: number) => {
+    for (let j = 0; j < N; j += q) for (let i = 0; i < N; i += q) {
+      const a = j * V + i, b = a + q, c = a + V * q, d = c + q;
+      idx.push(a, c, b, b, c, d);
+    }
+    for (let e = 0; e < 4; e++) for (let i = 0; i < N; i += q) {
+      const s0 = base + e * V + i, s1 = s0 + q;
+      const t0 = e === 0 ? i : e === 1 ? N * V + i : e === 2 ? i * V : i * V + N;
+      const t1 = e < 2 ? t0 + q : t0 + V * q;
+      if (e === 0 || e === 3) idx.push(t0, t1, s0, t1, s1, s0);
+      else idx.push(t0, s0, t1, t1, s0, s1);
+    }
+  };
+  mesh(1);
+  const full = idx.length;
+  mesh(2);
+  return { position: pos, index: new Uint16Array(idx), full, half: idx.length - full };
 }

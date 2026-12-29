@@ -162,11 +162,11 @@ void main() {
 `;
 
 const FAR_VERT = /* glsl */ `
-in vec2 corner;
-in vec4 iPos;
-in vec4 iTint;
-in vec4 iMore;
-uniform mat4 modelViewMatrix;
+layout(location = 0) in vec2 corner;
+layout(location = 1) in vec4 iPos;
+layout(location = 2) in vec4 iTint;
+layout(location = 3) in vec4 iMore;
+uniform vec3 uBase; // corner of the map tile relative to the camera
 uniform float uRadius[8];
 uniform vec4 uNearAt; // where the close-up models were last chosen, and how far they reach
 uniform vec2 uReach;  // full density up to x, nothing beyond y
@@ -180,7 +180,7 @@ out float vSun;
 out float vUp;
 out float vRad;
 void main() {
-  vec3 root = (modelViewMatrix * vec4(iPos.xyz, 1.0)).xyz * mat3(viewMatrix);
+  vec3 root = iPos.xyz + uBase;
   float H = iPos.w, rnd = iTint.a;
   int sp = int(iMore.z * 255.0 + 0.5);
   float rad = uRadius[sp] * H * iMore.x * 2.0;
@@ -279,7 +279,7 @@ export class Flora {
     });
     this.farMaterial = sharedMaterial({
       vertexShader: FAR_VERT, fragmentShader: FAR_FRAG, side: THREE.DoubleSide, alphaToCoverage: multisampled, ...CUTOUT,
-      uniforms: { uAlb: { value: this.albedo.texture }, uNor: { value: this.normals.texture }, uRadius: { value: this.radii }, uNearAt: { value: new THREE.Vector4(0, 0, 0, 0) }, uReach: { value: new THREE.Vector2(1500, 2000) } },
+      uniforms: { uAlb: { value: this.albedo.texture }, uNor: { value: this.normals.texture }, uRadius: { value: this.radii }, uNearAt: { value: new THREE.Vector4(0, 0, 0, 0) }, uReach: { value: new THREE.Vector2(1500, 2000) }, uBase: { value: new THREE.Vector3() } },
     });
     this.corner = new THREE.BufferAttribute(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), 2);
     this.index = new THREE.BufferAttribute(new Uint16Array([0, 1, 2, 2, 1, 3]), 1);

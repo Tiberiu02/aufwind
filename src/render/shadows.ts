@@ -17,11 +17,11 @@ vec4 castAt(vec3 world) {
 `;
 
 const TREE_VERT = /* glsl */ `
-in vec2 corner;
-in vec4 iPos;
-in vec4 iTint;
-in vec4 iMore;
-uniform mat4 modelMatrix;
+layout(location = 0) in vec2 corner;
+layout(location = 1) in vec4 iPos;
+layout(location = 2) in vec4 iTint;
+layout(location = 3) in vec4 iMore;
+uniform vec3 uBase; // corner of the map tile
 uniform float uRadius[8];
 out vec3 vUv;
 ${CAST}
@@ -29,7 +29,7 @@ void main() {
   float H = iPos.w, rnd = iTint.a;
   int sp = int(iMore.z * 255.0 + 0.5);
   float rad = uRadius[sp] * H * iMore.x * 2.0;
-  vec3 centre = (modelMatrix * vec4(iPos.xyz, 1.0)).xyz + vec3(0.0, H * 0.5, 0.0);
+  vec3 centre = iPos.xyz + uBase + vec3(0.0, H * 0.5, 0.0);
   float el = asin(clamp(uSunDir.y, 0.0, 1.0)), row = floor(el / (PI * 0.5) * 7.0 + 0.5), er = row / 7.0 * PI * 0.5;
   float az = atan(uSunDir.x, uSunDir.z + 1e-5), col = mod(floor((az - rnd * 6.2831853) / 6.2831853 * 8.0 + 0.5), 8.0);
   float hx = rad * 1.05, hy = (H * 0.5 * cos(er) + rad * sin(er)) * 1.05;
@@ -80,6 +80,8 @@ export class SunShadows {
   private readonly sun = new THREE.Vector3();
   private readonly cam = new THREE.OrthographicCamera(); // the shaders place everything themselves
   private readonly reversed: boolean;
+  /** The map being drawn right now: its middle, and how far from it things still cast shadows into it. */
+  readonly now = { x: 0, z: 0, reach: 0 };
 
   constructor(private readonly renderer: THREE.WebGLRenderer, spec: { half: number; pixels: number }[]) {
     this.reversed = renderer.capabilities.reversedDepthBuffer;
@@ -97,7 +99,7 @@ export class SunShadows {
   /** Material for the trees of a forest, from the same pictures that are drawn. */
   treeMaterial(albedo: THREE.Texture, radii: Float32Array) {
     this.tree?.dispose();
-    this.tree = sharedMaterial({ vertexShader: TREE_VERT, fragmentShader: TREE_FRAG, side: THREE.DoubleSide, uniforms: { uAlb: { value: albedo }, uRadius: { value: radii }, uCastAt: this.uAt, uCastSize: this.uSize } });
+    this.tree = sharedMaterial({ vertexShader: TREE_VERT, fragmentShader: TREE_FRAG, side: THREE.DoubleSide, uniforms: { uAlb: { value: albedo }, uRadius: { value: radii }, uCastAt: this.uAt, uCastSize: this.uSize, uBase: { value: new THREE.Vector3() } } });
     return this.tree;
   }
 
@@ -134,6 +136,7 @@ export class SunShadows {
       this.uSize.value.set(1 / c.half, 1 / c.range, this.reversed ? 1 : 0, 0);
       const old = r.getRenderTarget(), auto = r.autoClear;
       const reach = c.half * 1.5;
+      this.now.x = c.at.x; this.now.z = c.at.z; this.now.reach = reach + 200 / Math.max(0.2, s.y);
       for (const o of this.scene.children) { const m = o.userData as { x?: number; z?: number; r?: number }; o.visible = m.x === undefined || Math.hypot(m.x - c.at.x, m.z! - c.at.z) < reach + m.r! + 400 / Math.max(0.2, s.y) * 0.5; }
       r.setRenderTarget(c.target);
       r.autoClear = true;
