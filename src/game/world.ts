@@ -37,6 +37,7 @@ export class World implements Ground {
   private shadeTex: THREE.DataTexture | null = null;
   private weatherReady: Promise<void> | null = null;
   private disposed = false;
+  private followTimer = 3;
   private readonly rgb: [number, number, number] = [0, 0, 0];
 
   constructor(readonly stage: Stage, readonly site: Site, public cond: Conditions) {
@@ -97,29 +98,41 @@ export class World implements Ground {
   }
 
   startWeather(): Promise<void> {
-    this.weatherReady ??= this.weather.init().then(async () => {
-      if (this.disposed) return;
-      const w = this.weather;
-      const f = w.coarseField!;
-      this.clouds?.dispose();
-      this.clouds = null;
-      if (this.cond.clouds) {
-        this.clouds = new Clouds(w, { x: (this.launch.x + this.landing.x) / 2, z: (this.launch.z + this.landing.z) / 2 }, this.cond.base, this.stage.quality.clouds, hashString(this.site.id), (x, z) => this.terrain.heightAt(x, z));
-        this.stage.scene.add(this.clouds.mesh);
-      }
-      const shade = await w.shade([...this.sun]);
-      if (this.disposed || w !== this.weather) return;
-      this.shadeTex?.dispose();
-      const t = new THREE.DataTexture(shade, f.n, f.n, THREE.RedFormat, THREE.UnsignedByteType);
-      t.magFilter = t.minFilter = THREE.LinearFilter;
-      t.unpackAlignment = 1;
-      t.needsUpdate = true;
-      this.shadeTex = t;
-      const ext = f.n * f.cell;
-      shared.uShadeMap.value = t;
-      shared.uShadeRect.value.set(f.ox + ext / 2 - f.cell / 2, f.oz + ext / 2 - f.cell / 2, 1 / ext, 1);
-    });
+    this.weatherReady ??= this.weather.init().then(() => this.dress({ x: (this.launch.x + this.landing.x) / 2, z: (this.launch.z + this.landing.z) / 2 }));
     return this.weatherReady;
+  }
+
+  /** Clouds and terrain shadows for the weather grid around `centre`. */
+  private async dress(centre: { x: number; z: number }) {
+    if (this.disposed) return;
+    const w = this.weather, f = w.coarseField!;
+    this.clouds?.dispose();
+    this.clouds = null;
+    if (this.cond.clouds) {
+      this.clouds = new Clouds(w, centre, this.cond.base, this.stage.quality.clouds, hashString(this.site.id), (x, z) => this.terrain.heightAt(x, z));
+      this.stage.scene.add(this.clouds.mesh);
+    }
+    const shade = await w.shade([...this.sun]);
+    if (this.disposed || w !== this.weather || f !== w.coarseField) return;
+    this.shadeTex?.dispose();
+    const t = new THREE.DataTexture(shade, f.n, f.n, THREE.RedFormat, THREE.UnsignedByteType);
+    t.magFilter = t.minFilter = THREE.LinearFilter;
+    t.unpackAlignment = 1;
+    t.needsUpdate = true;
+    this.shadeTex = t;
+    const ext = f.n * f.cell;
+    shared.uShadeMap.value = t;
+    shared.uShadeRect.value.set(f.ox + ext / 2 - f.cell / 2, f.oz + ext / 2 - f.cell / 2, 1 / ext, 1);
+  }
+
+  /** On long flights the weather comes along. */
+  private async follow(p: { x: number; z: number }) {
+    const w = this.weather, f = w.coarseField;
+    if (!w.ready || !f) return;
+    const cx = f.ox + (f.n * f.cell) / 2, cz = f.oz + (f.n * f.cell) / 2;
+    if (Math.hypot(p.x - cx, p.z - cz) < 6500) return;
+    const at = { x: p.x, z: p.z };
+    if ((await w.recentre(at.x, at.z)) && w === this.weather) await this.dress(at);
   }
 
   /** The base terrain and its weather are in place. */
@@ -148,6 +161,8 @@ export class World implements Ground {
       this.lift.update(dt, this.weather, focus);
     } else if (this.lift) this.lift.mesh.visible = false;
     if (!this.weatherReady && this.terrain.rootsReady) void this.startWeather();
+    this.followTimer -= dt;
+    if (player && this.followTimer <= 0) { this.followTimer = 3; void this.follow(player); }
   }
 
   // ------------------------------------------------------------------ Ground

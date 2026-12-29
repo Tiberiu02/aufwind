@@ -68,6 +68,7 @@ export class Terrain {
   private readonly frustum = new THREE.Frustum();
   private readonly box = new THREE.Box3();
   private readonly want: Node[] = [];
+  private started = false;
   private nextId = 1;
   private inflight = 0;
   private frame = 0;
@@ -159,6 +160,7 @@ export class Terrain {
     for (const n of this.gpu) n.mesh!.visible = false;
     this.want.length = 0;
     this.drawn = 0;
+    if (this.frame % 40 === 0) this.grow(p.x, p.z);
     for (const r of this.roots) this.visit(r, p, focal);
     this.want.sort((a, b) => b.priority - a.priority);
     this.pending = this.want.length + this.inflight + this.uploads.length;
@@ -168,6 +170,16 @@ export class Terrain {
       this.request(n);
     }
     if (this.frame % 30 === 0) this.evict();
+  }
+
+  /** The world has no edge: new roots are added when the camera gets within 24 km of a missing one. */
+  private grow(x: number, z: number) {
+    const { geo } = this.opt, c = geo.tileAt(ROOT_Z, x, z), s = geo.tileSize(ROOT_Z);
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+      const tx = Math.floor(c.x) + i, ty = Math.floor(c.y) + j, o = geo.tileOrigin(ROOT_Z, tx, ty);
+      if (this.roots.some((r) => r.x === tx && r.y === ty)) continue;
+      if (Math.hypot(Math.max(o.x - x, 0, x - o.x - s), Math.max(o.z - z, 0, z - o.z - s)) < 24000) this.roots.push(new Node(ROOT_Z, tx, ty, null, geo));
+    }
   }
 
   private visit(n: Node, p: THREE.Vector3, focal: number) {
@@ -371,8 +383,10 @@ export class Terrain {
     return n ? n.size / 512 : Infinity;
   }
 
+  /** The first pieces of terrain have arrived; stays true from then on. */
   get rootsReady() {
-    return this.roots.every((r) => r.state === S.Ready || r.state === S.Failed);
+    this.started ||= this.roots.every((r) => r.state === S.Ready || r.state === S.Failed);
+    return this.started;
   }
 
   get gpuNodes() {

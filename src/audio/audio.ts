@@ -115,7 +115,7 @@ export class Sound {
     this.t += dt;
     const now = c.currentTime;
     const set = (p: AudioParam, v: number, tc = 0.08) => p.setTargetAtTime(v, now, tc);
-    set(this.master.gain, this.muted ? 0 : this.volume, 0.1);
+    set(this.master.gain, this.muted ? 0 : this.volume * 1.7, 0.1);
 
     const v = s.airspeed, gust = 1 + s.rough * 0.22 * (Math.sin(this.t * 2.3) + Math.sin(this.t * 5.1 + 1));
     const w = Math.pow(clamp(v / 11, 0, 3), 1.9) * gust;

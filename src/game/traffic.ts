@@ -39,9 +39,11 @@ export class Traffic {
   private readonly p = new THREE.Vector3();
   private readonly R: () => number;
   private started = false;
+  private home: { x: number; z: number };
 
   constructor(private readonly world: World, pilots: number, birds: number) {
     this.R = rng(world.site.id.length * 7919 + 17);
+    this.home = world.launch;
     const tint4 = (n: number, f: (i: number) => [number, number, number, number]) => {
       const a = new Float32Array(n * 4);
       for (let i = 0; i < n; i++) a.set(f(i), i * 4);
@@ -75,7 +77,7 @@ export class Traffic {
 
   /** Put a flier somewhere sensible, out of sight of `cam` if it is given. */
   private place(f: Flier, cam?: THREE.Vector3) {
-    const { world, R } = this, L = world.launch, w = world.weather;
+    const { world, R } = this, L = this.home, w = world.weather;
     const list = this.usable().filter((t) => Math.hypot(t.x - L.x, t.z - L.z) < 9000 && (!cam || Math.hypot(t.x - cam.x, t.z - cam.z) > 1300));
     list.sort((a, b) => Math.hypot(a.x - L.x, a.z - L.z) - Math.hypot(b.x - L.x, b.z - L.z));
     const t = list[Math.floor(R() ** 1.6 * Math.min(list.length, 14))];
@@ -116,6 +118,8 @@ export class Traffic {
     if (!w.ready || !world.terrain.rootsReady) return;
     if (!this.started) { this.started = true; for (const f of this.fliers) this.place(f); }
     dt = Math.min(dt, 0.1);
+    // On a long flight the others are where the player is, not back at launch.
+    if (player && Math.hypot(player.x - this.home.x, player.z - this.home.z) > 6000) this.home = { x: player.x, z: player.z };
     let nw = 0, nb = 0;
     for (const f of this.fliers) {
       f.think -= dt;
@@ -140,7 +144,7 @@ export class Traffic {
           const dx = player.x - f.x, dz = player.z - f.z, d = Math.hypot(dx, dz);
           if (d < 55 && Math.abs(player.y - f.y) < 25) { const rel = wrapPi(Math.atan2(dx, -dz) - f.heading); if (Math.abs(rel) < 1.9) { f.dodge = 0.5; f.dodgeBank = rel > 0 ? -0.55 : 0.55; } }
         }
-        if (f.y - world.heightAt(f.x, f.z) < 14) this.place(f, cam);
+        if (f.y - world.heightAt(f.x, f.z) < 14 || Math.hypot(f.x - this.home.x, f.z - this.home.z) > 16000) this.place(f, cam);
       }
       let want: number;
       if (f.dodge > 0) { f.dodge -= dt; want = f.dodgeBank; }

@@ -88,7 +88,7 @@ export class Scenery {
   private readonly cableKeys = new Set<string>();
   private readonly cableGroup = new THREE.Group();
   private cabins: THREE.InstancedMesh | null = null;
-  private labelTiles = 0;
+  private readonly labelTiles = new Set<string>();
   private readonly rgb: [number, number, number] = [0, 0, 0];
   private time = 0;
   loadedTiles = 0;
@@ -124,21 +124,22 @@ export class Scenery {
     });
   }
 
-  /** Names of far peaks and towns around the site. */
+  /** Names of far peaks and towns, from the four overview tiles around a point. */
   private loadLabels(x: number, z: number) {
-    if (this.labelTiles) return;
-    const c = this.geo.tileAt(10, x, z), jobs: [number, number][] = [];
-    const cx = Math.floor(c.x - 0.5), cy = Math.floor(c.y - 0.5);
-    for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) jobs.push([cx + i, cy + j]);
-    this.labelTiles = jobs.length;
-    for (const [tx, ty] of jobs) void this.ask(10, tx, ty, true).then((r) => this.labels.push(...r.labels));
+    const c = this.geo.tileAt(10, x, z), cx = Math.floor(c.x - 0.5), cy = Math.floor(c.y - 0.5);
+    for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) {
+      const k = `${cx + i}/${cy + j}`;
+      if (this.labelTiles.has(k)) continue;
+      this.labelTiles.add(k);
+      void this.ask(10, cx + i, cy + j, true).then((r) => this.labels.push(...r.labels));
+    }
   }
 
   update(dt: number, cam: THREE.Vector3, focus: { x: number; y: number; z: number }) {
     this.frame++;
     this.time += dt;
     if (!this.url) return;
-    this.loadLabels(focus.x, focus.z);
+    if (this.frame % 60 === 1 || !this.labelTiles.size) this.loadLabels(focus.x, focus.z);
     const size = this.geo.tileSize(Z);
     if (this.frame % 12 === 1) {
       // ---- which map tiles are needed

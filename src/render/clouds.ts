@@ -100,7 +100,7 @@ export class Clouds {
 
   constructor(private weather: Weather, centre: { x: number; z: number }, base: number, amount: number, seed: number, private readonly groundY: (x: number, z: number) => number) {
     this.centre = centre;
-    const R = rng(seed + 77);
+    let R = rng(seed + 77);
     const make = (thermal: number, x: number, y: number, z: number, w: number, h: number, n: number, life: number) => {
       const p = new Float32Array(n * 6);
       for (let k = 0; k < n; k++) {
@@ -114,14 +114,19 @@ export class Clouds {
     const near = Math.round(26 * amount), far = Math.max(6, Math.round(9 * amount));
     weather.thermals.forEach((t, i) => {
       if (this.clouds.length > 90 * amount) return;
+      R = rng(t.seed + 77); // the same thermal always wears the same cloud
       const c = weather.cloudPos(t);
       make(i, c.x, t.top, c.z, 190 + 85 * t.strength * (0.8 + 0.5 * R()), 110 + 62 * t.strength * (0.7 + 0.6 * R()), near, t.cloud);
     });
-    // Fair-weather clouds all the way to the horizon.
-    const sparse = weather.thermals.length ? 60 : 34;
-    for (let k = 0; k < sparse * amount; k++) {
-      const a = R() * Math.PI * 2, d = (weather.thermals.length ? 14000 : 5000) + Math.pow(R(), 0.7) * 40000;
-      make(-1, centre.x + Math.cos(a) * d, base + (R() - 0.4) * 250, centre.z + Math.sin(a) * d, 320 + R() * 620, 160 + R() * 330, far, 0.55 + 0.45 * R());
+    // Fair-weather clouds all the way to the horizon, tied to places so that they stay put when the grid moves.
+    const cell = 8400, inner = weather.thermals.length ? 13500 : 3000, share = (weather.thermals.length ? 0.55 : 0.34) * amount;
+    const ci = Math.round(centre.x / cell), cj = Math.round(centre.z / cell);
+    for (let j = -7; j <= 7; j++) for (let i = -7; i <= 7; i++) {
+      R = rng(((ci + i) * 7919 + (cj + j) * 104729 + seed) >>> 0);
+      if (R() > share) continue;
+      const x = (ci + i + R() - 0.5) * cell, z = (cj + j + R() - 0.5) * cell, d = Math.hypot(x - centre.x, z - centre.z);
+      if (d < inner || d > 56000) continue;
+      make(-1, x, base + (R() - 0.4) * 250, z, 320 + R() * 620, 160 + R() * 330, far, 0.55 + 0.45 * R());
     }
     const total = this.clouds.reduce((s, c) => s + c.puffs.length / 6, 0);
     this.geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));

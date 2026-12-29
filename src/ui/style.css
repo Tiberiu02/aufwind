@@ -215,6 +215,9 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
 @media (max-width: 1320px) {
   .minimap { bottom: calc(118px + var(--safe-b)); }
 }
+@media (max-width: 1160px) {
+  .notice { top: calc(76px + var(--safe-t)); }
+}
 @media (max-width: 1020px) {
   .f.wide { display: none; }
   .sheet { width: 350px; }

@@ -26,7 +26,6 @@ export interface Conditions {
 }
 
 export interface Thermal {
-  id: number;
   x: number;
   z: number;
   /** Ground height at the source. */
@@ -206,6 +205,31 @@ export class Weather {
     this.ready = true;
   }
 
+  private moving = false;
+  /**
+   * Move the big grid after a long flight. Thermals that are already there stay as they are, new
+   * ones appear in the part that was not covered before. Resolves to true once it has happened.
+   */
+  async recentre(x: number, z: number): Promise<boolean> {
+    if (this.moving || !this.ready) return false;
+    this.moving = true;
+    try {
+      const c = await this.loadField(100, 256, x, z);
+      const r = await this.solve(c.heights, c.n, c.cell, true);
+      c.fields = r.fields;
+      this.coarse = c;
+      this.maps = r.maps;
+      this.placeThermals(this.thermals.filter((t) => c.inside(t.x, t.z, 600)));
+      this.tickThermals(0);
+      this.nearTimer = 0;
+      return true;
+    } catch {
+      return false;
+    } finally {
+      this.moving = false;
+    }
+  }
+
   get coarseField() {
     return this.coarse;
   }
@@ -228,11 +252,11 @@ export class Weather {
     }
   }
 
-  private placeThermals() {
+  private placeThermals(keep: Thermal[] = []) {
     const c = this.coarse!, n = c.n, s = this.s, k = this.cond.thermals;
     this.thermals = [];
     if (k <= 0.01) return;
-    const R = rng(s.seed), h = c.heights, cell = c.cell;
+    const R = rng(s.seed + (keep.length ? Math.round(c.ox + c.oz * 3) : 0)), h = c.heights, cell = c.cell;
     const pot = new Float32Array(n * n);
     const rgb: [number, number, number] = [0, 0, 0];
     const tp = Math.max(2, Math.round(550 / cell));
@@ -249,27 +273,32 @@ export class Weather {
       if (h[o] > this.cond.base - 250) cover *= 0.15;
       pot[o] = Math.pow(sun, 1.3) * cover * (0.55 + 0.75 * tpi + 0.35 * Math.min(1, Math.hypot(gx, gz)));
     }
+    const suppress = (x: number, z: number, metres: number) => {
+      const r = metres / cell, ci = (x - c.ox) / cell, cj = (z - c.oz) / cell;
+      for (let j = Math.max(0, Math.floor(cj - r)); j < Math.min(n, cj + r); j++) for (let i = Math.max(0, Math.floor(ci - r)); i < Math.min(n, ci + r); i++) {
+        const d = Math.hypot(i - ci, j - cj) / r;
+        if (d < 1) pot[j * n + i] *= d * d * d * 0.6;
+      }
+    };
+    let first = 0;
+    if (keep.length) for (const v of pot) first = Math.max(first, v);
+    for (const t of keep) { this.thermals.push(t); suppress(t.x, t.z, 1250); }
     const push = (x: number, z: number, q: number, hot: boolean) => {
       const ground = c.height(x, z);
       if (ground !== ground) return;
       const depth = Math.max(200, this.cond.base - ground);
       const period = lerp(14, 24, R()) * 60;
       this.thermals.push({
-        id: this.thermals.length, x, z, ground,
+        x, z, ground,
         strength: k * lerp(4.3, 8, clamp01(q)) * clamp(Math.pow(depth / 1500, 0.4), 0.55, 1.25),
         radius: lerp(145, 235, R()) * clamp(Math.pow(depth / 1500, 0.35), 0.6, 1.3),
         period, duty: hot ? 0.93 : lerp(0.55, 0.78, clamp01(q)),
         offset: hot ? period * 0.3 : R() * period,
         active: 0, cloud: 0, top: this.cond.base + lerp(-60, 90, R()), seed: (R() * 1e6) | 0,
       });
-      const r = (hot ? 900 : lerp(1000, 1500, R())) / cell;
-      const ci = (x - c.ox) / cell, cj = (z - c.oz) / cell;
-      for (let j = Math.max(0, Math.floor(cj - r)); j < Math.min(n, cj + r); j++) for (let i = Math.max(0, Math.floor(ci - r)); i < Math.min(n, ci + r); i++) {
-        const d = Math.hypot(i - ci, j - cj) / r;
-        if (d < 1) pot[j * n + i] *= d * d * d * 0.6;
-      }
+      suppress(x, z, hot ? 900 : lerp(1000, 1500, R()));
     };
-    if (s.launch && !s.coastal) {
+    if (s.launch && !s.coastal && !keep.length) {
       // The house thermal: the warmest ground a little below take-off, where a pilot arrives with height to spare.
       const L = s.launch, y0 = c.height(L.x, L.z), hd = L.heading * DEG;
       let best = -1, bx = 0, bz = 0;
@@ -284,11 +313,11 @@ export class Weather {
     }
     // Mapped trigger points, except those right at take-off that nobody could reach with height to spare.
     for (const hs of s.hotspots) {
+      if (!c.inside(hs.x, hs.z)) continue;
       if (s.launch && !s.coastal && Math.hypot(s.launch.x - hs.x, s.launch.z - hs.z) < 900) continue;
       if (!this.thermals.some((t) => Math.hypot(t.x - hs.x, t.z - hs.z) < 800)) push(hs.x, hs.z, hs.strength, true);
     }
-    let first = 0;
-    for (let q = 0; q < 110; q++) {
+    for (let q = this.thermals.length; q < 112; q++) {
       let best = -1, v = 0;
       for (let o = 0; o < pot.length; o++) if (pot[o] > v) { v = pot[o]; best = o; }
       if (best < 0) break;
