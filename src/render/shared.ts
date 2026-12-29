@@ -157,11 +157,8 @@ float shadowTap(sampler2DShadow m, vec2 uv, float d) {
   return textureLod(m, vec3(uv, uShadowR.w > 0.5 ? 1.0 - d : d), 0.0);
 }
 float shadowSoft(sampler2DShadow m, vec2 uv, float d, float px) {
-  // five taps in a pentagon, each already an average of four
-  float s = shadowTap(m, uv, d) * 0.28;
-  s += (shadowTap(m, uv + px * vec2(1.27, 0.41), d) + shadowTap(m, uv + px * vec2(-0.0, 1.33), d) + shadowTap(m, uv + px * vec2(-1.27, 0.41), d)
-      + shadowTap(m, uv + px * vec2(-0.78, -1.08), d) + shadowTap(m, uv + px * vec2(0.78, -1.08), d)) * 0.144;
-  return s;
+  // four taps on a turned square, each already an average of four
+  return (shadowTap(m, uv + px * vec2(1.12, 0.42), d) + shadowTap(m, uv + px * vec2(-0.42, 1.12), d) + shadowTap(m, uv + px * vec2(-1.12, -0.42), d) + shadowTap(m, uv + px * vec2(0.42, -1.12), d)) * 0.25;
 }
 /** Sunlight left between the shadows of trees and houses, at a point given relative to the camera. */
 float sunShadow(vec3 rel, vec3 n) {

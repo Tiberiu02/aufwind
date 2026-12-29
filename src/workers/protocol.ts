@@ -14,6 +14,9 @@ export interface InitMsg {
   relief: number;
   /** Laser-measured vegetation heights exist here. */
   lidar: boolean;
+  /** Saturation, contrast and brightness for the photos, and where the sun stood when they were taken. */
+  grade: [number, number, number];
+  photoSun: [number, number, number];
 }
 
 export interface NodeRequest {
@@ -42,7 +45,7 @@ export interface NodeResult {
   geo: Uint8Array;
   /** Water, paved, gravel path, and how much of the photo here is a painted tree, house or shadow. */
   mask: Uint8Array;
-  /** 128x128 sRGB colour of the bare ground, with those objects removed; and a 64x64 copy. */
+  /** 128x128 sRGB colour of the bare ground, with those objects and the light of the photo removed; and a 64x64 copy as in the photo. */
   ground: Uint8Array;
   groundColors: Uint8Array;
 }

@@ -33,8 +33,8 @@ uniform sampler2D uMap;    // the aerial photo
 uniform sampler2D uGeo;    // normal x, normal z, cavity, vegetation height
 uniform sampler2D uMask;   // water, paved, gravel path, things painted on the ground
 uniform sampler2D uGround; // colour of the open ground without those things
-uniform sampler2DArray uMatC;
-uniform sampler2DArray uMatR;
+uniform sampler2DArray uMat; // close-up surfaces: relief x, relief z, light and dark, openness; the last one holds hummocks
+uniform float uMatN;       // their pixels a side, as a power of two
 uniform vec3 uUv;
 uniform vec3 uGrade;
 uniform vec3 uPhotoSun;
@@ -43,7 +43,7 @@ uniform float uDepthOfMap;
 uniform vec2 uWrap;
 uniform float uDune; // everything that is not green is sand
 uniform vec2 uTrees;
-uniform float uReliefN;
+uniform float uReliefN;   // pixels a side of uGeo, as a power of two
 uniform sampler2D uGliderMap;
 uniform mat4 uGliderMat;
 uniform float uGliderShade;
@@ -51,7 +51,7 @@ uniform float uGliderLod;
 uniform vec4 uPad;
 out vec4 fragColor;
 
-vec2 gDx, gDy;
+vec2 gDx, gDy; // how far the ground moves from pixel to pixel
 ${WATER_GLSL}
 float lumOf(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
@@ -62,36 +62,34 @@ vec3 grade(vec3 c) {
 }
 
 // ---- close-up surfaces, mixed by weight and height so that stones stick out of the grass
-vec3 gCol;
-vec3 gRel; // relief x, z, openness
+float gFoot; // size of a pixel on the ground, metres, as a power of two
+vec4 gMat;   // relief x, z, light and dark, openness
 float gSum;
-void layer(float id, vec2 p, float size, float w) {
-  float k = 1.0 / size;
-  vec3 q = vec3(p * k, id);
-  vec4 c = textureGrad(uMatC, q, gDx * k, gDy * k);
-  vec3 r = textureGrad(uMatR, q, gDx * k, gDy * k).xyz;
-  vec3 far = textureGrad(uMatC, vec3(q.xy * 0.125 + 0.37, id), gDx * k * 0.125, gDy * k * 0.125).rgb; // breaks the repetition
+/** @param ls size of the pattern in metres, as a power of two */
+vec4 surface(float id, vec2 p, float ls) {
+  return textureLod(uMat, vec3(p * exp2(-ls), id), gFoot + uMatN - ls);
+}
+void layer(float id, vec2 p, float ls, float w) {
+  vec4 c = surface(id, p, ls);
   float t = w * (0.22 + c.a);
   t *= t;
-  gCol += t * c.rgb * c.rgb * 4.0 * mix(vec3(1.0), far * far * 4.0, 0.5);
-  gRel += t * vec3(r.xy * 2.0 - 1.0, r.z);
+  gMat += t * vec4(c.xy * 2.0 - 1.0, c.b * c.b * 4.0, c.a);
   gSum += t;
 }
 
-// ---- rock faces, projected from the side at two sizes
-void face(vec2 p, vec2 dx, vec2 dy, float w, inout vec3 col, inout vec3 rel) {
-  vec3 a = vec3(p / 8.0, 4.0), b = vec3(p / 64.0 + 0.21, 4.0);
-  vec3 ca = textureGrad(uMatC, a, dx / 8.0, dy / 8.0).rgb, cb = textureGrad(uMatC, b, dx / 64.0, dy / 64.0).rgb;
-  vec3 ra = textureGrad(uMatR, a, dx / 8.0, dy / 8.0).xyz, rb = textureGrad(uMatR, b, dx / 64.0, dy / 64.0).xyz;
-  col += w * ca * ca * 4.0 * mix(vec3(1.0), cb * cb * 4.0, 0.8);
-  rel += w * vec3((ra.xy * 2.0 - 1.0) * 0.8 + (rb.xy * 2.0 - 1.0) * 1.15, ra.z * rb.z * 1.25);
+// ---- rock faces, projected from the side: grain close by, ribs and ledges, whole buttresses far away
+vec4 face(vec2 p, float close, float far) {
+  vec4 b = surface(4.0, p + 13.4, 6.0);
+  vec4 o = vec4((b.xy * 2.0 - 1.0) * 1.15, mix(1.0, b.b * b.b * 4.0, 0.8), b.a * 1.25);
+  if (close > 0.0) { vec4 a = surface(4.0, p, 3.0); o = vec4(o.xy + (a.xy * 2.0 - 1.0) * 0.8 * close, o.z * mix(1.0, a.b * a.b * 4.0, close), o.w * mix(0.8, a.a, close)); } else o.w *= 0.8;
+  if (far > 0.0) { vec4 c = surface(4.0, p + 150.0, 9.0); o = vec4(o.xy + (c.xy * 2.0 - 1.0) * 1.3 * far, o.z * mix(1.0, c.b * c.b * 4.0, 0.75 * far), o.w * mix(1.0, c.a * 1.25, far)); }
+  return o;
 }
 
 void main() {
   vec2 uv = uUv.xy + vUv * uUv.z;
-  vec3 raw = texture(uMap, uv).rgb;
+  vec3 raw = texture(uMap, uv).rgb, photo = grade(raw);
   vec4 g = texture(uGeo, vUv), m = texture(uMask, vUv);
-  vec3 photo = grade(raw), bare = grade(texture(uGround, vUv).rgb);
   vec3 n = vec3(g.x * 2.00787 - 1.0, 0.0, g.y * 2.00787 - 1.0);
   n.y = sqrt(max(0.02, 1.0 - dot(n.xz, n.xz)));
   float lake = m.r * step(12.5, uDepthOfMap) * smoothstep(0.90, 0.975, n.y); // water does not climb the banks
@@ -99,30 +97,34 @@ void main() {
   float dist = length(vRel);
   vec3 world = vRel + uCam;
   vec2 pos = uWrap + vUv * uRel.z;
-  gDx = dFdx(pos); gDy = dFdy(pos);
-  float upX = dFdx(vRel.y), upY = dFdy(vRel.y);
+  // The pixel's footprint: on ground seen at a low angle it is long and narrow, and something between its length and width looks best.
+  vec3 ex = dFdx(vRel), ey = dFdy(vRel);
+  float ea = max(max(dot(ex, ex), dot(ey, ey)), 1e-9), eb = length(cross(ex, ey));
+  gDx = ex.xz; gDy = ey.xz;
+  gFoot = 0.5 * log2(clamp(eb, ea * 0.09, ea));
 
   // The photo brings its own sun along: take that out before ours goes on.
   float baked = clamp(dot(n, uPhotoSun) / uPhotoSun.y, 0.35, 1.7);
   photo /= mix(1.0, baked, 0.5);
-  bare /= mix(1.0, baked, 0.35);
-
-  // Shadows in the photo are blue from the sky; the ground itself hardly ever is.
-  float dim = 1.0 - smoothstep(0.05, 0.16, lumOf(bare));
-  bare.b = mix(bare.b, min(bare.b, 0.82 * max(bare.r, bare.g)), dim);
-  photo.b = mix(photo.b, min(photo.b, 0.88 * max(photo.r, photo.g)), dim * (1.0 - lake) * (1.0 - smoothstep(0.3, 0.9, max(vWater.x, vWater.y))));
 
   // ---- painted trees, houses and shadows give way to the bare ground where the real ones stand
-  float trees = 1.0 - smoothstep(uTrees.x, uTrees.y, dist);
-  // under a closed canopy, not under single trees: the mean height over some fifteen metres
-  float wood = smoothstep(2.6, 7.5, textureLod(uGeo, vUv, clamp(log2(15.0 / uRel.z * uReliefN), 0.0, 6.0)).a * 51.0) * trees;
+  float trees = 1.0 - smoothstep(uTrees.x, uTrees.y, dist), wood = 0.0;
+  vec3 bare = photo;
+  if (trees > 0.0) {
+    float node = log2(uRel.z);
+    bare = mix(photo, textureLod(uGround, vUv, gFoot + 7.0 - node).rgb, smoothstep(0.0, 0.25, trees)); // graded in the worker
+    // under a closed canopy, not under single trees: the mean height over some fifteen metres
+    wood = smoothstep(2.6, 7.5, textureLod(uGeo, vUv, clamp(3.9 - node + uReliefN, 0.0, 6.0)).a * 51.0) * trees;
+  }
+  float L = lumOf(bare);
+  // Shadows in the photo are blue from the sky; the ground itself hardly ever is.
+  photo.b = mix(photo.b, min(photo.b, 0.88 * max(photo.r, photo.g)), (1.0 - smoothstep(0.05, 0.16, L)) * (1.0 - lake) * (1.0 - smoothstep(0.3, 0.9, max(vWater.x, vWater.y))));
   vec3 base = mix(photo, bare, m.a * trees);
-  vec3 floorCol = mix(bare * 0.42, vec3(0.052, 0.042, 0.026), 0.62);
-  base = mix(base, floorCol, wood * 0.85);
+  base = mix(base, mix(bare * 0.42, vec3(0.052, 0.042, 0.026), 0.62), wood * 0.85);
 
   // ---- what the ground is made of, from its colour, height and slope
-  float L = lumOf(bare), gb = bare.g / max(bare.b, 0.003), gr = bare.g / max(bare.r, 0.003), rb = bare.r / max(bare.b, 0.003);
-  float green = smoothstep(1.22, 1.7, gb) * smoothstep(0.66, 0.82, gr) * mix(1.0, smoothstep(0.86, 0.98, gr), smoothstep(0.2, 0.4, L));
+  float gr = bare.g / max(bare.r, 0.003), rb = bare.r / max(bare.b, 0.003);
+  float green = smoothstep(1.22, 1.7, gr * rb) * smoothstep(0.66, 0.82, gr) * mix(1.0, smoothstep(0.86, 0.98, gr), smoothstep(0.2, 0.4, L));
   float snow = smoothstep(0.40, 0.60, L) * (1.0 - smoothstep(1.05, 1.32, rb)) * smoothstep(1100.0, 1900.0, world.y);
   float sand = smoothstep(1.35, 1.65, rb) * smoothstep(0.26, 0.42, L) * (1.0 - snow) * (1.0 - green);
   sand = max(sand, uDune * (1.0 - green) * smoothstep(0.10, 0.22, L));
@@ -131,82 +133,89 @@ void main() {
 
   float close = 1.0 - smoothstep(120.0, 640.0, dist), cavity = (g.z - 0.502) * 2.0, open = 1.0;
   vec3 albedo = base;
-  if (close > 0.0 && wall < 0.97) {
-    gCol = gRel = vec3(0.0); gSum = 1e-5;
-    float rest = 1.0 - max(paved, path), w1 = wood * rest, w2 = snow * rest * (1.0 - wood), w3 = sand * rest * (1.0 - wood), w4 = green * rest * (1.0 - wood) * (1.0 - snow);
-    float w5 = max(0.0, rest - w1 - w2 - w3 - w4), tall = smoothstep(0.42, 0.60, texture(uDetail, pos / 256.0).b);
-    if (w4 * (1.0 - tall) > 0.04) layer(0.0, pos, 2.0, w4 * (1.0 - tall));
-    if (w4 * tall > 0.04) layer(1.0, pos, 4.0, w4 * tall);
-    if (w1 > 0.04) layer(2.0, pos, 4.0, w1);
-    // bare ground: loose stones on slopes and high up, yards and squares down in the valley
-    float scree = max(smoothstep(0.985, 0.94, n.y), smoothstep(1500.0, 2000.0, world.y));
-    if (w5 * scree > 0.04) layer(3.0, pos, 8.0, w5 * scree);
-    if (w5 * (1.0 - scree) > 0.04) layer(7.0, pos, 4.0, w5 * (1.0 - scree));
-    if (path > 0.04) layer(3.0, pos, 2.0, path);
-    if (w2 > 0.04) layer(5.0, pos, 8.0, w2);
-    if (w3 > 0.04) layer(6.0, pos, 4.0, w3);
-    if (paved > 0.04) layer(7.0, pos, 4.0, paved);
-    vec3 tone = mix(base, bare, 0.55 * (1.0 - wood));
-    tone = mix(tone, mix(bare, vec3(0.115, 0.115, 0.12), 0.7), paved);
-    tone = mix(tone, mix(bare, vec3(0.30, 0.27, 0.22), 0.45), path);
-    vec3 k = gRel / gSum;
-    vec3 paint = gCol / gSum;
-    paint = mix(vec3(lumOf(paint)), paint, 0.5); // the place decides the colour, the surface only its light and dark
-    albedo = mix(base, tone * paint, close);
-    n = normalize(n + vec3(k.x, 0.0, k.y) * close * 0.85);
-    open = mix(1.0, k.z, close);
-  }
   // hummocks and tufts between the size of a hand and a few metres, which no survey resolves
   float rough = (1.0 - smoothstep(60.0, 900.0, dist)) * (1.0 - max(paved, lake)) * (1.0 - wall) * (1.0 - 0.7 * snow);
-  if (rough > 0.01) {
-    vec4 t0 = texture(uDetail, pos / 32.0), tx = texture(uDetail, (pos + vec2(0.35, 0.0)) / 32.0), tz = texture(uDetail, (pos + vec2(0.0, 0.35)) / 32.0);
-    vec4 s0 = texture(uDetail, pos / 8.0), sx = texture(uDetail, (pos + vec2(0.09, 0.0)) / 8.0), sz = texture(uDetail, (pos + vec2(0.0, 0.09)) / 8.0);
-    vec2 slope = vec2(t0.b - tx.b, t0.b - tz.b) * 2.4 + vec2(s0.b - sx.b, s0.b - sz.b) * 2.0;
-    n = normalize(n + vec3(slope.x, 0.0, slope.y) * rough * (0.35 + 0.65 * green));
-    albedo *= 1.0 + rough * ((t0.b - 0.5) * 0.42 + (s0.b - 0.5) * 0.36) * (0.4 + 0.6 * green);
+  if (close > 0.0 || rough > 0.01) {
+    vec3 t0 = surface(8.0, pos, 5.0).xyz;
+    if (close > 0.0 && wall < 0.97) {
+      gMat = vec4(0.0); gSum = 1e-5;
+      float rest = 1.0 - max(paved, path), w1 = wood * rest, w2 = snow * rest * (1.0 - wood), w3 = sand * rest * (1.0 - wood), w4 = green * rest * (1.0 - wood) * (1.0 - snow);
+      float w5 = max(0.0, rest - w1 - w2 - w3 - w4), tall = smoothstep(0.42, 0.60, textureLod(uMat, vec3(pos / 256.0, 8.0), 0.0).b);
+      if (w4 * (1.0 - tall) > 0.04) layer(0.0, pos, 1.0, w4 * (1.0 - tall));
+      if (w4 * tall > 0.04) layer(1.0, pos, 2.0, w4 * tall);
+      if (w1 > 0.04) layer(2.0, pos, 2.0, w1);
+      // bare ground: loose stones on slopes and high up, yards and squares down in the valley
+      float scree = max(smoothstep(0.985, 0.94, n.y), smoothstep(1500.0, 2000.0, world.y));
+      if (w5 * scree > 0.04) layer(3.0, pos, 3.0, w5 * scree);
+      if (w5 * (1.0 - scree) > 0.04) layer(7.0, pos, 2.0, w5 * (1.0 - scree));
+      if (path > 0.04) layer(3.0, pos, 1.0, path);
+      if (w2 > 0.04) layer(5.0, pos, 3.0, w2);
+      if (w3 > 0.04) layer(6.0, pos, 2.0, w3);
+      if (paved > 0.04) layer(7.0, pos, 2.0, paved);
+      vec3 tone = mix(base, bare, 0.55 * (1.0 - wood));
+      tone = mix(tone, mix(bare, vec3(0.115, 0.115, 0.12), 0.7), paved);
+      tone = mix(tone, mix(bare, vec3(0.30, 0.27, 0.22), 0.45), path);
+      vec4 k = gMat / gSum;
+      // the place decides the colour, the surface its light and dark; what the sun reaches is a little yellower
+      vec3 paint = k.z * mix(vec3(1.0), vec3(1.10, 1.02, 0.70), clamp((k.z - 1.0) * 0.8, -0.5, 0.6) * max(green, wood));
+      paint *= 0.79 + 0.42 * t0.z; // breaks the repetition
+      albedo = mix(base, tone * paint, close);
+      n = normalize(n + vec3(k.x, 0.0, k.y) * close * 0.85);
+      open = mix(1.0, k.w, close);
+    }
+    if (rough > 0.01) {
+      vec3 s0 = surface(8.0, pos, 3.0).xyz;
+      vec2 slope = (t0.xy - 0.502) * 2.4 + (s0.xy - 0.502) * 2.0;
+      n = normalize(n + vec3(slope.x, 0.0, slope.y) * rough * (0.35 + 0.65 * green));
+      albedo *= 1.0 + rough * ((t0.z - 0.5) * 0.42 + (s0.z - 0.5) * 0.36) * (0.4 + 0.6 * green);
+    }
   }
-  if (wall > 0.01 && dist < 9000.0) {
-    vec2 side = n.xz * n.xz * abs(n.xz);
-    side /= side.x + side.y + 1e-5;
-    vec3 col = vec3(0.0), rel = vec3(0.0), nr = n;
-    if (side.x > 0.12) { vec3 r = vec3(0.0); face(vec2(pos.y, -world.y), vec2(gDx.y, -upX), vec2(gDy.y, -upY), 1.0, col, r); col *= side.x; rel += r * side.x; nr += vec3(0.0, -r.y, r.x) * side.x; }
-    if (side.y > 0.12) { vec3 c = vec3(0.0), r = vec3(0.0); face(vec2(pos.x, -world.y), vec2(gDx.x, -upX), vec2(gDy.x, -upY), 1.0, c, r); col += c * side.y; rel += r * side.y; nr += vec3(r.x, -r.y, 0.0) * side.y; }
-    float sum = step(0.12, side.x) * side.x + step(0.12, side.y) * side.y;
-    col /= sum; rel /= sum;
+  if (wall > 0.01 && dist < 14000.0) {
+    vec2 side = n.xz * n.xz;
+    side *= side * side;
+    side /= side.x + side.y + 1e-7;
+    side = max(vec2(0.0), side - 0.14);
+    side /= side.x + side.y;
+    float near = 1.0 - smoothstep(350.0, 1000.0, dist), far = smoothstep(800.0, 2200.0, dist);
+    vec4 q = vec4(0.0);
+    vec3 nr = n;
+    if (side.x > 0.0) { vec4 r = face(vec2(pos.y, -world.y), near, far); q += r * side.x; nr += vec3(0.0, -r.y, r.x) * side.x; }
+    if (side.y > 0.0) { vec4 r = face(vec2(pos.x, -world.y), near, far); q += r * side.y; nr += vec3(r.x, -r.y, 0.0) * side.y; }
     nr = normalize(nr);
-    vec3 far = grade(textureLod(uGround, vUv, 4.0).rgb);
-    float fl = lumOf(far);
-    vec3 stone = mix(vec3(fl), far, 0.45);
+    vec3 wide = textureLod(uGround, vUv, 4.0).rgb;
+    float fl = lumOf(wide);
+    vec3 stone = mix(vec3(fl), wide, 0.45);
     stone *= clamp(fl, 0.13, 0.33) / max(fl, 0.02);
-    vec3 rock = stone * col;
+    vec3 rock = stone * q.z;
     // grass and snow settle on the ledges
-    float ledge = smoothstep(0.42, 0.66, nr.y + 0.10 * (rel.z - 0.8));
+    float ledge = smoothstep(0.42, 0.66, nr.y + 0.10 * (q.w - 0.8));
     rock = mix(rock, bare * 0.85, ledge * max(green, 0.35 * smoothstep(2300.0, 1500.0, world.y)));
     rock = mix(rock, vec3(0.75, 0.79, 0.85), ledge * snow);
-    float mixIn = wall * mix(0.94, 0.4, smoothstep(700.0, 4200.0, dist));
+    float mixIn = wall * mix(0.94, 0.55, smoothstep(700.0, 4200.0, dist));
     albedo = mix(albedo, rock, mixIn);
     n = normalize(mix(n, nr, mixIn));
-    open = mix(open, clamp(rel.z, 0.25, 1.0), mixIn);
+    open = mix(open, clamp(q.w, 0.25, 1.0), mixIn);
   }
 
-  float pr = length(world.xz - uPad.xy), pw = max(fwidth(pr), 0.03);
-  if (uPad.w > 0.0 && pr < uPad.z * 1.2) {
-    float ring = smoothstep(pw, 0.0, abs(pr - uPad.z) - 0.35) + smoothstep(pw, 0.0, abs(pr - uPad.z * 0.5) - 0.22);
-    float blades = 0.8 + 0.4 * texture(uDetail, world.xz * 0.4).r;
-    albedo = mix(albedo, vec3(0.78, 0.78, 0.74) * blades, clamp(ring, 0.0, 1.0) * 0.85);
-    albedo = mix(albedo, vec3(0.86, 0.5, 0.01), smoothstep(pw, 0.0, pr - 1.0) * 0.95);
+  if (uPad.w > 0.0) {
+    float pr = length(world.xz - uPad.xy);
+    if (pr < uPad.z * 1.2) {
+      float pw = max(exp2(gFoot), 0.03);
+      float ring = smoothstep(pw, 0.0, abs(pr - uPad.z) - 0.35) + smoothstep(pw, 0.0, abs(pr - uPad.z * 0.5) - 0.22);
+      float blades = 0.8 + 0.4 * textureLod(uDetail, world.xz * 0.4, clamp(gFoot + 6.7, 0.0, 8.0)).r;
+      albedo = mix(albedo, vec3(0.78, 0.78, 0.74) * blades, clamp(ring, 0.0, 1.0) * 0.85);
+      albedo = mix(albedo, vec3(0.86, 0.5, 0.01), smoothstep(pw, 0.0, pr - 1.0) * 0.95);
+    }
   }
 
   // ---- light
-  float sunny = terrainShade(world.xz) * cloudShade(world.xz);
-  if (sunny > 0.02) sunny *= sunShadow(vRel, n);
+  float nl = max(dot(n, uSunDir), 0.0), sunny = terrainShade(world.xz) * cloudShade(world.xz);
+  if (sunny > 0.02 && nl > 0.0) sunny *= sunShadow(vRel, n);
   if (uGliderShade > 0.0) {
     vec4 q = uGliderMat * vec4(vRel, 1.0);
-    vec2 e = step(vec2(0.0), q.xy) * step(q.xy, vec2(1.0));
-    sunny *= 1.0 - uGliderShade * e.x * e.y * textureLod(uGliderMap, q.xy, uGliderLod).r;
+    if (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) sunny *= 1.0 - uGliderShade * textureLod(uGliderMap, q.xy, uGliderLod).r;
   }
   float ao = clamp(1.0 + cavity * 0.55, 0.45, 1.2) * mix(0.55, 1.0, open) * (1.0 - 0.42 * wood);
-  float nl = max(dot(n, uSunDir), 0.0);
   vec3 light = uSunLight * nl * sunny * mix(0.72, 1.0, open) + uAmbient * (0.66 + 0.40 * n.y) * ao * (1.0 + 0.25 * (1.0 - sunny)) + uSunLight * uSunDir.y * 0.045 * (1.0 - 0.6 * n.y) * ao;
   vec3 c = albedo * light;
 

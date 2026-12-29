@@ -200,6 +200,7 @@ vec4 enlarge(sampler2D t, vec2 uv) {
 }
 void main() {
   vec2 uv = vNdc * 0.5 + 0.5;
+  if (texture(uImage, uv).a < 0.001) discard; // most of the picture
   vec4 c = enlarge(uImage, uv);
   if (c.a < 0.004) discard;
   float t = min(texture(uDepthImage, uv).r, 60000.0);

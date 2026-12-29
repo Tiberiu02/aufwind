@@ -107,7 +107,7 @@ export class Forest {
       this.nearSets.push({ mesh, pos, tint, more, n: 0 });
     });
     this.flora.farMaterial.uniforms.uReach.value.set(q.reach * 0.55, q.reach);
-    const B = (this.batch = new Batch(renderer, this.flora.farMaterial, 0, (b, cam) => this.paint(b, cam)));
+    const B = (this.batch = new Batch(renderer, this.flora.farMaterial, 1, (b, cam) => this.paint(b, cam)));
     this.common = B.free(() => [B.buffer(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1])), B.buffer(new Uint16Array([0, 1, 2, 2, 1, 3]), true)]);
     this.group.add(B.mesh);
     this.caster = shadows ? new Batch(renderer, shadows.treeMaterial(this.flora.albedo.texture, this.flora.radii), 0, (b) => this.cast(b)) : null;

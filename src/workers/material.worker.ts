@@ -8,12 +8,12 @@
 import { clamp, hash2, lerp, rng, smoothstep } from '../core/math';
 
 export const LAYERS = ['turf', 'meadow', 'litter', 'stones', 'rock', 'snow', 'sand', 'asphalt'] as const;
+/** One more than the surfaces: hummocks, laid under all of them. */
+export const DEPTH = LAYERS.length + 1;
 export interface MaterialReply {
   size: number;
-  /** Relative colour (128 = average) and height, layer after layer. */
-  color: Uint8Array;
-  /** Relief x, relief z, openness, spare. */
-  relief: Uint8Array;
+  /** Relief x, relief z, light and dark relative to the average (square root / 2), openness; layer after layer. */
+  data: Uint8Array;
 }
 
 type G = OffscreenCanvasRenderingContext2D;
@@ -23,12 +23,13 @@ ctx.onmessage = (e: MessageEvent<{ size?: number; noise?: number; waves?: number
   if (e.data.waves) { const d = waves(e.data.waves); ctx.postMessage(d, [d.buffer]); return; }
   if (e.data.noise) { const d = billows(e.data.noise); ctx.postMessage(d, [d.buffer]); return; }
   const S = e.data.size!, n = S * S * 4;
-  const color = new Uint8Array(n * LAYERS.length), relief = new Uint8Array(n * LAYERS.length);
+  const data = new Uint8Array(n * DEPTH);
   LAYERS.forEach((name, i) => {
     const { c, h, bump } = make(name, S);
-    bake(c, h, bump, S, color.subarray(i * n, (i + 1) * n), relief.subarray(i * n, (i + 1) * n));
+    bake(c, h, bump, S, data.subarray(i * n, (i + 1) * n));
   });
-  ctx.postMessage({ size: S, color, relief } satisfies MaterialReply, [color.buffer, relief.buffer]);
+  hummocks(S, data.subarray(LAYERS.length * n));
+  ctx.postMessage({ size: S, data } satisfies MaterialReply, [data.buffer]);
 };
 
 /** Tileable waves running along x: slope along and across, the squares of both, height. Mean slope 1. */
@@ -269,10 +270,27 @@ function make(name: (typeof LAYERS)[number], S: number): { c: Float32Array; h: F
   }
 }
 
-/** Relative colours, relief from the slopes of the height, and openness from what stands around. */
-function bake(c: Float32Array, h: Float32Array, bump: number, S: number, outC: Uint8Array, outR: Uint8Array) {
-  const mean = [0, 0, 0], N = S * S, w = (i: number) => ((i % S) + S) % S;
-  for (let o = 0; o < N; o++) for (let k = 0; k < 3; k++) mean[k] += c[o * 3 + k] / N;
+/** Uneven ground between the size of a hand and a few metres: slope x, slope z, height. */
+function hummocks(S: number, out: Uint8Array) {
+  const h = new Float32Array(S * S);
+  let lo = 9, hi = -9, sum = 0;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const v = (h[y * S + x] = fbm(x / S, y / S, 6, 5, 47)); lo = Math.min(lo, v); hi = Math.max(hi, v); sum += v; }
+  const mean = (sum / h.length - lo) / (hi - lo), gamma = Math.log(0.5) / Math.log(mean), step = Math.max(1, Math.round(0.011 * S));
+  for (let i = 0; i < h.length; i++) h[i] = Math.pow((h[i] - lo) / (hi - lo), gamma);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const o = y * S + x, v = h[o];
+    out[o * 4] = clamp(Math.round((v - h[y * S + ((x + step) % S)] + 0.502) * 255), 0, 255);
+    out[o * 4 + 1] = clamp(Math.round((v - h[((y + step) % S) * S + x] + 0.502) * 255), 0, 255);
+    out[o * 4 + 2] = Math.round(v * 255);
+    out[o * 4 + 3] = 255;
+  }
+}
+
+/** Light and dark, relief from the slopes of the height, and openness from what stands around. */
+function bake(c: Float32Array, h: Float32Array, bump: number, S: number, out: Uint8Array) {
+  const N = S * S, lum = (o: number) => c[o * 3] * 0.2126 + c[o * 3 + 1] * 0.7152 + c[o * 3 + 2] * 0.0722, w = (i: number) => ((i % S) + S) % S;
+  let mean = 0;
+  for (let o = 0; o < N; o++) mean += lum(o) / N;
   const wide = h.slice(), t = new Float32Array(N), r = Math.max(2, Math.round(S / 100));
   for (let pass = 0; pass < 2; pass++) {
     for (let y = 0; y < S; y++) { let s = 0; for (let i = -r; i <= r; i++) s += wide[y * S + w(i)]; for (let x = 0; x < S; x++) { t[y * S + x] = s / (2 * r + 1); s += wide[y * S + w(x + r + 1)] - wide[y * S + w(x - r)]; } }
@@ -282,12 +300,10 @@ function bake(c: Float32Array, h: Float32Array, bump: number, S: number, outC: U
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
     const o = y * S + x, l = h[y * S + w(x - 1)], q = h[y * S + w(x + 1)], u = h[w(y - 1) * S + x], d = h[w(y + 1) * S + x];
     const nx = (l - q) * k, nz = (u - d) * k, m = 1 / Math.sqrt(nx * nx + nz * nz + 1);
-    outR[o * 4] = Math.round((nx * m * 0.5 + 0.5) * 255);
-    outR[o * 4 + 1] = Math.round((nz * m * 0.5 + 0.5) * 255);
-    outR[o * 4 + 2] = Math.round(clamp(0.78 + (h[o] - wide[o]) * 1.5, 0.2, 1) * 255);
-    outR[o * 4 + 3] = 255;
+    out[o * 4] = Math.round((nx * m * 0.5 + 0.5) * 255);
+    out[o * 4 + 1] = Math.round((nz * m * 0.5 + 0.5) * 255);
     // square root keeps precision in the dark; 0.5 squared times four is one
-    for (let b = 0; b < 3; b++) outC[o * 4 + b] = Math.round(clamp(Math.sqrt(c[o * 3 + b] / mean[b]) * 0.5, 0, 1) * 255);
-    outC[o * 4 + 3] = Math.round(clamp(h[o], 0, 1) * 255);
+    out[o * 4 + 2] = Math.round(clamp(Math.sqrt(lum(o) / mean) * 0.5, 0, 1) * 255);
+    out[o * 4 + 3] = Math.round(clamp(0.78 + (h[o] - wide[o]) * 1.5, 0.2, 1) * 255);
   }
 }

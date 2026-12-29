@@ -117,6 +117,7 @@ export class Terrain {
     const paint = !!(imagery as ImagerySource).paint;
     this.maxZ = paint ? 17 : Math.min(18, Math.max(imagery.maxZoom - 1, Math.min(opt.elevationMax + Math.log2(512 / cells), imagery.maxZoom + 2)));
     this.grid = makeGrid(cells);
+    const photoSun: [number, number, number] = [0.27, 0.766, geo.origin.lat < 0 ? -0.58 : 0.58];
     this.material = sharedMaterial({
       vertexShader: TERRAIN_VERT,
       fragmentShader: `#define MIRROR ${opt.mirror}\n#define GROW ${(170 ** (1 / Math.max(1, opt.mirror - 1))).toFixed(4)}\n` + TERRAIN_FRAG,
@@ -132,24 +133,25 @@ export class Terrain {
         uGround: { value: null },
         uWrap: { value: new THREE.Vector2() },
         uDepthOfMap: { value: 0 },
-        uReliefN: { value: opt.relief },
+        uReliefN: { value: Math.log2(opt.relief) },
         uDune: { value: opt.dune ? 1 : 0 },
         uTrees: { value: new THREE.Vector2(opt.trees * 0.55, opt.trees) },
         // Surveys are flown around noon, with the sun in the south, or in the north below the equator.
-        uPhotoSun: { value: new THREE.Vector3(0.27, 0.766, geo.origin.lat < 0 ? -0.58 : 0.58) },
+        uPhotoSun: { value: new THREE.Vector3(...photoSun) },
         ...groundMaterials,
         ...water,
       },
     });
-    this.batch = new Batch(opt.renderer, this.material, 0, (b, cam) => this.paint(b, cam));
+    // Everything that stands on the ground is drawn before it, so what it hides need not be painted.
+    this.batch = new Batch(opt.renderer, this.material, 2, (b, cam) => this.paint(b, cam));
     this.shared = this.batch.free(() => [this.batch.buffer(this.grid.position), this.batch.buffer(this.grid.index, true)]);
     this.group.add(this.batch.mesh);
-    paintGround(opt.surface, opt.maxAnisotropy);
+    paintGround(opt.surface);
     makeWaves(opt.maxAnisotropy);
     for (let i = 0; i < opt.workers; i++) {
       const w = new Worker(new URL('../workers/terrain.worker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
-      const init: ToWorker = { type: 'init', imageryUrl: imagery.url, imageryMax: imagery.maxZoom, paint, elevationUrl: ELEVATION.url, elevationMax: opt.elevationMax, cells, relief: opt.relief, lidar: opt.lidar };
+      const init: ToWorker = { type: 'init', imageryUrl: imagery.url, imageryMax: imagery.maxZoom, paint, elevationUrl: ELEVATION.url, elevationMax: opt.elevationMax, cells, relief: opt.relief, lidar: opt.lidar, grade: imagery.grade, photoSun };
       w.postMessage(init);
       this.workers.push(w);
     }

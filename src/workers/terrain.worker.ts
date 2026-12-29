@@ -463,8 +463,32 @@ function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, c
   for (let y = 0; y < GROUND; y++) for (let x = 0; x < GROUND; x++) { const o = (((y * sn) / GROUND) | 0) * sn + (((x * sn) / GROUND) | 0); for (let k = 0; k < 3; k++) ground[(y * GROUND + x) * 4 + k] = src[o * 3 + k]; }
   const groundColors = new Uint8Array(64 * 64 * 4);
   for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) for (let k = 0; k < 4; k++) { const o = (y * 2 * GROUND + x * 2) * 4 + k; groundColors[(y * 64 + x) * 4 + k] = (ground[o] + ground[o + 4] + ground[o + GROUND * 4] + ground[o + GROUND * 4 + 4]) >> 2; }
+  develop(ground, geo, n);
   return { mask, ground, groundColors };
 }
+
+/** What the ground looks like without the light in the photo: the same steps as in the shader, done once here instead of in every picture. */
+function develop(ground: Uint8Array, geo: Uint8Array, n: number) {
+  const [sat, gamma, gain] = cfg.grade, [sx, sy, sz] = cfg.photoSun, q = n / GROUND, c = [0, 0, 0];
+  for (let y = 0; y < GROUND; y++) for (let x = 0; x < GROUND; x++) {
+    const o = (y * GROUND + x) * 4;
+    for (let k = 0; k < 3; k++) c[k] = LINEAR[ground[o + k]];
+    let l = lum3(c);
+    const hi = Math.max(c[0], c[1], c[2]), s = (hi - Math.min(c[0], c[1], c[2])) / Math.max(hi, 1e-3), t = Math.min(1, Math.max(0, (s - 0.45) / 0.5)), v = sat + (0.8 - sat) * t * t * (3 - 2 * t);
+    let nx = 0, nz = 0, w = 0;
+    for (let j = 0; j < Math.max(1, q); j++) for (let i = 0; i < Math.max(1, q); i++) { const g = (Math.floor(y * q + j) * n + Math.floor(x * q + i)) * 4; nx += geo[g] / 127 - 1; nz += geo[g + 1] / 127 - 1; w++; }
+    nx /= w; nz /= w;
+    const sun = Math.min(1.7, Math.max(0.35, (nx * sx + Math.sqrt(Math.max(0.02, 1 - nx * nx - nz * nz)) * sy + nz * sz) / sy)), f = 1 / (1 + 0.35 * (sun - 1));
+    for (let k = 0; k < 3; k++) c[k] = Math.pow(Math.max(0, l + (c[k] - l) * v) * gain, gamma) * f;
+    l = lum3(c);
+    // shadows are blue from the sky; the ground itself hardly ever is
+    const e = Math.min(1, Math.max(0, (l - 0.05) / 0.11)), dim = 1 - e * e * (3 - 2 * e);
+    c[2] += (Math.min(c[2], 0.82 * Math.max(c[0], c[1])) - c[2]) * dim;
+    for (let k = 0; k < 3; k++) { const a = Math.min(1, c[k]); ground[o + k] = Math.round((a <= 0.0031308 ? a * 12.92 : 1.055 * Math.pow(a, 1 / 2.4) - 0.055) * 255); }
+  }
+}
+const LINEAR = Float32Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+const lum3 = (c: number[]) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
 
 // ------------------------------------------------------------------ messages
 
