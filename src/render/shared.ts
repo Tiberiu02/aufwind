@@ -41,7 +41,6 @@ export const shared = {
   /** Landing target painted on the grass: x, z, radius, on. */
   uPad: { value: new THREE.Vector4(0, 0, 10, 0) },
 };
-export type SharedUniforms = typeof shared;
 
 export const GLSL_COMMON = /* glsl */ `
 precision highp float;

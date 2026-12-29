@@ -43,7 +43,7 @@ export class Lesson {
     this.last = g.heading;
     switch (this.step) {
       case 0: if (s.flightTime > 2.5) next(); return 'You are flying';
-      case 1: if (this.t > 5) next(); return 'Let go of everything. The glider flies straight by itself';
+      case 1: if ((this.t > 5 && s.agl > 45) || this.t > 16) next(); return 'Let go of everything. The glider flies straight by itself, away from the slope';
       case 2: if (this.turned > 40 * DEG) next(); return T ? 'Pull the right side of the screen down a little to turn right' : 'Press D or → to turn right';
       case 3: if (this.turned < -40 * DEG) next(); return T ? 'Now the left side' : 'Now press A or ← to turn left';
       case 4: if (this.t > 1 && g.airspeed < 8.7 && Math.min(g.brakeL, g.brakeR) > 0.25) { this.slow = g.airspeed; next(); } return T ? 'Pull both sides halfway down to slow the glider' : 'Hold S or ↓ to pull both brakes and slow down';

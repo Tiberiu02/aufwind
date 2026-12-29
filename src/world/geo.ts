@@ -6,7 +6,6 @@
 import { DEG } from '../core/math';
 
 export const EARTH = 40075016.68557849;
-export const EARTH_R = 6371008.8;
 
 export interface LatLon {
   lat: number;
@@ -58,12 +57,4 @@ export class GeoFrame {
     const s = EARTH / 2 ** z;
     return { x: (x / this.k + this.mx0) / s, y: (zz / this.k + this.my0) / s };
   }
-}
-
-export function formatLatLon(p: LatLon) {
-  const f = (v: number, a: string, b: string) => {
-    const d = Math.abs(v), deg = Math.floor(d), m = (d - deg) * 60;
-    return `${deg}°${m.toFixed(2).padStart(5, '0')}′${v >= 0 ? a : b}`;
-  };
-  return `${f(p.lat, 'N', 'S')} ${f(p.lon, 'E', 'W')}`;
 }

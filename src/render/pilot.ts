@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { clamp01, damp, lerp, smoothstep } from '../core/math';
 import type { WingSpec } from '../sim/wings';
 import { solidMaterial } from './objects';
-import { ball, box, cut, ellipsoid, lin, limb, merge, mesh, tint, union, type Paint, type V3 } from './sdf';
+import { box, cut, ellipsoid, lin, limb, merge, mesh, tint, union, type Paint, type V3 } from './sdf';
 
 const V = THREE.Vector3;
 
@@ -324,4 +324,3 @@ export class PilotView {
   }
 }
 
-export { ball };

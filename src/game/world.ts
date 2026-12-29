@@ -1,6 +1,6 @@
 /** Everything that belongs to one site: terrain, sky, weather, and what stands on the ground. */
 import * as THREE from 'three';
-import { DEG, clamp, hashString } from '../core/math';
+import { DEG, hashString } from '../core/math';
 import { Clouds } from '../render/clouds';
 import { shared } from '../render/shared';
 import type { Stage } from '../render/stage';
@@ -210,4 +210,3 @@ export function defaultConditions(site: Site): Conditions {
   const c = site.conditions;
   return { windDir: c.windDir, windSpeed: c.windSpeed, thermals: c.thermals, base: c.base, time: c.time, dayOfYear: c.day, turbulence: 1, clouds: true };
 }
-export { clamp };
