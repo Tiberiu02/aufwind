@@ -77,6 +77,23 @@ export class GliderView {
       this.canopy.group.position.set(0, hy, 0).sub(new THREE.Vector3(0, hy, 0).applyQuaternion(q));
     }
     this.canopy.update(g, time, rough, inflation, hands);
+    this.shadePilot(pose === 'fly' ? 1 : 0, inflation);
+  }
+
+  private shade = 0;
+  /** Does the wing stand between the sun and the pilot? */
+  private shadePilot(flying: number, inflation: number) {
+    const g = this.g, s = shared.uSunDir.value, d = new THREE.Vector3(s.x, s.y, s.z).applyQuaternion(this.bodyQ.clone().invert());
+    let k = 0;
+    if (flying && d.y > 0.05) {
+      // the ray from the pilot meets the arc of the wing at this angle and depth
+      const cy = g.canopyY - g.arcRadius - g.pilotY, b = d.y * cy, l2 = d.x * d.x + d.y * d.y, t = (b + Math.sqrt(Math.max(0, b * b - l2 * (cy * cy - g.arcRadius * g.arcRadius)))) / l2;
+      const phi = Math.atan2(d.x * t, d.y * t - cy), z = d.z * t, c = g.chord * 1.24;
+      k = clamp01((g.arcHalf - Math.abs(phi)) * 8) * clamp01((z + 0.28 * c + 0.25) * 2.5) * clamp01((0.72 * c + 0.25 - z) * 2.5) * inflation;
+    }
+    this.shade += (k - this.shade) * 0.3;
+    const L = shared.uSunLight.value, col = this.canopy.color, q = 0.16 * this.shade * Math.max(0, s.y);
+    this.pilot.setLight(1 - 0.86 * this.shade, L.x * col.x * q, L.y * col.y * q, L.z * col.z * q);
   }
 
   /** Draw the shadow picture and set up the projection for the terrain shader. */

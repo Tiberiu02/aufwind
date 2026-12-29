@@ -10,6 +10,11 @@ in vec4 color;
 in mat4 instanceMatrix;
 in vec4 aTint;
 #endif
+#ifdef GEAR
+in vec3 detail;
+out vec3 vDetail;
+out vec3 vLocal;
+#endif
 uniform mat4 modelMatrix;
 uniform mat4 modelViewMatrix;
 out vec3 vN;
@@ -19,6 +24,10 @@ out vec3 vExt;
 out vec3 vIns;
 void main() {
   vec4 p = vec4(position, 1.0);
+#ifdef GEAR
+  vDetail = detail;
+  vLocal = position;
+#endif
   vec3 n = normal;
   vColor = color;
 #ifdef INSTANCED
@@ -42,15 +51,46 @@ in vec4 vColor;
 in vec3 vExt;
 in vec3 vIns;
 uniform float uLit;
+uniform float uClip; // in the cockpit nothing closer than this is drawn
+uniform vec3 uGlow; // light that comes through the wing when it stands before the sun
+#ifdef GEAR
+in vec3 vDetail;
+in vec3 vLocal;
+/** Tilts the normal as if the surface had the height h (metres). */
+vec3 bump(vec3 n, vec3 p, float h) {
+  vec3 px = dFdx(p), py = dFdy(p), a = cross(py, n), b = cross(n, px);
+  float det = dot(px, a);
+  return normalize(abs(det) * n - sign(det) * (dFdx(h) * a + dFdy(h) * b));
+}
+#endif
 out vec4 fragColor;
 void main() {
+  if (uClip > 0.0 && dot(vRel, vRel) < uClip * uClip) discard;
   vec3 n = normalize(vN);
   if (!gl_FrontFacing) n = -n;
+  vec3 base = vColor.rgb;
+#ifdef GEAR
+  if (vDetail.z > 0.5) {
+    // webbing: ribs across, darker selvedge, two rows of stitches
+    float u = abs(vDetail.x), along = vDetail.y, w = fwidth(along), near = 1.0 - smoothstep(0.0004, 0.0013, w), mid = 1.0 - smoothstep(0.0012, 0.004, w);
+    base *= 1.0 + (vDetail.z > 1.5 ? 0.12 : 0.30) * near * sin(along * 3300.0 + u * 5.0);
+    base *= mix(1.0, 0.62, smoothstep(0.78, 0.92, u));
+    float row = vDetail.z > 1.5 ? smoothstep(0.80, 0.83, u) * (1.0 - smoothstep(0.86, 0.89, u)) : smoothstep(0.44, 0.49, u) * (1.0 - smoothstep(0.57, 0.62, u)), dash = smoothstep(0.22, 0.30, abs(fract(along / 0.0052) - 0.5));
+    base = mix(base, base * 0.4 + vec3(0.30), row * mix(0.45, dash, near) * mid * 0.75);
+  } else if (vColor.a < 0.1) {
+    // cloth: soft folds, and the fine squares of ripstop
+    float h = texture(uDetail, vLocal.xy * 1.7 + vLocal.z * vec2(1.1, 1.9)).b * 0.014 + texture(uDetail, vLocal.zy * 5.3 + vLocal.x * vec2(3.7, 2.9)).b * 0.0035;
+    float away = length(vRel);
+    n = bump(n, vRel, h * (1.0 - smoothstep(3.0, 9.0, away)));
+    vec3 q = abs(fract(vLocal / 0.0048) - 0.5), fw = fwidth(vLocal) / 0.0048;
+    float grid = max(max(smoothstep(0.40, 0.47, q.x) * (1.0 - smoothstep(0.1, 0.4, fw.x)), smoothstep(0.40, 0.47, q.y) * (1.0 - smoothstep(0.1, 0.4, fw.y))), smoothstep(0.40, 0.47, q.z) * (1.0 - smoothstep(0.1, 0.4, fw.z)));
+    base *= 1.0 - 0.10 * grid;
+  }
+#endif
   vec3 world = vRel + uCam;
   float sun = terrainShade(world.xz) * cloudShade(world.xz) * uLit * sunShadow(vRel, n);
   float nl = dot(n, uSunDir);
-  vec3 light = uSunLight * max(nl, 0.0) * sun + uAmbient * (0.75 + 0.45 * n.y) + uSunLight * 0.05 * (0.6 - 0.4 * n.y);
-  vec3 base = vColor.rgb;
+  vec3 light = uSunLight * max(nl, 0.0) * sun + uAmbient * (0.75 + 0.45 * n.y) + uSunLight * uSunDir.y * vec3(0.075, 0.08, 0.055) * (0.7 - 0.5 * n.y) + uGlow * (0.55 + 0.45 * n.y);
   vec3 c = base * light;
   if (vColor.a > 0.02) {
     vec3 v = normalize(vRel), r = reflect(v, n);
@@ -64,12 +104,12 @@ void main() {
 }
 `;
 
-export function solidMaterial(opts: { instanced?: boolean; side?: THREE.Side } = {}) {
-  const d = opts.instanced ? '#define INSTANCED\n' : '';
+export function solidMaterial(opts: { instanced?: boolean; gear?: boolean; side?: THREE.Side } = {}) {
+  const d = (opts.instanced ? '#define INSTANCED\n' : '') + (opts.gear ? '#define GEAR\n' : '');
   return sharedMaterial({
     vertexShader: d + VERT,
     fragmentShader: d + FRAG,
     side: opts.side ?? THREE.FrontSide,
-    uniforms: { uLit: { value: 1 } },
+    uniforms: { uClip: { value: 0 }, uLit: { value: 1 }, uGlow: { value: new THREE.Vector3() } },
   });
 }

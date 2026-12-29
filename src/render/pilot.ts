@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { clamp01, damp, lerp, smoothstep } from '../core/math';
 import type { WingSpec } from '../sim/wings';
+import { PULLEY, deck, glove, handle, join, risers, sleeve, strap } from './gear';
 import { solidMaterial } from './objects';
 import { box, cut, ellipsoid, lin, limb, merge, mesh, tint, union, type Paint, type V3 } from './sdf';
 
@@ -45,8 +46,16 @@ function helmet(c: PilotColors): THREE.BufferGeometry {
   return merge([shellMesh, visor]);
 }
 
-function torso(c: PilotColors): THREE.BufferGeometry {
+/** From the cockpit the eyes are a little behind the head; for them the shoulders lie lower and there is no neck. */
+function torso(c: PilotColors, inside = false): THREE.BufferGeometry {
   const j = lin(c.jacket), a = lin(c.accent), s = lin('#caa184');
+  if (inside) {
+    const g = union(0.08, limb([0, -0.40, 0.05], [0, -0.13, 0.10], 0.155, 0.135), limb([-0.135, -0.055, 0.165], [0.135, -0.055, 0.165], 0.088, 0.088));
+    return mesh(g, [-0.3, -0.6, -0.16], [0.3, 0.1, 0.36], 0.014, (x, y, z) => {
+      const zip = Math.abs(x) < 0.006, k = seam(a, j, z, 0.055, 0.008), d = 0.8 + 0.2 * smoothstep(-0.5, 0, y);
+      return zip ? [0.015, 0.015, 0.018, 0.09] : [k[0] * d, k[1] * d, k[2] * d, 0.05];
+    });
+  }
   const f = union(0.09,
     limb([0, -0.40, 0.05], [0, -0.10, 0.13], 0.155, 0.165),
     limb([-0.12, 0.02, 0.185], [0.12, 0.02, 0.185], 0.1, 0.1),
@@ -73,7 +82,7 @@ function harness(c: PilotColors): THREE.BufferGeometry {
     const k = z > 0.18 ? seam(a, h, Math.abs(Math.abs(x) - 0.12), 0.024, 0.015) : h, d = 0.7 + 0.3 * smoothstep(-0.8, -0.1, y);
     return [k[0] * d, k[1] * d, k[2] * d, 0.06];
   });
-  return merge([body, straps(c)]);
+  return body;
 }
 
 /** Streamlined pod for long flights. */
@@ -89,31 +98,32 @@ function pod(c: PilotColors): THREE.BufferGeometry {
   const body = mesh(open, [-0.32, -0.84, -1.16], [0.32, 0.02, 0.72], 0.026, (x, y, z) => {
     const st = y + 0.52 - Math.abs(z + 0.2) * 0.06;
     const k = seam(a, h, Math.abs(st), 0.036, 0.018), d = 0.72 + 0.28 * smoothstep(-0.75, -0.3, y);
-    return [k[0] * d, k[1] * d, k[2] * d, 0.12 + 0 * x];
+    const zip = Math.abs(x) < 0.007 && y > -0.42 && z < -0.3;
+    return zip ? [0.012, 0.012, 0.014, 0.09] : [k[0] * d, k[1] * d, k[2] * d, 0.05];
   });
-  return merge([body, straps(c)]);
+  return body;
 }
 
-function straps(c: PilotColors): THREE.BufferGeometry {
-  const h = lin(c.harness).map((v) => v * 0.6) as V3;
-  const list: THREE.BufferGeometry[] = [];
+/** Padded shoulder straps, side straps, chest strap with its buckle, and the reserve handle. */
+function straps(c: PilotColors, hasPod: boolean, inside = false): THREE.BufferGeometry {
+  const h = lin(c.harness), web = h.map((v) => v * 0.7) as V3, list: THREE.BufferGeometry[] = [];
+  const chain = (p: V3[], wide: number, thick: number, col: V3, face: V3) => {
+    for (let i = 0; i + 1 < p.length; i++) {
+      const a = new V(...p[i]), b = new V(...p[i + 1]), d = b.clone().sub(a).normalize().multiplyScalar(0.006);
+      list.push(strap(a.sub(d), b.add(d), wide, thick, col, new V(...face)));
+    }
+  };
+  const lie = (y: number) => (inside ? -0.03 + (y + 0.03) * 0.45 : y);
   for (const s of [-1, 1]) {
-    list.push(mesh(limb([0.14 * s, 0.10, 0.19], [0.2 * s, -0.02, 0.0], 0.022, 0.02), [Math.min(0.1 * s, 0.24 * s), -0.06, -0.05], [Math.max(0.1 * s, 0.24 * s), 0.15, 0.24], 0.012, flat(h)));
-    list.push(mesh(limb([0.21 * s, 0.0, 0.0], [0.17 * s, -0.5, 0.06], 0.02, 0.026), [Math.min(0.13 * s, 0.25 * s), -0.56, -0.04], [Math.max(0.13 * s, 0.25 * s), 0.05, 0.12], 0.013, flat(h)));
-    // carabiner
-    const t = new THREE.TorusGeometry(0.034, 0.007, 6, 14);
-    t.rotateY(Math.PI / 2).scale(1, 1.35, 1).translate(0.22 * s, 0.015, 0);
-    list.push(tint(t, 0.55, 0.56, 0.6, 0.8));
+    chain([[0.115 * s, lie(0.075), 0.315], [0.120 * s, lie(0.128), 0.235], [0.135 * s, lie(0.112), 0.135], [0.168 * s, lie(0.040), 0.052], [0.207 * s, -0.026, 0.010]], 0.050, 0.014, h, [0.15 * s, 0.6, -0.8]);
+    chain([[0.215 * s, -0.040, 0.004], [0.218 * s, -0.22, 0.03], [0.165 * s, -0.46, 0.09]], 0.038, 0.007, web, [s, 0.1, -0.3]);
   }
-  // chest strap
-  list.push(mesh(limb([-0.2, -0.08, -0.02], [0.2, -0.08, -0.02], 0.014, 0.014), [-0.23, -0.11, -0.05], [0.23, -0.05, 0.01], 0.01, flat(h)));
-  return merge(list);
-}
-
-function forearm(c: PilotColors): THREE.BufferGeometry {
-  const j = lin(c.jacket), g = lin('#23262b');
-  const f = union(0.02, limb([0, 0, 0], [0, 0.23, 0], 0.05, 0.036), ellipsoid([0, 0.28, -0.005], [0.036, 0.058, 0.046]), limb([0.012, 0.25, -0.03], [0.026, 0.29, -0.052], 0.016, 0.013));
-  return mesh(f, [-0.08, -0.07, -0.09], [0.08, 0.36, 0.07], 0.012, (_x, y) => [...seam(j, g, y, 0.2, 0.008), 0.06]);
+  const y = inside ? -0.105 : -0.085;
+  chain([[-0.207, -0.052, 0.002], [-0.10, y, -0.062], [0.10, y, -0.062], [0.207, -0.052, 0.002]], 0.026, 0.005, web, [0, 0.25, -1]);
+  list.push(mesh(box([0, y, -0.068], [0.034, 0.019, 0.009], 0.006), [-0.045, y - 0.03, -0.088], [0.045, y + 0.03, -0.05], 0.006, flat([0.03, 0.03, 0.034], 0.3)));
+  const red = lin('#d3222a'), [x, yy, zz] = hasPod ? [0.168, -0.415, -0.06] : [0.222, -0.55, 0.02];
+  chain([[x, yy, zz], [x + 0.022, yy + 0.058, zz - 0.012], [x + 0.022, yy + 0.058, zz - 0.078], [x, yy, zz - 0.09]], 0.026, 0.007, red, [1, 0.3, 0]);
+  return join(list);
 }
 
 function shin(c: PilotColors): THREE.BufferGeometry {
@@ -122,45 +132,11 @@ function shin(c: PilotColors): THREE.BufferGeometry {
   return mesh(f, [-0.09, -0.09, -0.2], [0.09, 0.53, 0.11], 0.015, (_x, y) => [...(y > 0.4 ? seam(b, s, y, 0.465, 0.01) : seam(t, b, y, 0.33, 0.01)), 0.05]);
 }
 
-/** Webbing between carabiner and lines. */
-function risers(): THREE.BufferGeometry {
-  const list: THREE.BufferGeometry[] = [];
-  const cols: V3[] = [lin('#b3202a'), lin('#23262b'), lin('#1f4f96'), lin('#23262b')];
-  const zs = [-0.075, -0.03, 0.03, 0.07];
-  for (const s of [-1, 1]) for (let r = 0; r < 4; r++) {
-    const a = new V(0.22 * s, 0.05, 0), b = new V((r === 3 ? 0.262 : 0.25) * s, r === 3 ? 0.44 : 0.55, zs[r]);
-    const d = b.clone().sub(a), L = d.length();
-    const g = new THREE.BoxGeometry(0.004, L, 0.013);
-    g.translate(0, L / 2, 0);
-    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new V(0, 1, 0), d.normalize()));
-    g.translate(a.x, a.y, a.z);
-    list.push(tint(g, ...cols[r]));
-    const m = new THREE.TorusGeometry(0.011, 0.003, 5, 10);
-    m.rotateY(Math.PI / 2).translate(b.x, b.y, b.z);
-    list.push(tint(m, 0.6, 0.61, 0.65, 0.8));
-  }
-  return merge(list);
-}
-
-function toggle(): THREE.BufferGeometry {
-  const h = new THREE.TorusGeometry(0.045, 0.011, 6, 16);
-  h.scale(1, 1.15, 1).translate(0, -0.03, 0);
-  return tint(h, ...lin('#e0561f'), 0.1);
-}
-
-/** Flight deck with the instrument; the screen is drawn separately. */
-function deck(): THREE.BufferGeometry {
-  const g = mesh(union(0.04, box([0, 0, 0], [0.15, 0.028, 0.10], 0.02), box([0, 0.03, -0.03], [0.1, 0.02, 0.07], 0.015)), [-0.19, -0.06, -0.14], [0.19, 0.08, 0.14], 0.012, flat(lin('#1b1e22'), 0.05));
-  const body = new THREE.BoxGeometry(0.15, 0.012, 0.094);
-  body.translate(0, 0.058, -0.03);
-  return merge([g, tint(body, 0.03, 0.03, 0.035, 0.4)]);
-}
-
 export type Pose = 'fly' | 'run' | 'stand' | 'fallen';
 
 export class PilotView {
   readonly group = new THREE.Group();
-  private readonly mat = solidMaterial();
+  private readonly mat = solidMaterial({ gear: true });
   private readonly parts: Record<string, THREE.Mesh> = {};
   /** Brake handles in local coordinates, left and right. */
   readonly hands: [THREE.Vector3, THREE.Vector3] = [new V(), new V()];
@@ -178,7 +154,7 @@ export class PilotView {
   private firstPerson = false;
 
   constructor(spec: WingSpec, screenTexture: THREE.Texture, colors?: PilotColors, isPassenger = false) {
-    const c = colors ?? { jacket: '#22384f', accent: spec.colors.accent, helmet: '#f2f2ee', harness: '#2a2f36', trousers: '#3b4148' };
+    const c = colors ?? { jacket: '#3a6c9e', accent: spec.colors.accent, helmet: '#f2f2ee', harness: '#363b43', trousers: '#4a525b' };
     this.hasPod = !isPassenger && !spec.tandem && (spec.id === 'kite' || spec.id === 'swift');
     const add = (name: string, g: THREE.BufferGeometry, parent: THREE.Object3D = this.group) => {
       const m = new THREE.Mesh(g, this.mat);
@@ -191,25 +167,32 @@ export class PilotView {
     this.group.add(this.body);
     add('torso', torso(c), this.body);
     add('harness', this.hasPod ? pod(c) : harness(c), this.body);
+    add('straps', straps(c, this.hasPod), this.body);
+    if (!isPassenger) { add('torsoIn', torso(c, true), this.body).visible = false; add('strapsIn', straps(c, this.hasPod, true), this.body).visible = false; }
     this.headGroup.position.set(0, 0.245, 0.17);
     this.body.add(this.headGroup);
     add('head', helmet(c), this.headGroup);
-    const up = segment(0.27, 0.062, 0.05, lin(c.jacket), 0.05), fo = forearm(c), th = segment(0.4, 0.092, 0.068, lin(c.trousers)), sh = shin(c);
+    const up = sleeve(c.jacket, c.accent, true), th = segment(0.4, 0.092, 0.068, lin(c.trousers)), sh = shin(c);
     for (const s of ['L', 'R']) {
-      add('upper' + s, up); add('fore' + s, fo);
+      const g = glove(s === 'L', c.accent), arm = sleeve(c.jacket, c.accent, false);
+      g.translate(0, 0.232, 0);
+      add('upper' + s, up); add('fore' + s, join([arm, g]));
       add('thigh' + s, th); add('shin' + s, sh);
     }
     if (!isPassenger) {
-      add('risers', risers());
-      const t = toggle();
+      add('risers', risers(c.accent));
+      const t = handle(c.accent), line = new THREE.CylinderGeometry(0.0011, 0.0011, 1, 6, 1, true);
+      line.translate(0, 0.5, 0);
+      const cord = tint(line, ...lin(c.accent), 0);
       add('togL', t); add('togR', t);
+      add('lineL', cord); add('lineR', cord);
     }
-    const dk = add('deck', deck(), this.body);
+    const dk = add('deck', deck(c.accent), this.body);
     dk.position.set(0, -0.255, -0.27);
     dk.rotation.x = 0.55;
     dk.visible = !isPassenger;
     const sg = new THREE.PlaneGeometry(0.136, 0.082);
-    sg.rotateX(-Math.PI / 2).translate(0, 0.0652, -0.03);
+    sg.rotateX(-Math.PI / 2).translate(0, 0.0672, -0.032);
     this.screen = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ map: screenTexture, toneMapped: false }));
     dk.add(this.screen);
     this.passenger = spec.tandem && !isPassenger ? new PilotView(spec, screenTexture, { jacket: '#b3343f', accent: '#f4d35e', helmet: '#3d7ea6', harness: '#33383f', trousers: '#4a5058' }, true) : null;
@@ -224,7 +207,9 @@ export class PilotView {
   setFirstPerson(v: boolean) {
     this.firstPerson = v;
     this.parts.head.visible = !v;
-    this.parts.torso.visible = !v;
+    this.parts.torso.visible = this.parts.straps.visible = !v;
+    if (this.parts.torsoIn) this.parts.torsoIn.visible = this.parts.strapsIn.visible = v;
+    this.mat.uniforms.uClip.value = v ? 0.19 : 0;
   }
 
   look(yaw: number, pitch: number) {
@@ -261,10 +246,25 @@ export class PilotView {
     for (let i = 0; i < 2; i++) {
       const s = i ? 1 : -1, n = i ? 'R' : 'L';
       sh.set(s * 0.195, 0.015, 0.17).applyEuler(this.body.rotation).add(this.body.position);
-      if (this.parts['tog' + n]) this.parts['tog' + n].position.copy(this.hands[i]);
-      const target = this.hands[i].clone().add(new V(0, -0.035, 0.01));
-      if (!this.parts['tog' + n]) target.set(s * 0.13, -0.28, -0.12); // passenger holds the straps
-      this.bend('upper' + n, 'fore' + n, sh, target, 0.27, 0.285, new V(s * 0.9, -0.55, 0.45));
+      const tog = this.parts['tog' + n], target = this.hands[i].clone();
+      if (!tog) target.set(s * 0.13, -0.28, -0.12); // passenger holds the straps
+      this.bend('upper' + n, 'fore' + n, sh, target, 0.27, 0.315, new V(s * 0.9, -0.55, 0.45));
+      if (tog) {
+        // The grip lies in the fist, the strap points to the pulley on the rear riser.
+        const fore = this.parts['fore' + n], pulley = new V(PULLEY[0] * s, PULLEY[1], PULLEY[2]);
+        tog.position.set(-0.021 * s, 0.232 + 0.083, 0).applyQuaternion(fore.quaternion).add(fore.position);
+        const y = pulley.clone().sub(tog.position), far = y.length();
+        // With the hands right up the handle hangs beside the pulley instead of below it.
+        if (far < 0.16) y.lerp(new V(0, 0.16, 0), 1 - far / 0.16);
+        y.normalize();
+        const z = new V(0, 0, 1).applyQuaternion(fore.quaternion), x = new V().crossVectors(y, z).normalize();
+        z.crossVectors(x, y);
+        tog.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+        const cord = this.parts['line' + n], top = new V(0, 0.135, 0).applyQuaternion(tog.quaternion).add(tog.position), d = pulley.sub(top), L = d.length();
+        cord.position.copy(top);
+        cord.scale.set(1, L, 1);
+        cord.quaternion.setFromUnitVectors(new V(0, 1, 0), d.normalize());
+      }
     }
 
     // ---- legs
@@ -310,6 +310,13 @@ export class PilotView {
     const mat = new THREE.Matrix4().makeBasis(zz.clone(), y, x.clone().negate());
     m.quaternion.setFromRotationMatrix(mat);
     m.position.copy(a);
+  }
+
+  /** Share of the sun that reaches the pilot past the wing, and the coloured light that shines through it. */
+  setLight(direct: number, r: number, g: number, b: number) {
+    this.mat.uniforms.uLit.value = direct;
+    this.mat.uniforms.uGlow.value.set(r, g, b);
+    this.passenger?.setLight(direct, r, g, b);
   }
 
   get isFirstPerson() {

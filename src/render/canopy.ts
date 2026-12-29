@@ -291,6 +291,11 @@ export class CanopyView {
     (this.u.uHand.value as THREE.Vector3[])[1].copy(hands[1]);
   }
 
+  /** Colour of the cloth, for the light that shines through it. */
+  get color() {
+    return this.u.uTop.value as THREE.Vector3;
+  }
+
   setLinesVisible(v: boolean) {
     this.lines.visible = v;
   }
