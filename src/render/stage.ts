@@ -34,7 +34,7 @@ export interface Quality {
 export const QUALITY: Record<QualityName, Quality> = {
   low: { name: 'low', cells: 64, detail: 2.5, budget: 90, maxPixelRatio: 1.25, relief: 128, surface: 256, scenery: 700, clouds: 0.55, volume: null, workers: 2, forest: { reach: 650, near: 26, density: 0.6, frame: 64, detail: 0.5, workers: 1 }, shadows: [{ half: 420, pixels: 1024 }] },
   medium: { name: 'medium', cells: 64, detail: 2.0, budget: 130, maxPixelRatio: 1.75, relief: 128, surface: 512, scenery: 1200, clouds: 0.8, volume: { share: 0.2, steps: 44, light: 4 }, workers: 2, forest: { reach: 1100, near: 50, density: 0.85, frame: 96, detail: 0.7, workers: 1 }, shadows: [{ half: 90, pixels: 1024 }, { half: 700, pixels: 1536 }] },
-  high: { name: 'high', cells: 64, detail: 1.6, budget: 220, maxPixelRatio: 1.75, relief: 256, surface: 512, scenery: 2200, clouds: 1, volume: { share: 0.28, steps: 64, light: 5 }, workers: 3, forest: { reach: 1900, near: 95, density: 1, frame: 128, detail: 1, workers: 2 }, shadows: [{ half: 110, pixels: 2048 }, { half: 1000, pixels: 2048 }] },
+  high: { name: 'high', cells: 64, detail: 1.6, budget: 220, maxPixelRatio: 1.75, relief: 256, surface: 512, scenery: 2200, clouds: 1, volume: { share: 0.33, steps: 72, light: 5 }, workers: 3, forest: { reach: 1900, near: 95, density: 1, frame: 128, detail: 1, workers: 2 }, shadows: [{ half: 110, pixels: 2048 }, { half: 1000, pixels: 2048 }] },
   ultra: { name: 'ultra', cells: 128, detail: 1.15, budget: 380, maxPixelRatio: 2, relief: 256, surface: 1024, scenery: 3200, clouds: 1.25, volume: { share: 0.4, steps: 96, light: 6 }, workers: 4, forest: { reach: 3000, near: 140, density: 1, frame: 160, detail: 1, workers: 2 }, shadows: [{ half: 130, pixels: 2048 }, { half: 1400, pixels: 4096 }] },
 };
 

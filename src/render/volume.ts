@@ -68,14 +68,20 @@ float cloudAt(vec3 p, vec4 m, bool fine, out float h) {
   float body = min(top - h, (h + 0.03) * 9.0) * smoothstep(0.0, 0.25, top) ;
   if (body < -0.02) return 0.0;
   vec3 q = p - uDrift;
-  vec4 n = textureLod(uNoise, q * vec3(0.00105, 0.00125, 0.00105), 0.0);
-  float carve = (1.0 - n.r) * mix(0.44, 0.66, clamp(h * 1.4, 0.0, 1.0));
-  float d = body * 1.55 - carve + 0.10 * m.a;
-  if (fine && d > -0.02 && d < 0.5) {
-    vec4 f = textureLod(uNoise, q * vec3(0.0046, 0.0050, 0.0046) + 0.31, 0.0);
-    d -= (1.0 - f.g) * 0.24 * (1.0 - smoothstep(0.1, 0.5, d));
+  vec4 n = textureLod(uNoise, q * vec3(0.00092, 0.00110, 0.00092), 0.0);
+  // big billows push the outline in and out, more so towards the top
+  float big = smoothstep(0.34, 0.80, n.r), up = clamp(h * 1.5, 0.0, 1.0);
+  float d = body * 1.45 - (1.0 - big) * mix(0.42, 0.86, up) + 0.10 * m.a - 0.02;
+  if (d > -0.05 && d < 0.75) {
+    vec4 f = textureLod(uNoise, q * vec3(0.0034, 0.0038, 0.0034) + 0.31, 0.0);
+    float mid = smoothstep(0.30, 0.82, f.r), edge = 1.0 - smoothstep(0.15, 0.75, d);
+    d -= (1.0 - mid) * 0.34 * edge;
+    if (fine && d > -0.05) {
+      vec4 s = textureLod(uNoise, q * vec3(0.0125, 0.0135, 0.0125) + 0.67, 0.0);
+      d -= (1.0 - smoothstep(0.25, 0.80, s.r)) * 0.17 * edge;
+    }
   }
-  return clamp(d * 3.2, 0.0, 1.0) * mix(0.35, 1.0, m.a);
+  return clamp(d * 4.0, 0.0, 1.0) * mix(0.35, 1.0, m.a);
 }
 `;
 
@@ -84,13 +90,14 @@ in vec2 vNdc;
 uniform vec2 uTan;
 uniform vec2 uSlab;   // lowest base, highest top
 uniform float uFrame;
+uniform vec2 uShift; // part of a pixel, different every time
 uniform vec3 uGroundLight;
 layout(location = 0) out vec4 outColor;  // light, share of the background that is hidden
 layout(location = 1) out vec4 outDepth;
 ${DENSITY}
 float hg(float c, float g) { float g2 = g * g; return (1.0 - g2) / pow(1.0 + g2 - 2.0 * g * c, 1.5); }
 void main() {
-  vec3 d = normalize(vec3(vNdc * uTan, -1.0) * mat3(viewMatrix)), eye = uCam;
+  vec3 d = normalize(vec3((vNdc + uShift) * uTan, -1.0) * mat3(viewMatrix)), eye = uCam;
   outColor = vec4(0.0);
   outDepth = vec4(1e6);
   // where the ray crosses the cloud layer; far away the layer sinks with the curve of the earth
@@ -124,8 +131,8 @@ void main() {
     float sig = 0.030, tau = od * sig * 0.9, e = sig * den;
     float powder = 1.0 - 0.55 * exp(-den * 3.0 - tau * 2.0);
     // light that was scattered many times gets further than Beer's law says
-    float sun = (exp(-tau) * ph0 * 0.62 + exp(-tau * 0.28) * ph1 * 0.34 + exp(-tau * 0.07) * 0.17) * powder;
-    vec3 sky = uAmbient * (0.75 + 1.15 * clamp(h, 0.0, 1.0)) + uGroundLight * (1.0 - clamp(h * 1.5, 0.0, 0.85));
+    float sun = (exp(-tau) * ph0 * 0.80 + exp(-tau * 0.25) * ph1 * 0.42 + exp(-tau * 0.06) * 0.17) * powder;
+    vec3 sky = uAmbient * (0.62 + 1.05 * clamp(h, 0.0, 1.0)) + uGroundLight * (1.0 - clamp(h * 1.5, 0.0, 0.85));
     vec3 light = uSunLight * sun * 1.22 + sky;
     float step_ = ds * 0.72, trans = exp(-e * step_);
     float w = clear * (1.0 - trans);
@@ -153,13 +160,13 @@ layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outDepth;
 void main() {
   vec2 uv = vNdc * 0.5 + 0.5, px = 1.0 / vec2(textureSize(uNow, 0));
-  vec4 now = texture(uNow, uv), lo = now, hi = now, sum = now;
+  vec4 now = texture(uNow, uv), lo = now, hi = now;
   float dep = texture(uNowDepth, uv).r;
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
     if (i == 0 && j == 0) continue;
     vec2 q = uv + vec2(float(i), float(j)) * px;
     vec4 c = texture(uNow, q);
-    lo = min(lo, c); hi = max(hi, c); sum += c;
+    lo = min(lo, c); hi = max(hi, c);
     dep = min(dep, texture(uNowDepth, q).r);
   }
   outDepth = vec4(dep);
@@ -167,8 +174,8 @@ void main() {
   vec4 c = uOldView * vec4(d * min(dep, 50000.0) + uMoved, 1.0);
   vec2 q = c.xy / c.w * 0.5 + 0.5;
   float keep = c.w > 0.0 && all(greaterThan(q, vec2(0.0))) && all(lessThan(q, vec2(1.0))) ? uKeep : 0.0;
-  vec4 mean = sum / 9.0, old = clamp(texture(uOld, q), min(lo, mean), max(hi, mean));
-  outColor = mix(mix(now, mean, 0.35), old, keep);
+  vec4 old = clamp(texture(uOld, q), lo, hi);
+  outColor = mix(now, old, keep);
 }
 `;
 
@@ -184,9 +191,16 @@ uniform sampler2D uDepthImage;
 uniform vec2 uTan;
 uniform vec4 uClip; // projection z terms, reversed
 out vec4 fragColor;
+/** Smooth enlargement: a cubic B-spline out of four filtered reads. */
+vec4 enlarge(sampler2D t, vec2 uv) {
+  vec2 size = vec2(textureSize(t, 0)), p = uv * size - 0.5, i = floor(p), f = p - i;
+  vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3;
+  vec2 g0 = w0 + w1, g1 = w2 + w3, a = (i - 0.5 + w1 / g0) / size, b = (i + 1.5 + w3 / g1) / size;
+  return (texture(t, a) * g0.x + texture(t, vec2(b.x, a.y)) * g1.x) * g0.y + (texture(t, vec2(a.x, b.y)) * g0.x + texture(t, b) * g1.x) * g1.y;
+}
 void main() {
   vec2 uv = vNdc * 0.5 + 0.5;
-  vec4 c = texture(uImage, uv);
+  vec4 c = enlarge(uImage, uv);
   if (c.a < 0.004) discard;
   float t = min(texture(uDepthImage, uv).r, 60000.0);
   vec3 ray = vec3(vNdc * uTan, -1.0), rel = normalize(ray * mat3(viewMatrix)) * t, ext, ins;
@@ -261,7 +275,7 @@ export class VolumeClouds {
     this.mapScene.add(mm);
     const field = { uNear: { value: this.maps[0].texture }, uFar: { value: this.maps[1].texture }, uNearRect: this.rects[0], uFarRect: this.rects[1], uAlt: this.alt, uNoise: this.noise, uDrift: this.drift };
     const flat = { depthTest: false, depthWrite: false };
-    this.march = sharedMaterial({ vertexShader: FULL_VERT, fragmentShader: `#define STEPS ${q.steps}\n#define LIGHT ${q.light}\n` + MARCH_FRAG, ...flat, uniforms: { ...field, uTan: { value: new THREE.Vector2() }, uSlab: { value: new THREE.Vector2() }, uFrame: { value: 0 }, uGroundLight: { value: new THREE.Vector3() } } });
+    this.march = sharedMaterial({ vertexShader: FULL_VERT, fragmentShader: `#define STEPS ${q.steps}\n#define LIGHT ${q.light}\n` + MARCH_FRAG, ...flat, uniforms: { ...field, uTan: { value: new THREE.Vector2() }, uSlab: { value: new THREE.Vector2() }, uFrame: { value: 0 }, uShift: { value: new THREE.Vector2() }, uGroundLight: { value: new THREE.Vector3() } } });
     this.blend = sharedMaterial({ vertexShader: FULL_VERT, fragmentShader: BLEND_FRAG, ...flat, uniforms: { uNow: { value: null }, uNowDepth: { value: null }, uOld: { value: null }, uTan: this.march.uniforms.uTan, uOldView: { value: new THREE.Matrix4() }, uMoved: { value: new THREE.Vector3() }, uKeep: { value: 0.9 } } });
     this.show = sharedMaterial({ vertexShader: SHOW_VERT, fragmentShader: SHOW_FRAG, transparent: true, depthWrite: false, depthTest: true, uniforms: { uImage: { value: null }, uDepthImage: { value: null }, uTan: this.march.uniforms.uTan, uClip: { value: new THREE.Vector4() } } });
     const tri = new THREE.BufferGeometry();
@@ -279,16 +293,17 @@ export class VolumeClouds {
   private gather(field: Clouds) {
     const a: number[] = [], b: number[] = [];
     let lo = Infinity, hi = -Infinity, thick = 1;
-    field.clouds.forEach((c) => { if (c.life > 0.03) { lo = Math.min(lo, c.y); hi = Math.max(hi, c.y); thick = Math.max(thick, c.h * 2.3); } });
+    field.clouds.forEach((c) => { if (c.life > 0.03) { lo = Math.min(lo, c.y); hi = Math.max(hi, c.y); thick = Math.max(thick, c.h * 2.6); } });
     if (lo === Infinity) { this.count = 0; return; }
     this.alt.value.set(lo - 1, 1 / Math.max(1, hi - lo + 2), 1 / thick);
     field.clouds.forEach((c, i) => {
       if (c.life <= 0.03) return;
-      const g = 0.45 + 0.55 * c.life, n = 6 + (i % 3), H = c.h * 2.2 * g;
-      a.push(c.x, c.z, c.w * 0.78 * g, 1); b.push(c.y, H, c.life, 0);
+      const g = 0.45 + 0.55 * c.life, n = 9 + (i % 4), H = c.h * 2.5 * g, id = Math.round(c.x * 0.37 + c.z * 0.11), turn = hash2(id, 9) * 6.283, long = 1 + 0.5 * hash2(id, 8);
+      const put = (u: number, v: number, r: number, t: number) => { a.push(c.x + (u * Math.cos(turn) * long - v * Math.sin(turn)), c.z + (u * Math.sin(turn) * long + v * Math.cos(turn)), r, t); b.push(c.y, H, c.life, 0); };
+      put((hash2(id, 5) - 0.5) * c.w * 0.5 * g, (hash2(id, 6) - 0.5) * c.w * 0.5 * g, c.w * 0.58 * g, 1);
       for (let k = 0; k < n; k++) {
-        const an = (k / n) * 6.283 + hash2(i, k, 1) * 1.1, r = c.w * g * (0.42 + 0.34 * hash2(i, k, 2)), s = c.w * g * (0.34 + 0.26 * hash2(i, k, 3));
-        a.push(c.x + Math.cos(an) * r, c.z + Math.sin(an) * r, s, 0.18 + 0.62 * hash2(i, k, 4)); b.push(c.y, H, c.life, 0);
+        const an = (k / n) * 6.283 + hash2(id, k, 1) * 1.3, r = c.w * g * (0.25 + 0.55 * hash2(id, k, 2)), s = c.w * g * (0.26 + 0.30 * hash2(id, k, 3));
+        put(Math.cos(an) * r, Math.sin(an) * r, s, 0.12 + 0.75 * hash2(id, k, 4) ** 1.4);
       }
     });
     this.count = a.length / 4;
@@ -333,6 +348,8 @@ export class VolumeClouds {
       const tan = Math.tan((camera.fov * Math.PI) / 360), u = this.march.uniforms, s = shared;
       u.uTan.value.set(tan * camera.aspect, tan);
       u.uFrame.value = this.frame % 64;
+      const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+      u.uShift.value.set((halton((this.frame % 16) + 1, 2) * 2 - 1) / w, (halton((this.frame % 16) + 1, 3) * 2 - 1) / h);
       const g = s.uSunLight.value, up = s.uSunDir.value.y;
       u.uGroundLight.value.set(g.x * 0.075, g.y * 0.085, g.z * 0.06).multiplyScalar(Math.max(0, up));
       // full-screen passes need the real camera's view for their rays
