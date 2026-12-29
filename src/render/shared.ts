@@ -162,9 +162,11 @@ export function makeDetailTexture(size = 256): THREE.DataTexture {
     norm[3].push(fbm(u, v, 14, 4, 71)); // waves
   }
   for (let c = 0; c < 4; c++) {
-    let lo = 9, hi = -9;
-    for (const v of norm[c]) { if (v < lo) lo = v; if (v > hi) hi = v; }
-    for (let i = 0; i < norm[c].length; i++) d[i * 4 + c] = Math.round(((norm[c][i] - lo) / (hi - lo)) * 255);
+    let lo = 9, hi = -9, sum = 0;
+    for (const v of norm[c]) { if (v < lo) lo = v; if (v > hi) hi = v; sum += v; }
+    // The average must be exactly one half, or detail would brighten or darken what it is laid over.
+    const mean = (sum / norm[c].length - lo) / (hi - lo), gamma = Math.log(0.5) / Math.log(mean);
+    for (let i = 0; i < norm[c].length; i++) d[i * 4 + c] = Math.round(Math.pow((norm[c][i] - lo) / (hi - lo), gamma) * 255);
   }
   const t = new THREE.DataTexture(d, size, size, THREE.RGBAFormat);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;

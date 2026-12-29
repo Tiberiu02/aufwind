@@ -37,11 +37,11 @@ function frame(now: number) {
   time += dt;
   session.settle();
   const inp = input.update(dt);
-  if (world.ready) session.update(dt, inp);
+  if (world.ready && !(window as unknown as { __freeze?: boolean }).__freeze) session.update(dt, inp);
   draw(dt);
   stage.adapt(real);
-  quiet = world.terrain.pending === 0 && world.ready ? quiet + 1 : 0;
-  Object.assign(window, { done: quiet > 3, stats: { phase: session.phase, alt: session.g.pos[1], drawn: world.terrain.drawn, gpu: world.terrain.gpuNodes, tris: stage.renderer.info.render.triangles, fail: world.terrain.failures } });
+  quiet = world.terrain.pending === 0 && world.ready && world.scenery.loadedTiles > 5 ? quiet + 1 : 0;
+  Object.assign(window, { done: quiet > 25, stats: { phase: session.phase, alt: session.g.pos[1], drawn: world.terrain.drawn, gpu: world.terrain.gpuNodes, tris: stage.renderer.info.render.triangles, fail: world.terrain.failures, chunks: world.scenery.treeChunks, vt: world.scenery.loadedTiles, cables: world.scenery.cableCount } });
   requestAnimationFrame(frame);
 }
 function draw(dt: number) {
@@ -49,7 +49,7 @@ function draw(dt: number) {
   view.update(time, dt, pose, session.runSpeed, session.rough, session.canopyPitch, session.inflation, session.footY);
   rig.update(dt, session, view);
   stage.camera.updateMatrixWorld();
-  world.update(dt);
+  world.update(dt, { x: session.g.pos[0], y: session.g.pos[1], z: session.g.pos[2] });
   view.renderShadow(stage.renderer, stage.camera, world.heightAt(session.g.pos[0], session.g.pos[2]));
   stage.render(time);
 }

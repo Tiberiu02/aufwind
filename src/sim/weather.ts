@@ -137,6 +137,8 @@ export class Weather {
   /** Base wind right now, with slow gusts and shifts. */
   private ux = 0;
   private uz = 0;
+  /** The same without gusts; thermals and their clouds lean with this. */
+  private readonly mean: { x: number; z: number };
   /** Thermals close to the player. */
   private near: Thermal[] = [];
   private nearTimer = 0;
@@ -149,6 +151,8 @@ export class Weather {
 
   constructor(private readonly s: WeatherSetup, useWorker = true) {
     this.cond = s.conditions;
+    const d = this.cond.windDir * DEG, v = this.cond.windSpeed / 3.6;
+    this.mean = { x: -Math.sin(d) * v, z: Math.cos(d) * v };
     this.worker = useWorker ? new Worker(new URL('../workers/weather.worker.ts', import.meta.url), { type: 'module' }) : null;
     if (this.worker) {
       this.worker.onmessage = (e: MessageEvent<WeatherReply>) => {
@@ -346,7 +350,7 @@ export class Weather {
   lean(q: Thermal, y: number) {
     const h = Math.max(0, Math.min(y, q.top) - q.ground);
     const k = (h / (q.strength * 0.75 + 1.1)) * 0.72;
-    return { x: this.ux * k, z: this.uz * k };
+    return { x: this.mean.x * k, z: this.mean.z * k };
   }
 
   /** Where the cloud of a thermal sits. */

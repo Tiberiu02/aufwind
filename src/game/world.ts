@@ -1,12 +1,14 @@
 /** Everything that belongs to one site: terrain, sky, weather, and what stands on the ground. */
 import * as THREE from 'three';
 import { DEG, clamp, hashString } from '../core/math';
+import { Clouds } from '../render/clouds';
 import { shared } from '../render/shared';
 import type { Stage } from '../render/stage';
 import { Weather, groundHeat, type Conditions } from '../sim/weather';
 import { sunDirection } from '../world/atmosphere';
 import { GeoFrame } from '../world/geo';
 import { IMAGERY } from '../world/sources';
+import { Scenery } from '../world/scenery';
 import { Terrain } from '../world/terrain';
 import type { Ground } from './session';
 import type { Site } from './sites';
@@ -14,10 +16,12 @@ import type { Site } from './sites';
 export class World implements Ground {
   readonly geo: GeoFrame;
   readonly terrain: Terrain;
+  readonly scenery: Scenery;
   weather: Weather;
   readonly launch: { x: number; z: number };
   readonly landing: { x: number; z: number };
   readonly sun: [number, number, number] = [0, 1, 0];
+  clouds: Clouds | null = null;
   private shadeTex: THREE.DataTexture | null = null;
   private weatherReady: Promise<void> | null = null;
   private disposed = false;
@@ -33,6 +37,8 @@ export class World implements Ground {
       cells: q.cells, workers: q.workers, detail: q.detail, budget: q.budget, maxAnisotropy: stage.maxAnisotropy,
     });
     stage.scene.add(this.terrain.group);
+    this.scenery = new Scenery(this.geo, this.terrain, q, site.flora, site.swiss || site.id === 'chamonix' || site.id === 'annecy');
+    stage.scene.add(this.scenery.group);
     this.applySun();
     this.weather = this.makeWeather();
   }
@@ -71,6 +77,12 @@ export class World implements Ground {
       if (this.disposed) return;
       const w = this.weather;
       const f = w.coarseField!;
+      this.clouds?.dispose();
+      this.clouds = null;
+      if (this.cond.clouds) {
+        this.clouds = new Clouds(w, { x: (this.launch.x + this.landing.x) / 2, z: (this.launch.z + this.landing.z) / 2 }, this.cond.base, this.stage.quality.clouds, hashString(this.site.id), (x, z) => this.terrain.heightAt(x, z));
+        this.stage.scene.add(this.clouds.mesh);
+      }
       const shade = await w.shade([...this.sun]);
       if (this.disposed || w !== this.weather) return;
       this.shadeTex?.dispose();
@@ -91,10 +103,12 @@ export class World implements Ground {
     return this.terrain.rootsReady && this.weather.ready;
   }
 
-  update(dt: number) {
+  update(dt: number, focus: { x: number; y: number; z: number }) {
     const { stage } = this;
     stage.sky.update(stage.camera.position.y);
     this.terrain.update(stage.camera, stage.pixels, dt > 0.03 ? 1 : 2);
+    this.scenery.update(dt, stage.camera.position, focus);
+    this.clouds?.update(dt, stage.camera.position);
     if (!this.weatherReady && this.terrain.rootsReady) void this.startWeather();
   }
 
@@ -111,8 +125,8 @@ export class World implements Ground {
     return flat && t.colorAt(x, z, this.rgb) && groundHeat(this.rgb) < 0.1;
   }
 
-  obstacle(_x: number, _y: number, _z: number, _r: number): 'tree' | 'house' | 'line' | null {
-    return null;
+  obstacle(x: number, y: number, z: number, r: number) {
+    return this.scenery.obstacle(x, y, z, r);
   }
 
   /** Bearing in degrees and distance in metres from one local point to another. */
@@ -123,6 +137,8 @@ export class World implements Ground {
   dispose() {
     this.disposed = true;
     this.stage.scene.remove(this.terrain.group);
+    this.scenery.dispose();
+    this.clouds?.dispose();
     this.terrain.dispose();
     this.weather.dispose();
     this.shadeTex?.dispose();

@@ -151,7 +151,7 @@ void main() {
   vec3 rel = (modelViewMatrix * vec4(p, 1.0)).xyz * mat3(viewMatrix);
   gl_Position = project(rel);
   float d = length(rel);
-  vFade = clamp(16.0 / d, 0.0, 1.0) * uCtl.w;
+  vFade = mix(0.9, 0.42, smoothstep(4.0, 16.0, d)) * clamp(30.0 / d, 0.0, 1.0) * uCtl.w;
   vColor = color;
   aerial(rel, vExt, vIns);
 }
@@ -164,7 +164,7 @@ in vec3 vIns;
 out vec4 fragColor;
 void main() {
   vec3 c = vColor * (uSunLight * 0.6 * max(uSunDir.y, 0.15) + uAmbient) * vExt + vIns;
-  fragColor = vec4(finish(c), 0.85 * vFade);
+  fragColor = vec4(finish(c), vFade);
 }
 `;
 

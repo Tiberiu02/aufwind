@@ -68,8 +68,8 @@ void main() {
     // Walls: the vertical photo is smeared there. Rebuild rock from its blurred colour and noise.
     float wall = steep * (1.0 - smoothstep(400.0, 5000.0, dist));
     vec3 soft = textureLod(uMap, uv, 4.0).rgb;
-    float rock = 0.42 + 0.75 * r.g * (0.55 + 0.9 * r2.g);
-    albedo = mix(albedo, mix(photo, soft, 0.6) * rock * 1.25, wall * 0.75);
+    float rock = 0.45 + 0.7 * r.g + 0.6 * (r2.g - 0.5);
+    albedo = mix(albedo, mix(photo, soft, 0.6) * rock * 1.2, wall * 0.75);
   }
   albedo = grade(albedo);
 
@@ -87,7 +87,7 @@ void main() {
   vec3 c = albedo * light;
 
   // ---- water: level ground that is bluer than it is red
-  float wet = smoothstep(0.75, 0.98, vWater) * smoothstep(-0.015, 0.03, max(photo.b, photo.g * 0.92) - photo.r);
+  float wet = smoothstep(0.75, 0.98, vWater) * smoothstep(0.72, 0.9, photo.b / max(photo.g, 0.004)) * smoothstep(-0.012, 0.012, photo.b - photo.r * 1.02);
   if (wet > 0.0) {
     vec3 v = vRel / dist;
     float fade = 1.0 / (1.0 + dist * 0.0016);

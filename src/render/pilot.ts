@@ -220,6 +220,7 @@ export class PilotView {
   setFirstPerson(v: boolean) {
     this.firstPerson = v;
     this.parts.head.visible = !v;
+    this.parts.torso.visible = !v;
   }
 
   look(yaw: number, pitch: number) {
