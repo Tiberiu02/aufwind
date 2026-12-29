@@ -396,10 +396,15 @@ export class Weather {
 
   /** Horizontal offset of a thermal's axis at height y. */
   lean(q: Thermal, y: number) {
-    const h = Math.max(0, Math.min(y, q.top) - q.ground);
-    const k = (h / (q.strength * 0.75 + 1.1)) * 0.72;
+    const k = Math.max(0, Math.min(y, q.top) - q.ground) * this.slant(q);
     return { x: this.mean.x * k, z: this.mean.z * k };
   }
+  /** Metres downwind for every metre up, per m/s of wind. */
+  private slant(q: Thermal) {
+    return 0.72 / (q.strength * 0.75 + 1.1);
+  }
+  /** Closeness to the core of the thermal last asked for, 0..1. */
+  private core = 0;
 
   /** Where the cloud of a thermal sits. */
   cloudPos(q: Thermal) {
@@ -410,6 +415,7 @@ export class Weather {
   private thermalLift(q: Thermal, x: number, y: number, z: number, agl: number): number {
     const span = q.top - q.ground;
     const h = (y - q.ground) / span;
+    this.core = 0;
     if (h > 1.04) return 0;
     const l = this.lean(q, y);
     const wob = 0.14 * q.radius;
@@ -421,7 +427,9 @@ export class Weather {
     // strongest in the lower middle, easing off below cloud base
     const prof = Math.pow(hh, 0.22) * (1.18 - 0.62 * hh) * (1 - smoothstep(0.97, 1.04, h));
     const w = q.strength * q.active * prof * smoothstep(0, 35, agl);
-    return w * Math.exp(-d2) * (1 - 0.92 * d2);
+    const e = Math.exp(-d2);
+    this.core = e * q.active * (1 - smoothstep(0.9, 1.04, h));
+    return w * e * (1 - 0.92 * d2);
   }
 
   /**
@@ -482,7 +490,18 @@ export class Weather {
 
     let lift = 0;
     const list = player ? this.near : this.thermals;
-    for (const q of list) lift += q.active > 0.01 ? this.thermalLift(q, x, y, z, agl) : 0;
+    let core = 0, slant = 0;
+    for (const q of list) {
+      if (q.active <= 0.01) continue;
+      lift += this.thermalLift(q, x, y, z, agl);
+      if (this.core > core) { core = this.core; slant = this.slant(q); }
+    }
+    if (core > 0) {
+      // Rising air travels along the leaning column, slower than the wind that blows around it.
+      const k = slant * Math.max(0, out[1] + lift), e = smoothstep(0.12, 0.6, core) * smoothstep(40, 160, agl);
+      out[0] = lerp(out[0], this.mean.x * k, e);
+      out[2] = lerp(out[2], this.mean.z * k, e);
+    }
     // What goes up comes down: gentle sink between the thermals.
     const top = this.cond.base + 100;
     lift -= 0.32 * this.cond.thermals * this.heating() * smoothstep(60, 400, agl) * (1 - smoothstep(top - 300, top, y));

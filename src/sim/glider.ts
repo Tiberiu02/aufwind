@@ -492,6 +492,10 @@ export class Glider {
     for (let i = 0; i < STRIPS; i++) s += 1 - this.infl[i];
     return s / STRIPS;
   }
+  /** Rate of climb, m/s. */
+  get climb() {
+    return this.vel[1];
+  }
   /** Rate of roll to the right, rad/s. */
   get roll() {
     return -this.w[2];

@@ -10,11 +10,30 @@ export interface Feel {
   /** Bank to the right in radians, and how fast it changes. */
   readonly bank: number;
   readonly roll: number;
+  /** Rate of climb, m/s. */
+  readonly climb: number;
   /** 0..1: the brake on that side (-1 left, 1 right) goes soft because that half is about to stall. */
   soft(side: number): number;
 }
 /** Standing on the ground. */
-export const LEVEL: Feel = { bank: 0, roll: 0, soft: () => 0 };
+export const LEVEL: Feel = { bank: 0, roll: 0, climb: 0, soft: () => 0 };
+
+/**
+ * How pilots stay in a thermal: they widen the turn while the lift gets better and tighten it as
+ * it fades, so every circle moves towards the core. The seat of the pants does the measuring.
+ */
+export class Centring {
+  private now = 0;
+  private before = 0;
+  private mean = 0;
+  /** Returns how much to tighten the turn, radians of bank. */
+  update(dt: number, climb: number) {
+    this.now = damp(this.now, climb, 3, dt);
+    this.before = damp(this.before, this.now, 1, dt);
+    this.mean = damp(this.mean, this.now, 0.12, dt);
+    return clamp((this.now - this.mean) * 0.04 - (this.now - this.before) * 0.4, -0.24, 0.24);
+  }
+}
 
 export class Steering {
   readonly out = { left: 0, right: 0, shift: 0 };
@@ -25,8 +44,9 @@ export class Steering {
   /**
    * @param ask -1 (left) .. 1 (right)
    * @param hard a steep turn, which becomes a spiral dive when it is held
+   * @param tighten from `Centring`
    */
-  update(dt: number, ask: number, hard: boolean, g: Feel) {
+  update(dt: number, ask: number, hard: boolean, g: Feel, tighten = 0) {
     const { bank, roll } = g;
     const o = this.out, on = Math.abs(ask) > 0.02;
     o.left = o.right = o.shift = 0;
@@ -42,7 +62,8 @@ export class Steering {
     let u: number;
     if (on) {
       // A tap corrects the course, holding leads into the bank that is good for circling.
-      const want = ask * (hard ? lerp(0.62, 1.15, clamp01(this.hold / 3)) : lerp(0.36, 0.58, clamp01((this.hold - 0.6) / 1.8)));
+      const want = ask * (hard ? lerp(0.62, 1.15, clamp01(this.hold / 3)) : lerp(0.36, 0.58, clamp01((this.hold - 0.6) / 1.8)))
+        + (hard ? 0 : ask * tighten * clamp01((this.hold - 3) / 3));
       u = want * 1.35 + (want - bank) * 1.6 - roll * 0.6;
     } else {
       // Rolling out: the outside hand levels the wing and catches the swing to the other side.
@@ -67,10 +88,10 @@ export class Steering {
  * bank the inside hand eases off, so the glider does not wind up into a spiral dive.
  * Changes `hands` (left and right pull, weight shift) in place.
  */
-export function easeHands(hands: { left: number; right: number; shift: number }, { bank, roll }: Feel) {
+export function easeHands(hands: { left: number; right: number; shift: number }, { bank, roll }: Feel, tighten = 0) {
   const diff = hands.right - hands.left, side = Math.sign(diff);
   if (!side) return;
-  const over = bank * side - (0.3 + 0.42 * Math.abs(diff)) + roll * side * 0.35;
+  const over = bank * side - (0.3 + 0.42 * Math.abs(diff) + tighten) + roll * side * 0.35;
   const f = clamp(1 - over / 0.22, 0.05, 1);
   if (side > 0) hands.right = hands.left + diff * f; else hands.left = hands.right - diff * f;
   if (hands.shift * bank > 0) hands.shift *= f;

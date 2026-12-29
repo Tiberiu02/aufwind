@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { Session } from '../src/game/session';
+import { Centring, easeHands, Steering } from '../src/game/steering';
 import { Weather, type Conditions } from '../src/sim/weather';
+import { WINGS } from '../src/sim/wings';
 import { GeoFrame } from '../src/world/geo';
 
 const geo = new GeoFrame({ lat: 46.7, lon: 7.8 });
@@ -41,6 +44,25 @@ describe('the moving air', () => {
     // strong enough to climb in, and gone a few hundred metres away
     expect(lift(w, t.x + l.x, y, t.z + l.z)).toBeGreaterThan(2);
     expect(lift(w, t.x + l.x + 420, y, t.z + l.z)).toBeLessThan(1);
+  });
+
+  it('carries a circling glider up instead of blowing it out of the thermal', async () => {
+    const w = await make({ windSpeed: 14 }), t = w.thermals.filter((q) => q.strength > 4 && q.radius > 150)[0];
+    const y = t.ground + 300, l = w.lean(t, y);
+    for (const thumbs of [false, true]) {
+      const s = new Session(WINGS[1], w, { heightAt: height, isWater: () => false, obstacle: () => null }, geo, { lat: 46.7, lon: 7.8, heading: 0 }, { lat: 46.7, lon: 7.8 });
+      const st = new Steering(), c = new Centring(), h = { left: 0, right: 0, shift: 0 };
+      s.assist = true;
+      s.startAirborne(t.x + l.x - 60, y, t.z + l.z, 0);
+      for (let i = 0; i < 120 * 60; i++) {
+        t.active = 0.9;
+        const tighten = c.update(1 / 60, s.g.climb);
+        let u = { left: 0, right: 0, shift: 0 };
+        if (thumbs) { h.left = 0; h.right = 0.45; h.shift = 0.65; easeHands(h, s.g, tighten); u = h; } else u = st.update(1 / 60, 1, false, s.g, tighten);
+        s.update(1 / 60, { brakeL: u.left, brakeR: u.right, shift: u.shift, bar: 0, launch: false });
+      }
+      expect(s.g.pos[1] - y).toBeGreaterThan(100);
+    }
   });
 
   it('has no thermals at night or when they are switched off', async () => {

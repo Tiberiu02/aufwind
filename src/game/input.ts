@@ -4,7 +4,7 @@
  */
 import { approach, clamp, clamp01, damp } from '../core/math';
 import type { PilotInput } from './session';
-import { easeHands, LEVEL, Steering, type Feel } from './steering';
+import { Centring, easeHands, LEVEL, Steering, type Feel } from './steering';
 
 export interface TouchZone {
   id: number;
@@ -42,6 +42,7 @@ export class Input {
   private both = 0;
   private barKey = 0;
   private readonly steering = new Steering();
+  private readonly centring = new Centring();
   private readonly hands = { left: 0, right: 0, shift: 0 };
   private lookId = -1;
   private lx = 0;
@@ -204,7 +205,8 @@ export class Input {
     if (this.tiltOn) ask += this.tilt;
 
     // ---- keys, stick and tilt ask for a turn; the steering works out the hands
-    const st = this.steering.update(dt, clamp(ask, -1, 1), has('ShiftLeft', 'ShiftRight') && dir !== 0, feel);
+    const tighten = this.assist ? this.centring.update(dt, feel.climb) : 0;
+    const st = this.steering.update(dt, clamp(ask, -1, 1), has('ShiftLeft', 'ShiftRight') && dir !== 0, feel, tighten);
     sh = st.shift;
     bl = Math.max(bl, this.both, this.both * 0.75 + st.left);
     br = Math.max(br, this.both, this.both * 0.75 + st.right);
@@ -223,7 +225,7 @@ export class Input {
       const h = this.hands;
       h.left = ease(tl); h.right = ease(tr);
       h.shift = clamp((h.right - h.left) * 1.5 + (tx / n) * 0.9, -1, 1);
-      if (this.assist) easeHands(h, feel);
+      if (this.assist) easeHands(h, feel, tighten);
       bl = Math.max(bl, h.left); br = Math.max(br, h.right);
       sh = clamp(sh + h.shift, -1, 1);
     }
