@@ -3,11 +3,13 @@
  * OpenStreetMap, coloured from the aerial photo underneath so they blend into it.
  */
 import * as THREE from 'three';
-import { clamp, hash2, lerp } from '../core/math';
+import { clamp, lerp } from '../core/math';
 import { solidMaterial } from '../render/objects';
-import { tint, merge, lin, type V3 } from '../render/sdf';
+import { tint, merge } from '../render/sdf';
 import type { Quality } from '../render/stage';
-import type { Label, VectorReply, VectorRequest } from '../workers/vector.worker';
+import { houseMaterial } from '../render/houses';
+import type { SunShadows } from '../render/shadows';
+import type { ForgetRequest, Label, RaiseReply, RaiseRequest, VectorReply, VectorRequest } from '../workers/vector.worker';
 import type { GeoFrame } from './geo';
 import type { Forest } from './forest';
 import { VECTOR } from './sources';
@@ -23,7 +25,9 @@ interface Tile {
   oz: number;
   size: number;
   data: VectorReply | null;
-  houses: THREE.InstancedMesh[];
+  houses: THREE.Mesh | null;
+  caster: THREE.Mesh | null;
+  raising: boolean;
   houseRes: number;
   used: number;
 }
@@ -54,12 +58,10 @@ export class Scenery {
   private readonly worker: Worker;
   private readonly tiles = new Map<string, Tile>();
   private readonly waits = new Map<number, (r: VectorReply) => void>();
-  private readonly houseMat = solidMaterial({ instanced: true, house: true, side: THREE.DoubleSide });
+  private readonly raises = new Map<number, (r: RaiseReply) => void>();
+  private readonly houseMat = houseMaterial();
   private readonly cabinMat = solidMaterial({ instanced: true });
   private readonly solid = solidMaterial();
-  private readonly geoGable: THREE.BufferGeometry;
-  private readonly geoWalls: THREE.BufferGeometry;
-  private readonly geoFlat: THREE.BufferGeometry;
   private url = '';
   private nextId = 1;
   private frame = 0;
@@ -76,15 +78,14 @@ export class Scenery {
   loadedTiles = 0;
   forest: Forest | null = null;
 
-  constructor(private readonly geo: GeoFrame, private readonly terrain: Terrain, private readonly q: Quality, private readonly alpineHouses: boolean) {
+  constructor(private readonly geo: GeoFrame, private readonly terrain: Terrain, private readonly q: Quality, private readonly alpineHouses: boolean, private readonly shadows: SunShadows) {
     this.worker = new Worker(new URL('../workers/vector.worker.ts', import.meta.url), { type: 'module' });
-    this.worker.onmessage = (e: MessageEvent<VectorReply>) => {
-      this.waits.get(e.data.id)?.(e.data);
-      this.waits.delete(e.data.id);
+    this.worker.onmessage = (e: MessageEvent<VectorReply | RaiseReply>) => {
+      const d = e.data;
+      if ('position' in d) { this.raises.get(d.id)?.(d); this.raises.delete(d.id); return; }
+      this.waits.get(d.id)?.(d);
+      this.waits.delete(d.id);
     };
-    this.geoGable = gableRoof();
-    this.geoWalls = walls();
-    this.geoFlat = flatRoof();
     this.group.add(this.cableGroup);
     void fetch(VECTOR.tilejson, { credentials: 'omit' }).then((r) => r.json()).then((j: { tiles: string[] }) => { this.url = j.tiles[0]; }).catch(() => {});
   }
@@ -141,7 +142,7 @@ export class Scenery {
 
   private loadTile(x: number, y: number) {
     const o = this.geo.tileOrigin(Z, x, y), key = `${x}/${y}`;
-    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size: this.geo.tileSize(Z), data: null, houses: [], houseRes: Infinity, used: this.frame };
+    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size: this.geo.tileSize(Z), data: null, houses: null, caster: null, raising: false, houseRes: Infinity, used: this.frame };
     this.tiles.set(key, t);
     void this.ask(Z, x, y, false).then((r) => {
       t.state = r.ok ? 'ready' : 'failed';
@@ -155,77 +156,63 @@ export class Scenery {
   // ------------------------------------------------------------------ houses
 
   private refreshHouses(t: Tile, cam: THREE.Vector3) {
-    const d = Math.hypot(Math.max(t.ox - cam.x, 0, cam.x - t.ox - t.size), Math.max(t.oz - cam.z, 0, cam.z - t.oz - t.size));
-    const R = this.q.scenery;
-    for (const m of t.houses) m.visible = d < R;
-    if (d > R * 0.9 || !t.data!.houses.length) return;
+    const d = Math.hypot(Math.max(t.ox - cam.x, 0, cam.x - t.ox - t.size), Math.max(t.oz - cam.z, 0, cam.z - t.oz - t.size)), R = this.q.scenery;
+    if (t.houses) t.houses.visible = d < R;
+    const o = t.data!.outline, at = t.data!.outlineAt, n = at.length - 1;
+    if (d > R * 0.95 || !n || t.raising) return;
+    // Finer ground has arrived: set the houses on it again.
     const res = this.terrain.resolutionAt(t.ox + t.size / 2, t.oz + t.size / 2);
     if (res > 9 || t.houseRes <= res * 2.1) return;
-    for (const m of t.houses) { this.group.remove(m); m.geometry.dispose(); m.dispose(); }
-    t.houses = [];
     t.houseRes = res;
-    const H = t.data!.houses, n = H.length / 6, rgb = this.rgb;
-    const gable: number[] = [], flat: number[] = [];
+    t.raising = true;
+    const ground = new Float32Array(n * 2), roofs = new Uint8Array(n * 3), rgb = this.rgb;
     for (let i = 0; i < n; i++) {
-      const area = 4 * H[i * 6 + 2] * H[i * 6 + 3], h = H[i * 6 + 5];
-      if (this.alpineHouses ? area < 700 && h < 17 : area < 140 && h < 9 && hash2(i, t.x) < 0.45) gable.push(i); else flat.push(i);
+      let x = 0, z = 0, low = Infinity;
+      const m = at[i + 1] - at[i];
+      for (let k = at[i]; k < at[i + 1]; k++) { const px = o[k * 2], pz = o[k * 2 + 1]; x += px / m; z += pz / m; low = Math.min(low, this.terrain.heightAt(t.ox + px, t.oz + pz)); }
+      const y = this.terrain.heightAt(t.ox + x, t.oz + z);
+      ground[i * 2] = y; ground[i * 2 + 1] = Math.min(low, y);
+      if (this.terrain.colorAt(t.ox + x, t.oz + z, rgb, true)) roofs.set(rgb, i * 3); else roofs.set([128, 92, 74], i * 3);
     }
-    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-    const paletteA: V3[] = ['#efebe1', '#e4dccb', '#80604a', '#64493a', '#f4f1ea', '#a88b70', '#dcd6ca', '#eae2cf', '#94765d'].map(lin);
-    const paletteB: V3[] = ['#efece4', '#dcd7cc', '#d5c8b2', '#ebe0ca', '#c7c2b8', '#d9bba6', '#f3f1ea'].map(lin);
-    const palette = this.alpineHouses ? paletteA : paletteB;
-    const build = (list: number[], roofGeo: THREE.BufferGeometry, isGable: boolean) => {
-      if (!list.length) return;
-      const W = new THREE.InstancedMesh(this.geoWalls.clone(), this.houseMat, list.length), T = new THREE.InstancedMesh(roofGeo.clone(), this.houseMat, list.length);
-      const tw = new Float32Array(list.length * 4), tt = new Float32Array(list.length * 4);
-      list.forEach((i, k) => {
-        const o = i * 6, x = H[o], z = H[o + 1], hl = H[o + 2], hw = H[o + 3], a = H[o + 4];
-        const y = this.terrain.heightAt(x, z);
-        const c = Math.cos(a), sn = Math.sin(a);
-        // lowest corner decides how far the walls reach down
-        let lo = y;
-        for (const [u, v] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) lo = Math.min(lo, this.terrain.heightAt(x + u * hl * c - v * hw * sn, z + u * hl * sn + v * hw * c));
-        const total = Math.max(3, H[o + 5] || 5);
-        const rise = isGable ? clamp(hw * 0.62, 1, 4.5) : 0;
-        const eave = Math.max(2.6, isGable ? Math.max(total - rise * 0.6, 3.4) : total);
-        Q.setFromAxisAngle(up, -a);
-        P.set(x - t.ox, lo - 0.5, z - t.oz);
-        M.compose(P, Q, S.set(hl, y + eave - lo + 0.5, hw));
-        W.setMatrixAt(k, M);
-        P.y = y + eave;
-        M.compose(P, Q, S.set(hl + (isGable ? 0.7 : 0), isGable ? rise : 0.35, hw + (isGable ? 0.7 : 0)));
-        T.setMatrixAt(k, M);
-        const pick = palette[(hash2(i, t.y, 7) * palette.length) | 0], col = t.data!.houseColor[i];
-        let w: V3 = pick;
-        if (col >= 0) { const c = lin('#' + col.toString(16).padStart(6, '0')), k2 = Math.max(...c) < 0.2 ? 0.6 : 0.2; w = [lerp(c[0], pick[0], k2), lerp(c[1], pick[1], k2), lerp(c[2], pick[2], k2)]; } // mapped colours tend to be extreme
-        const dim = 0.8 + 0.3 * hash2(i, t.x, 9);
-        tw.set([w[0] * dim, w[1] * dim, w[2] * dim, 1], k * 4);
-        if (this.terrain.colorAt(x, z, rgb, true)) {
-          const f = (v: number) => Math.pow(v / 255, 2.2) * 1.15;
-          let r = f(rgb[0]), g = f(rgb[1]), b = f(rgb[2]);
-          if (g > r) { const m = (r + g + b) / 3; r = m * 1.25; g = m * 0.95; b = m * 0.85; } // tree over the roof
-          tt.set([r, g, b, 1], k * 4);
-        } else tt.set([0.22, 0.12, 0.08, 1], k * 4);
-      });
-      W.geometry.setAttribute('aTint', new THREE.InstancedBufferAttribute(tw, 4));
-      T.geometry.setAttribute('aTint', new THREE.InstancedBufferAttribute(tt, 4));
-      for (const m of [W, T]) {
-        m.position.set(t.ox, 0, t.oz);
-        m.computeBoundingSphere();
-        m.frustumCulled = true;
-        this.group.add(m);
-        t.houses.push(m);
-      }
-    };
-    build(gable, this.geoGable, true);
-    build(flat, this.geoFlat, false);
+    const id = this.nextId++;
+    this.raises.set(id, (r) => { t.raising = false; if (t.data) this.putHouses(t, r); });
+    this.worker.postMessage({ raise: true, id, key: t.key, ground, roofs, alpine: this.alpineHouses } satisfies RaiseRequest, [ground.buffer, roofs.buffer]);
+  }
+
+  private putHouses(t: Tile, r: RaiseReply) {
+    this.takeHouses(t);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(r.position, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(r.normal, 4, true));
+    g.setAttribute('wall', new THREE.BufferAttribute(r.wall, 4));
+    g.setAttribute('color', new THREE.BufferAttribute(r.color, 4, true));
+    g.setIndex(new THREE.BufferAttribute(r.index, 1));
+    g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, this.houseMat);
+    m.position.set(t.ox, 0, t.oz);
+    this.group.add(m);
+    t.houses = m;
+    t.caster = new THREE.Mesh(g, this.shadows.solid);
+    t.caster.position.copy(m.position);
+    t.caster.frustumCulled = false;
+    t.caster.userData = { x: t.ox + t.size / 2, z: t.oz + t.size / 2, r: t.size * 0.71 };
+    this.shadows.scene.add(t.caster);
+    this.shadows.touch();
     this.nearX = 1e9;
   }
 
+  private takeHouses(t: Tile) {
+    if (t.caster) { this.shadows.scene.remove(t.caster); t.caster = null; }
+    if (!t.houses) return;
+    this.group.remove(t.houses);
+    t.houses.geometry.dispose();
+    t.houses = null;
+  }
+
   private dropTile(t: Tile) {
-    for (const m of t.houses) { this.group.remove(m); m.geometry.dispose(); m.dispose(); }
-    t.houses = [];
+    this.takeHouses(t);
     t.data = null;
+    this.worker.postMessage({ forget: t.key } satisfies ForgetRequest);
   }
 
   // ------------------------------------------------------------------ cableways
@@ -378,11 +365,11 @@ export class Scenery {
     const R = 54;
     this.forest?.each(x, z, R, (tx, ty, tz, h, r) => { if (h > 3) this.near.push({ x: tx, z: tz, y0: ty, y1: ty + h * 0.93, r: Math.min(r * 0.72, h * 0.3) + 0.2, tree: true, hl: 0, hw: 0, a: 0 }); });
     for (const t of this.tiles.values()) {
-      if (!t.houses.length || x < t.ox - 60 || z < t.oz - 60 || x > t.ox + t.size + 60 || z > t.oz + t.size + 60) continue;
+      if (!t.houses || !t.data || x < t.ox - 60 || z < t.oz - 60 || x > t.ox + t.size + 60 || z > t.oz + t.size + 60) continue;
       const H = t.data!.houses;
       for (let i = 0; i < H.length; i += 6) if (Math.abs(H[i] - x) < R + 30 && Math.abs(H[i + 1] - z) < R + 30) {
         const y = this.terrain.heightAt(H[i], H[i + 1]);
-        this.near.push({ x: H[i], z: H[i + 1], y0: y - 2, y1: y + Math.max(3, H[i + 5]) + 0.8, r: 0, tree: false, hl: H[i + 2], hw: H[i + 3], a: H[i + 4] });
+        this.near.push({ x: H[i], z: H[i + 1], y0: y - 2, y1: y + Math.max(3, H[i + 5]), r: 0, tree: false, hl: H[i + 2], hw: H[i + 3], a: H[i + 4] });
       }
     }
   }
@@ -432,30 +419,4 @@ export class Scenery {
     this.solid.dispose();
     this.group.removeFromParent();
   }
-}
-
-// ---------------------------------------------------------------------- house parts, unit size
-
-const white: V3 = [1, 1, 1];
-
-/** Four walls, 1 high, with rows of windows painted in. */
-function walls(): THREE.BufferGeometry {
-  const g = new THREE.BoxGeometry(2, 1, 2);
-  g.translate(0, 0.5, 0);
-  return tint(g, ...white, 0.02);
-}
-function flatRoof(): THREE.BufferGeometry {
-  const g = new THREE.BoxGeometry(2, 1, 2);
-  g.translate(0, 0.5, 0);
-  return tint(g, ...white, 0);
-}
-/** Gable roof with the ridge along x, plus the triangular walls under it. */
-function gableRoof(): THREE.BufferGeometry {
-  const p = [-1, 0, -1, 1, 0, -1, 1, 1, 0, -1, 1, 0, -1, 0, 1, 1, 0, 1, 1, 1, 0, -1, 1, 0, -0.93, 0, -0.93, -0.93, 0, 0.93, -0.93, 0.95, 0, 0.93, 0, -0.93, 0.93, 0, 0.93, 0.93, 0.95, 0];
-  const n = [0, 0.7, -0.7, 0, 0.7, -0.7, 0, 0.7, -0.7, 0, 0.7, -0.7, 0, 0.7, 0.7, 0, 0.7, 0.7, 0, 0.7, 0.7, 0, 0.7, 0.7, -1, 0, 0, -1, 0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0];
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p), 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n), 3));
-  g.setIndex([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 8, 9, 10, 11, 13, 12]);
-  return tint(g, ...white, 0.03);
 }

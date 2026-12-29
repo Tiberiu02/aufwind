@@ -57,14 +57,14 @@ export class World implements Ground {
       relief: q.relief, surface: q.surface, lidar: site.swiss, trees: q.forest.reach,
     });
     stage.scene.add(this.terrain.group);
-    this.scenery = new Scenery(this.geo, this.terrain, q, site.swiss || site.id === 'chamonix' || site.id === 'annecy');
+    this.shadows = new SunShadows(stage.renderer, q.shadows);
+    this.scenery = new Scenery(this.geo, this.terrain, q, site.swiss || site.id === 'chamonix' || site.id === 'annecy', this.shadows);
     stage.scene.add(this.scenery.group);
     const L = this.launch, T = this.landing, hd = site.launch.heading * DEG, a = Math.atan2(L.x - T.x, L.z - T.z);
     const clear = [
       { ax: L.x - Math.sin(hd) * 8, az: L.z + Math.cos(hd) * 8, bx: L.x + Math.sin(hd) * 140, bz: L.z - Math.cos(hd) * 140, r: 24 },
       { ax: T.x, az: T.z, bx: T.x + Math.sin(a) * 60, bz: T.z + Math.cos(a) * 60, r: 32 },
     ];
-    this.shadows = new SunShadows(stage.renderer, q.shadows);
     this.forest = new Forest(stage.renderer, this.geo, this.terrain, q.forest, site.flora, IMAGERY[site.imagery], site.swiss, site.larch ?? 0.15, this.shadows, clear);
     this.scenery.forest = this.forest;
     stage.scene.add(this.forest.group);
@@ -165,11 +165,13 @@ export class World implements Ground {
     this.ground.set(eye.x + (this.ahead.x / flat) * lead, 0, eye.z + (this.ahead.z / flat) * lead);
     this.ground.y = this.terrain.heightAt(this.ground.x, this.ground.z);
     this.shadows.update(dt, eye, this.ground, above);
+    if (this.clouds) this.clouds.mesh.visible = !stage.volume;
     this.clouds?.update(dt, stage.camera.position);
+    stage.volume?.render(this.clouds, stage.camera, { x: this.breeze[0], z: this.breeze[2] }, dt, stage.renderer.domElement.width, stage.pixels);
     if (this.terrain.rootsReady) this.props.update(dt, stage.camera.position);
+    if (this.terrain.rootsReady && this.weather.ready) this.weather.windAt(eye.x, eye.y, eye.z, this.breeze, false);
     if (this.grass && this.terrain.rootsReady && this.weather.ready) {
       const c = stage.camera.position;
-      this.weather.windAt(c.x, c.y, c.z, this.breeze, false);
       this.grass.update(dt, c, { x: this.breeze[0], z: this.breeze[2] });
     }
     this.traffic.group.visible = this.showTraffic;

@@ -1,0 +1,370 @@
+/**
+ * Clouds with real volume. The clouds of the weather model are drawn from above into two maps
+ * (where, how high, how thick); rays then walk through that layer, carve billows out of it with
+ * 3D noise, and collect the sunlight that makes it through. This happens at a quarter of the
+ * resolution and is averaged over time, which keeps it affordable.
+ */
+import * as THREE from 'three';
+import { hash2 } from '../core/math';
+import type { Clouds } from './clouds';
+import { shared, sharedMaterial } from './shared';
+
+const MAP_VERT = /* glsl */ `
+in vec2 corner;
+in vec4 iAt;    // x, z, radius, height share
+in vec4 iMore;  // base, thickness, life
+uniform vec4 uRect;
+uniform vec3 uAlt;
+out vec2 vQ;
+out vec4 vMore;
+void main() {
+  vQ = corner;
+  vMore = vec4(iAt.w, (iMore.x - uAlt.x) * uAlt.y, iMore.y * uAlt.z, iMore.z);
+  gl_Position = vec4(((iAt.xy + corner * iAt.z) - uRect.xy) * uRect.z * 2.0, 0.0, 1.0);
+}
+`;
+const MAP_FRAG = /* glsl */ `
+in vec2 vQ;
+in vec4 vMore;
+out vec4 fragColor;
+void main() {
+  float r2 = dot(vQ, vQ);
+  if (r2 > 1.0) discard;
+  float dome = (1.0 - r2) * vMore.x;
+  fragColor = vec4(dome, vMore.y, vMore.z, vMore.w * smoothstep(0.0, 0.15, 1.0 - r2));
+}
+`;
+
+const FULL_VERT = /* glsl */ `
+in vec3 position;
+out vec2 vNdc;
+void main() { vNdc = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }
+`;
+
+const DENSITY = /* glsl */ `
+precision highp sampler3D;
+uniform sampler2D uNear;
+uniform sampler2D uFar;
+uniform vec4 uNearRect; // centre, 1 / width
+uniform vec4 uFarRect;
+uniform vec3 uAlt;      // lowest base, 1 / spread of bases, 1 / greatest thickness
+uniform sampler3D uNoise;
+uniform vec3 uDrift;
+
+vec4 cloudMap(vec2 xz) {
+  vec2 q = (xz - uNearRect.xy) * uNearRect.z;
+  if (max(abs(q.x), abs(q.y)) < 0.49) return textureLod(uNear, q + 0.5, 0.0);
+  q = (xz - uFarRect.xy) * uFarRect.z;
+  if (max(abs(q.x), abs(q.y)) > 0.495) return vec4(0.0);
+  return textureLod(uFar, q + 0.5, 0.0);
+}
+/** Density at a point; h is the height in the cloud, 0 at its base. */
+float cloudAt(vec3 p, vec4 m, bool fine, out float h) {
+  float base = uAlt.x + m.g / uAlt.y, thick = m.b / uAlt.z + 1.0;
+  h = (p.y - base) / thick;
+  if (h < -0.04 || h > 1.05 || m.a < 0.01) return 0.0;
+  float top = sqrt(max(m.r, 0.0));
+  // flat below, bulging above
+  float body = min(top - h, (h + 0.03) * 9.0) * smoothstep(0.0, 0.25, top) ;
+  if (body < -0.02) return 0.0;
+  vec3 q = p - uDrift;
+  vec4 n = textureLod(uNoise, q * vec3(0.00105, 0.00125, 0.00105), 0.0);
+  float carve = (1.0 - n.r) * mix(0.44, 0.66, clamp(h * 1.4, 0.0, 1.0));
+  float d = body * 1.55 - carve + 0.10 * m.a;
+  if (fine && d > -0.02 && d < 0.5) {
+    vec4 f = textureLod(uNoise, q * vec3(0.0046, 0.0050, 0.0046) + 0.31, 0.0);
+    d -= (1.0 - f.g) * 0.24 * (1.0 - smoothstep(0.1, 0.5, d));
+  }
+  return clamp(d * 3.2, 0.0, 1.0) * mix(0.35, 1.0, m.a);
+}
+`;
+
+const MARCH_FRAG = /* glsl */ `
+in vec2 vNdc;
+uniform vec2 uTan;
+uniform vec2 uSlab;   // lowest base, highest top
+uniform float uFrame;
+uniform vec3 uGroundLight;
+layout(location = 0) out vec4 outColor;  // light, share of the background that is hidden
+layout(location = 1) out vec4 outDepth;
+${DENSITY}
+float hg(float c, float g) { float g2 = g * g; return (1.0 - g2) / pow(1.0 + g2 - 2.0 * g * c, 1.5); }
+void main() {
+  vec3 d = normalize(vec3(vNdc * uTan, -1.0) * mat3(viewMatrix)), eye = uCam;
+  outColor = vec4(0.0);
+  outDepth = vec4(1e6);
+  // where the ray crosses the cloud layer; far away the layer sinks with the curve of the earth
+  float bend = 0.0;
+  vec2 hit = vec2(uSlab.x - eye.y, uSlab.y - eye.y) / (abs(d.y) < 1e-4 ? 1e-4 : d.y);
+  float t0 = max(min(hit.x, hit.y), 0.0), t1 = min(max(hit.x, hit.y), 62000.0);
+  if (t1 <= t0 || t0 > 60000.0) return;
+  float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)) + uFrame * 0.38196601));
+  float t = t0 + noise * max(30.0, t0 * 0.02), clear = 1.0, sumT = 0.0, sumW = 0.0;
+  float mu = dot(d, uSunDir);
+  float ph0 = mix(hg(mu, 0.72), hg(mu, -0.22), 0.42), ph1 = mix(hg(mu, 0.36), hg(mu, -0.11), 0.5);
+  vec3 col = vec3(0.0);
+  for (int i = 0; i < STEPS; i++) {
+    if (t > t1 || clear < 0.02) break;
+    float ds = max(34.0, t * 0.0125);
+    vec3 p = eye + d * t;
+    p.y += dot(d.xz, d.xz) * t * t * CURVE;
+    vec4 m = cloudMap(p.xz);
+    if (m.a < 0.01) { t += ds * 2.4; continue; }
+    float h, den = cloudAt(p, m, t < 26000.0, h);
+    if (den <= 0.0) { t += ds * 0.9; continue; }
+    // sunlight that reaches this point
+    float od = 0.0, l = 24.0, at = 12.0;
+    for (int k = 0; k < LIGHT; k++) {
+      vec3 q = p + uSunDir * at;
+      vec4 mq = cloudMap(q.xz);
+      float hq;
+      if (mq.a > 0.01) od += cloudAt(q, mq, false, hq) * l;
+      l *= 1.9; at += l * 0.75;
+    }
+    float sig = 0.030, tau = od * sig * 0.9, e = sig * den;
+    float powder = 1.0 - 0.55 * exp(-den * 3.0 - tau * 2.0);
+    // light that was scattered many times gets further than Beer's law says
+    float sun = (exp(-tau) * ph0 * 0.62 + exp(-tau * 0.28) * ph1 * 0.34 + exp(-tau * 0.07) * 0.17) * powder;
+    vec3 sky = uAmbient * (0.75 + 1.15 * clamp(h, 0.0, 1.0)) + uGroundLight * (1.0 - clamp(h * 1.5, 0.0, 0.85));
+    vec3 light = uSunLight * sun * 1.22 + sky;
+    float step_ = ds * 0.72, trans = exp(-e * step_);
+    float w = clear * (1.0 - trans);
+    col += light * w;
+    sumT += t * w; sumW += w;
+    clear *= trans;
+    t += step_;
+  }
+  if (sumW < 0.004) return;
+  outColor = vec4(col, 1.0 - clear);
+  outDepth = vec4(sumT / sumW);
+}
+`;
+
+const BLEND_FRAG = /* glsl */ `
+in vec2 vNdc;
+uniform sampler2D uNow;
+uniform sampler2D uNowDepth;
+uniform sampler2D uOld;
+uniform vec2 uTan;
+uniform mat4 uOldView;  // world, relative to the camera now, to clip space of the last picture
+uniform vec3 uMoved;
+uniform float uKeep;
+layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outDepth;
+void main() {
+  vec2 uv = vNdc * 0.5 + 0.5, px = 1.0 / vec2(textureSize(uNow, 0));
+  vec4 now = texture(uNow, uv), lo = now, hi = now, sum = now;
+  float dep = texture(uNowDepth, uv).r;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    if (i == 0 && j == 0) continue;
+    vec2 q = uv + vec2(float(i), float(j)) * px;
+    vec4 c = texture(uNow, q);
+    lo = min(lo, c); hi = max(hi, c); sum += c;
+    dep = min(dep, texture(uNowDepth, q).r);
+  }
+  outDepth = vec4(dep);
+  vec3 d = normalize(vec3(vNdc * uTan, -1.0) * mat3(viewMatrix));
+  vec4 c = uOldView * vec4(d * min(dep, 50000.0) + uMoved, 1.0);
+  vec2 q = c.xy / c.w * 0.5 + 0.5;
+  float keep = c.w > 0.0 && all(greaterThan(q, vec2(0.0))) && all(lessThan(q, vec2(1.0))) ? uKeep : 0.0;
+  vec4 mean = sum / 9.0, old = clamp(texture(uOld, q), min(lo, mean), max(hi, mean));
+  outColor = mix(mix(now, mean, 0.35), old, keep);
+}
+`;
+
+const SHOW_VERT = /* glsl */ `
+in vec3 position;
+out vec2 vNdc;
+void main() { vNdc = position.xy; gl_Position = vec4(position.xy, 0.5, 1.0); }
+`;
+const SHOW_FRAG = /* glsl */ `
+in vec2 vNdc;
+uniform sampler2D uImage;
+uniform sampler2D uDepthImage;
+uniform vec2 uTan;
+uniform vec4 uClip; // projection z terms, reversed
+out vec4 fragColor;
+void main() {
+  vec2 uv = vNdc * 0.5 + 0.5;
+  vec4 c = texture(uImage, uv);
+  if (c.a < 0.004) discard;
+  float t = min(texture(uDepthImage, uv).r, 60000.0);
+  vec3 ray = vec3(vNdc * uTan, -1.0), rel = normalize(ray * mat3(viewMatrix)) * t, ext, ins;
+  float z = -t / length(ray), clip = (uClip.x * z + uClip.y) / -z;
+  gl_FragDepth = uClip.z > 0.5 ? clip : clip * 0.5 + 0.5;
+  aerial(rel, ext, ins);
+  fragColor = vec4(finish(c.rgb / c.a * ext + ins), c.a);
+}
+`;
+
+export interface VolumeQuality { share: number; steps: number; light: number }
+
+const target = (w: number, h: number) => {
+  const t = new THREE.WebGLRenderTarget(w, h, { count: 2, type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
+  return t;
+};
+
+export class VolumeClouds {
+  /** Drawn with the scene, over everything that lies behind the clouds. */
+  readonly mesh: THREE.Mesh;
+  private readonly scene = new THREE.Scene();
+  private readonly quad: THREE.Mesh;
+  private readonly cam = new THREE.OrthographicCamera();
+  private readonly maps: THREE.WebGLRenderTarget[];
+  private readonly lobes = new THREE.InstancedBufferGeometry();
+  private readonly mapMat: THREE.RawShaderMaterial;
+  private readonly mapScene = new THREE.Scene();
+  private readonly march: THREE.RawShaderMaterial;
+  private readonly blend: THREE.RawShaderMaterial;
+  private readonly show: THREE.RawShaderMaterial;
+  private now: THREE.WebGLRenderTarget | null = null;
+  private hist: THREE.WebGLRenderTarget[] = [];
+  private version = -1;
+  private frame = 0;
+  private fresh = true;
+  private readonly at = new THREE.Vector3(1e9, 0, 0);
+  private readonly lastCam = new THREE.Vector3();
+  private readonly lastView = new THREE.Matrix4();
+  private readonly noise: { value: THREE.Data3DTexture };
+  private readonly alt = { value: new THREE.Vector3(0, 1, 1) };
+  private readonly rects = [{ value: new THREE.Vector4() }, { value: new THREE.Vector4() }];
+  private readonly drift = { value: new THREE.Vector3() };
+  private ready = false;
+  private count = 0;
+
+  static supported(r: THREE.WebGLRenderer) {
+    return r.extensions.has('EXT_color_buffer_float') || r.extensions.has('EXT_color_buffer_half_float');
+  }
+
+  constructor(private readonly renderer: THREE.WebGLRenderer, private readonly q: VolumeQuality) {
+    this.noise = { value: new THREE.Data3DTexture(new Uint8Array([128, 128, 128, 128]), 1, 1, 1) };
+    this.noise.value.needsUpdate = true;
+    const w = new Worker(new URL('../workers/material.worker.ts', import.meta.url), { type: 'module' }), N = 64;
+    w.onmessage = (e: MessageEvent<Uint8Array<ArrayBuffer>>) => {
+      w.terminate();
+      const t = new THREE.Data3DTexture(e.data, N, N, N);
+      t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
+      t.minFilter = t.magFilter = THREE.LinearFilter;
+      t.unpackAlignment = 1;
+      t.needsUpdate = true;
+      this.noise.value.dispose();
+      this.noise.value = t;
+      this.ready = this.fresh = true;
+    };
+    w.postMessage({ noise: N });
+    this.maps = [0, 1].map(() => new THREE.WebGLRenderTarget(512, 512, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }));
+    this.lobes.setAttribute('corner', new THREE.BufferAttribute(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), 2));
+    this.lobes.setIndex([0, 1, 2, 2, 1, 3]);
+    this.mapMat = sharedMaterial({ vertexShader: MAP_VERT, fragmentShader: MAP_FRAG, depthTest: false, depthWrite: false, transparent: true, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, uniforms: { uRect: { value: new THREE.Vector4() }, uAlt: this.alt } });
+    const mm = new THREE.Mesh(this.lobes, this.mapMat);
+    mm.frustumCulled = false;
+    this.mapScene.add(mm);
+    const field = { uNear: { value: this.maps[0].texture }, uFar: { value: this.maps[1].texture }, uNearRect: this.rects[0], uFarRect: this.rects[1], uAlt: this.alt, uNoise: this.noise, uDrift: this.drift };
+    const flat = { depthTest: false, depthWrite: false };
+    this.march = sharedMaterial({ vertexShader: FULL_VERT, fragmentShader: `#define STEPS ${q.steps}\n#define LIGHT ${q.light}\n` + MARCH_FRAG, ...flat, uniforms: { ...field, uTan: { value: new THREE.Vector2() }, uSlab: { value: new THREE.Vector2() }, uFrame: { value: 0 }, uGroundLight: { value: new THREE.Vector3() } } });
+    this.blend = sharedMaterial({ vertexShader: FULL_VERT, fragmentShader: BLEND_FRAG, ...flat, uniforms: { uNow: { value: null }, uNowDepth: { value: null }, uOld: { value: null }, uTan: this.march.uniforms.uTan, uOldView: { value: new THREE.Matrix4() }, uMoved: { value: new THREE.Vector3() }, uKeep: { value: 0.9 } } });
+    this.show = sharedMaterial({ vertexShader: SHOW_VERT, fragmentShader: SHOW_FRAG, transparent: true, depthWrite: false, depthTest: true, uniforms: { uImage: { value: null }, uDepthImage: { value: null }, uTan: this.march.uniforms.uTan, uClip: { value: new THREE.Vector4() } } });
+    const tri = new THREE.BufferGeometry();
+    tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+    this.quad = new THREE.Mesh(tri, this.march);
+    this.quad.frustumCulled = false;
+    this.scene.add(this.quad);
+    this.mesh = new THREE.Mesh(tri, this.show);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 15;
+    this.mesh.visible = false;
+  }
+
+  /** Clouds as lobes: one main dome and smaller ones leaning on it. */
+  private gather(field: Clouds) {
+    const a: number[] = [], b: number[] = [];
+    let lo = Infinity, hi = -Infinity, thick = 1;
+    field.clouds.forEach((c) => { if (c.life > 0.03) { lo = Math.min(lo, c.y); hi = Math.max(hi, c.y); thick = Math.max(thick, c.h * 2.3); } });
+    if (lo === Infinity) { this.count = 0; return; }
+    this.alt.value.set(lo - 1, 1 / Math.max(1, hi - lo + 2), 1 / thick);
+    field.clouds.forEach((c, i) => {
+      if (c.life <= 0.03) return;
+      const g = 0.45 + 0.55 * c.life, n = 6 + (i % 3), H = c.h * 2.2 * g;
+      a.push(c.x, c.z, c.w * 0.78 * g, 1); b.push(c.y, H, c.life, 0);
+      for (let k = 0; k < n; k++) {
+        const an = (k / n) * 6.283 + hash2(i, k, 1) * 1.1, r = c.w * g * (0.42 + 0.34 * hash2(i, k, 2)), s = c.w * g * (0.34 + 0.26 * hash2(i, k, 3));
+        a.push(c.x + Math.cos(an) * r, c.z + Math.sin(an) * r, s, 0.18 + 0.62 * hash2(i, k, 4)); b.push(c.y, H, c.life, 0);
+      }
+    });
+    this.count = a.length / 4;
+    this.lobes.setAttribute('iAt', new THREE.InstancedBufferAttribute(new Float32Array(a), 4));
+    this.lobes.setAttribute('iMore', new THREE.InstancedBufferAttribute(new Float32Array(b), 4));
+    this.lobes.instanceCount = this.count;
+    this.march.uniforms.uSlab.value.set(lo - 30, hi + thick);
+  }
+
+  render(field: Clouds | null, camera: THREE.PerspectiveCamera, wind: { x: number; z: number }, dt: number, width: number, height: number) {
+    const r = this.renderer;
+    this.mesh.visible = false;
+    if (!field || !this.ready) return;
+    const old = r.getRenderTarget(), auto = r.autoClear, clear = r.getClearColor(new THREE.Color()), alpha = r.getClearAlpha();
+    r.autoClear = false;
+    const cam = camera.position;
+    // The billows drift with the wind and keep rising, so clouds are never still.
+    this.drift.value.x += wind.x * dt * 0.35; this.drift.value.z += wind.z * dt * 0.35; this.drift.value.y += dt * 1.1;
+    if (field.version !== this.version || this.at.distanceTo(cam) > 900) {
+      if (field.version !== this.version && this.frame % 3 === 0) { this.version = field.version; this.gather(field); }
+      this.at.copy(cam);
+      r.setClearColor(0x000000, 0);
+      [22000, 122000].forEach((wide, k) => {
+        const px = wide / 512, x = Math.round(cam.x / px) * px, z = Math.round(cam.z / px) * px;
+        this.rects[k].value.set(x, z, 1 / wide, 0);
+        this.mapMat.uniforms.uRect.value.copy(this.rects[k].value);
+        r.setRenderTarget(this.maps[k]);
+        r.clear(true, false, false);
+        if (this.count) r.render(this.mapScene, this.cam);
+      });
+    }
+    const w = Math.max(8, Math.round(width * this.q.share)), h = Math.max(8, Math.round(height * this.q.share));
+    if (!this.now || this.now.width !== w || this.now.height !== h) {
+      this.now?.dispose();
+      for (const t of this.hist) t.dispose();
+      this.now = target(w, h);
+      this.hist = [target(w, h), target(w, h)];
+      this.fresh = true;
+    }
+    if (this.count) {
+      this.frame++;
+      const tan = Math.tan((camera.fov * Math.PI) / 360), u = this.march.uniforms, s = shared;
+      u.uTan.value.set(tan * camera.aspect, tan);
+      u.uFrame.value = this.frame % 64;
+      const g = s.uSunLight.value, up = s.uSunDir.value.y;
+      u.uGroundLight.value.set(g.x * 0.075, g.y * 0.085, g.z * 0.06).multiplyScalar(Math.max(0, up));
+      // full-screen passes need the real camera's view for their rays
+      const pass = (m: THREE.RawShaderMaterial, t: THREE.WebGLRenderTarget) => { this.quad.material = m; r.setRenderTarget(t); r.render(this.scene, camera); };
+      pass(this.march, this.now);
+      const [from, to] = this.frame % 2 ? this.hist : [this.hist[1], this.hist[0]], b = this.blend.uniforms;
+      b.uNow.value = this.now.textures[0]; b.uNowDepth.value = this.now.textures[1]; b.uOld.value = from.textures[0];
+      b.uOldView.value.copy(this.lastView);
+      b.uMoved.value.set(cam.x - this.lastCam.x, cam.y - this.lastCam.y, cam.z - this.lastCam.z);
+      b.uKeep.value = this.fresh ? 0 : 0.88;
+      pass(this.blend, to);
+      this.fresh = false;
+      this.lastCam.copy(cam);
+      this.lastView.copy(camera.matrixWorldInverse).setPosition(0, 0, 0).premultiply(camera.projectionMatrix);
+      this.show.uniforms.uImage.value = to.textures[0];
+      this.show.uniforms.uDepthImage.value = to.textures[1];
+      const e = camera.projectionMatrix.elements;
+      this.show.uniforms.uClip.value.set(e[10], e[14], r.capabilities.reversedDepthBuffer ? 1 : 0, 0);
+      this.mesh.visible = true;
+    }
+    r.setRenderTarget(old);
+    r.autoClear = auto;
+    r.setClearColor(clear, alpha);
+  }
+
+  dispose() {
+    this.now?.dispose();
+    for (const t of [...this.hist, ...this.maps]) t.dispose();
+    this.noise.value.dispose();
+    this.lobes.dispose();
+    this.quad.geometry.dispose();
+    for (const m of [this.mapMat, this.march, this.blend, this.show]) m.dispose();
+    this.mesh.removeFromParent();
+  }
+}

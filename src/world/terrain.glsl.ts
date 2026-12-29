@@ -128,7 +128,10 @@ void main() {
     if (w4 * (1.0 - tall) > 0.04) layer(0.0, pos, 2.0, w4 * (1.0 - tall));
     if (w4 * tall > 0.04) layer(1.0, pos, 4.0, w4 * tall);
     if (w1 > 0.04) layer(2.0, pos, 4.0, w1);
-    if (w5 > 0.04) layer(3.0, pos, 8.0, w5);
+    // bare ground: loose stones on slopes and high up, yards and squares down in the valley
+    float scree = max(smoothstep(0.985, 0.94, n.y), smoothstep(1500.0, 2000.0, world.y));
+    if (w5 * scree > 0.04) layer(3.0, pos, 8.0, w5 * scree);
+    if (w5 * (1.0 - scree) > 0.04) layer(7.0, pos, 4.0, w5 * (1.0 - scree));
     if (path > 0.04) layer(3.0, pos, 2.0, path);
     if (w2 > 0.04) layer(5.0, pos, 8.0, w2);
     if (w3 > 0.04) layer(6.0, pos, 4.0, w3);

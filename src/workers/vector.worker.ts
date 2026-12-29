@@ -6,6 +6,7 @@
 import { VectorTile, type VectorTileFeature } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { fill } from '../world/sources';
+import { plan, raise, type HouseMesh, type Plan, type Pt } from './houses';
 
 export interface VectorRequest {
   id: number;
@@ -19,6 +20,23 @@ export interface VectorRequest {
   size: number;
   /** Names and peaks only, for distant labels. */
   labelsOnly: boolean;
+}
+
+/** Second step: walls and roofs, once the ground under the houses is known. */
+export interface RaiseRequest {
+  raise: true;
+  id: number;
+  key: string;
+  ground: Float32Array;
+  roofs: Uint8Array;
+  alpine: boolean;
+}
+export interface RaiseReply extends HouseMesh {
+  id: number;
+}
+/** The tile is gone. */
+export interface ForgetRequest {
+  forget: string;
 }
 
 export const COVER = { none: 0, wood: 1, grass: 2, rock: 3, ice: 4, water: 5, sand: 6, farmland: 7 } as const;
@@ -37,10 +55,11 @@ export interface Label {
 export interface VectorReply {
   id: number;
   ok: boolean;
-  /** cx, cz, half length, half width, angle, height per house. */
+  /** cx, cz, half length, half width, angle, height per wing, for collisions. */
   houses: Float32Array;
-  /** 0xRRGGBB or -1. */
-  houseColor: Int32Array;
+  /** Outlines of the houses, x, z in metres from the tile corner; the first point of each, plus the total. */
+  outline: Float32Array;
+  outlineAt: Uint32Array;
   cover: Uint8Array;
   /** Cableways: kind and local x, z pairs. */
   lines: { kind: string; pts: number[] }[];
@@ -74,37 +93,23 @@ function paint(f: VectorTileFeature, ext: number, grid: Uint8Array, v: number) {
   }
 }
 
-/** Smallest rectangle around a footprint, tried along each of its edges. */
-function fit(r: { x: number; y: number }[]): [number, number, number, number, number] | null {
-  let best: [number, number, number, number, number] | null = null, bestA = Infinity;
-  for (let i = 0; i + 1 < r.length; i++) {
-    const dx = r[i + 1].x - r[i].x, dy = r[i + 1].y - r[i].y, l = Math.hypot(dx, dy);
-    if (l < 3) continue;
-    const c = dx / l, s = dy / l;
-    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
-    for (const p of r) {
-      const u = p.x * c + p.y * s, v = -p.x * s + p.y * c;
-      if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v;
-    }
-    const a = (u1 - u0) * (v1 - v0);
-    if (a < bestA) {
-      bestA = a;
-      const u = (u0 + u1) / 2, v = (v0 + v1) / 2;
-      best = [u * c - v * s, u * s + v * c, (u1 - u0) / 2, (v1 - v0) / 2, Math.atan2(s, c)];
-    }
-  }
-  return best;
-}
-
 const parseColor = (c: unknown) => {
   if (typeof c !== 'string') return -1;
   const m = /^#([0-9a-f]{6})$/i.exec(c);
   return m ? parseInt(m[1], 16) : -1;
 };
 
-ctx.onmessage = async (e: MessageEvent<VectorRequest>) => {
+const plans = new Map<string, Plan[]>();
+
+ctx.onmessage = async (e: MessageEvent<VectorRequest | RaiseRequest | ForgetRequest>) => {
   const m = e.data;
-  const out: VectorReply = { id: m.id, ok: false, houses: new Float32Array(0), houseColor: new Int32Array(0), cover: new Uint8Array(COVER_N * COVER_N), lines: [], labels: [] };
+  if ('forget' in m) { plans.delete(m.forget); return; }
+  if ('raise' in m) {
+    const r: RaiseReply = { id: m.id, ...raise(plans.get(m.key) ?? [], m.ground, m.roofs, m.alpine) };
+    ctx.postMessage(r, [r.position.buffer, r.normal.buffer, r.wall.buffer, r.color.buffer, r.index.buffer]);
+    return;
+  }
+  const out: VectorReply = { id: m.id, ok: false, houses: new Float32Array(0), outline: new Float32Array(0), outlineAt: new Uint32Array(1), cover: new Uint8Array(COVER_N * COVER_N), lines: [], labels: [] };
   try {
     const r = await fetch(fill(m.url, m.z, m.x, m.y), { credentials: 'omit' });
     if (r.ok) {
@@ -113,7 +118,7 @@ ctx.onmessage = async (e: MessageEvent<VectorRequest>) => {
       read(vt, m, out);
     } else out.ok = r.status === 404 || r.status === 204;
   } catch { /* reported through ok = false */ }
-  ctx.postMessage(out, [out.houses.buffer, out.houseColor.buffer, out.cover.buffer]);
+  ctx.postMessage(out, [out.houses.buffer, out.outline.buffer, out.outlineAt.buffer, out.cover.buffer]);
 };
 
 function read(vt: VectorTile, m: VectorRequest, out: VectorReply) {
@@ -144,7 +149,7 @@ function read(vt: VectorTile, m: VectorRequest, out: VectorReply) {
   for (const w of wood) w();
   each('water', (f, ext) => { if (f.type === 3 && f.properties.class !== 'swimming_pool') paint(f, ext, out.cover, COVER.water); });
 
-  const houses: number[] = [], colors: number[] = [];
+  const houses: number[] = [], outline: number[] = [], at: number[] = [0], list: Plan[] = [];
   each('building', (f, ext) => {
     if (f.type !== 3 || f.properties.hide_3d) return;
     const h = Number(f.properties.render_height ?? 5), h0 = Number(f.properties.render_min_height ?? 0);
@@ -152,20 +157,21 @@ function read(vt: VectorTile, m: VectorRequest, out: VectorReply) {
     const col = parseColor(f.properties.colour), k = S / ext;
     for (const ring of f.loadGeometry()) {
       if (ringArea(ring) <= 0) continue; // holes
-      const b = fit(ring);
-      if (!b) continue;
-      const [cx, cy] = b;
+      let cx = 0, cy = 0;
+      for (const p of ring) { cx += p.x / ring.length; cy += p.y / ring.length; }
       if (cx < 0 || cy < 0 || cx >= ext || cy >= ext) continue; // belongs to the neighbour
-      let hl = b[2] * k, hw = b[3] * k, a = b[4];
-      if (hl * hw < 3) continue;
-      if (hw > hl) { [hl, hw] = [hw, hl]; a += Math.PI / 2; }
-      const full = Math.sqrt(Math.min(1, Math.max(0.45, Math.abs(ringArea(ring)) / (4 * b[2] * b[3])))); // angular shapes shrink a little
-      houses.push(m.ox + cx * k, m.oz + cy * k, hl * full, hw * full, a, h);
-      colors.push(col);
+      const b = plan(ring.map((p): Pt => [p.x * k, p.y * k]), h, Math.abs(h - 5) > 0.01, col, Math.round(m.ox + cx * k) * 31 + Math.round(m.oz + cy * k));
+      if (!b) continue;
+      list.push(b);
+      for (const x of b.boxes) houses.push(m.ox + x.cx, m.oz + x.cz, x.hl, x.hw, x.a, b.top);
+      for (const [x, z] of b.ring) outline.push(x, z);
+      at.push(outline.length / 2);
     }
   });
+  plans.set(`${m.x}/${m.y}`, list);
   out.houses = new Float32Array(houses);
-  out.houseColor = new Int32Array(colors);
+  out.outline = new Float32Array(outline);
+  out.outlineAt = new Uint32Array(at);
 
   each('transportation', (f, ext) => {
     if (f.properties.class !== 'aerialway' || f.type !== 2) return;

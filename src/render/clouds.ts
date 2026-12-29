@@ -66,7 +66,7 @@ void main() {
 }
 `;
 
-interface Cloud {
+export interface Cloud {
   /** Thermal index or -1 for scenery far away. */
   thermal: number;
   x: number;
@@ -83,8 +83,11 @@ interface Cloud {
 const SHADOW_N = 128;
 
 export class Clouds {
+  /** Soft discs, the simple way to draw them; hidden while the volumes are on. */
   readonly mesh: THREE.Mesh;
-  private readonly clouds: Cloud[] = [];
+  readonly clouds: Cloud[] = [];
+  /** Changes whenever the clouds have grown or shrunk. */
+  version = 0;
   private readonly geo = new THREE.InstancedBufferGeometry();
   private readonly mat: THREE.RawShaderMaterial;
   private puffAttr: THREE.InstancedBufferAttribute;
@@ -161,6 +164,8 @@ export class Clouds {
     }
     if (this.timer > 0) return;
     this.timer = 0.2;
+    this.version++;
+    if (!this.mesh.visible) { this.immerse(cam); this.castShadows(); return; }
     this.mesh.position.set(cam.x, 0, cam.z);
     for (const o of this.order) {
       const c = this.clouds[o.i], q = c.puffs, k = o.p * 6;
@@ -192,6 +197,17 @@ export class Clouds {
     this.puffAttr.needsUpdate = true;
     this.lookAttr.needsUpdate = true;
     this.castShadows();
+  }
+
+  /** How deep the camera is in a cloud, without going through the discs. */
+  private immerse(cam: THREE.Vector3) {
+    let v = 0;
+    for (const c of this.clouds) {
+      if (c.life < 0.05) continue;
+      const g = 0.45 + 0.55 * c.life, r = Math.hypot(c.x - cam.x, c.z - cam.z) / (c.w * g), h = (cam.y - c.y) / (c.h * 1.5 * g);
+      if (r < 1 && h > -0.05 && h < 1) v = Math.max(v, Math.min(1, (1 - r * r) * 2.2) * smoothstep(-0.05, 0.1, h) * (1 - smoothstep(0.75, 1, h + r * r * 0.4)) * c.life * 1.6);
+    }
+    this.inside = clamp01(v);
   }
 
   private castShadows() {

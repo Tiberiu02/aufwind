@@ -19,8 +19,9 @@ export interface MaterialReply {
 type G = OffscreenCanvasRenderingContext2D;
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
-ctx.onmessage = (e: MessageEvent<{ size: number }>) => {
-  const S = e.data.size, n = S * S * 4;
+ctx.onmessage = (e: MessageEvent<{ size?: number; noise?: number }>) => {
+  if (e.data.noise) { const d = billows(e.data.noise); ctx.postMessage(d, [d.buffer]); return; }
+  const S = e.data.size!, n = S * S * 4;
   const color = new Uint8Array(n * LAYERS.length), relief = new Uint8Array(n * LAYERS.length);
   LAYERS.forEach((name, i) => {
     const { c, h, bump } = make(name, S);
@@ -28,6 +29,40 @@ ctx.onmessage = (e: MessageEvent<{ size: number }>) => {
   });
   ctx.postMessage({ size: S, color, relief } satisfies MaterialReply, [color.buffer, relief.buffer]);
 };
+
+/** Tileable 3D noise for clouds: round billows at three sizes, finer ones, and a soft field. */
+function billows(N: number): Uint8Array {
+  const out = new Uint8Array(N * N * N * 4), sets = [4, 8, 16].map((c, s) => {
+    const p = new Float32Array(c * c * c * 3);
+    for (let k = 0; k < p.length; k++) p[k] = hash2(k, s, 401);
+    return { c, p };
+  });
+  const cells = ({ c, p }: { c: number; p: Float32Array }, x: number, y: number, z: number) => {
+    x *= c; y *= c; z *= c;
+    const X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z);
+    let d = 9;
+    for (let k = -1; k <= 1; k++) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+      const o = (((Z + k + c) % c) * c * c + ((Y + j + c) % c) * c + ((X + i + c) % c)) * 3;
+      const a = X + i + p[o] - x, b = Y + j + p[o + 1] - y, e = Z + k + p[o + 2] - z, q = a * a + b * b + e * e;
+      if (q < d) d = q;
+    }
+    return 1 - Math.min(1, Math.sqrt(d) * 0.98);
+  };
+  const lattice = (x: number, y: number, z: number, c: number, s: number) => {
+    x *= c; y *= c; z *= c;
+    const X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z), f = (t: number) => t * t * (3 - 2 * t), u = f(x - X), v = f(y - Y), w = f(z - Z);
+    const h = (i: number, j: number, k: number) => hash2(((X + i) % c) + ((Y + j) % c) * c, (Z + k) % c, s);
+    return lerp(lerp(lerp(h(0, 0, 0), h(1, 0, 0), u), lerp(h(0, 1, 0), h(1, 1, 0), u), v), lerp(lerp(h(0, 0, 1), h(1, 0, 1), u), lerp(h(0, 1, 1), h(1, 1, 1), u), v), w);
+  };
+  for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const u = x / N, v = y / N, w = z / N, a = cells(sets[0], u, v, w), b = cells(sets[1], u, v, w), c = cells(sets[2], u, v, w), o = ((z * N + y) * N + x) * 4;
+    out[o] = 255 * clamp(a * 0.62 + b * 0.27 + c * 0.11, 0, 1);
+    out[o + 1] = 255 * clamp(b * 0.66 + c * 0.34, 0, 1);
+    out[o + 2] = 255 * (lattice(u, v, w, 4, 11) * 0.5 + lattice(u, v, w, 8, 12) * 0.3 + lattice(u, v, w, 16, 13) * 0.2);
+    out[o + 3] = 255 * c;
+  }
+  return out;
+}
 
 const hsl = (h: number, s: number, l: number) => `hsl(${h.toFixed(0)} ${s.toFixed(0)}% ${l.toFixed(1)}%)`;
 const grey = (v: number) => { const k = Math.round(clamp(v, 0, 1) * 255); return `rgb(${k},${k},${k})`; };

@@ -17,15 +17,8 @@ out vec3 vRel;
 out vec4 vColor;
 out vec3 vExt;
 out vec3 vIns;
-#ifdef HOUSE
-out vec3 vWall; // metres along the wall, metres up, 1 = wall
-#endif
 void main() {
   vec4 p = vec4(position, 1.0);
-#ifdef HOUSE
-  vec3 dim = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
-  vWall = vec3(abs(normal.x) > 0.5 ? position.z * dim.z : position.x * dim.x, (position.y - 1.0) * dim.y, abs(normal.y) < 0.3 ? 1.0 : 0.0);
-#endif
   vec3 n = normal;
   vColor = color;
 #ifdef INSTANCED
@@ -49,32 +42,15 @@ in vec4 vColor;
 in vec3 vExt;
 in vec3 vIns;
 uniform float uLit;
-#ifdef HOUSE
-in vec3 vWall;
-#endif
 out vec4 fragColor;
 void main() {
   vec3 n = normalize(vN);
   if (!gl_FrontFacing) n = -n;
   vec3 world = vRel + uCam;
-  float sun = terrainShade(world.xz) * cloudShade(world.xz) * uLit;
+  float sun = terrainShade(world.xz) * cloudShade(world.xz) * uLit * sunShadow(vRel, n);
   float nl = dot(n, uSunDir);
   vec3 light = uSunLight * max(nl, 0.0) * sun + uAmbient * (0.75 + 0.45 * n.y) + uSunLight * 0.05 * (0.6 - 0.4 * n.y);
   vec3 base = vColor.rgb;
-#ifdef HOUSE
-  float near = 1.0 - smoothstep(250.0, 900.0, length(vRel));
-  if (vWall.z > 0.5 && vWall.y < 0.0) {
-    // storeys counted down from the eaves, a window every 2.6 m
-    vec2 g = vec2(vWall.x / 2.6 + 0.5, -vWall.y / 2.9), f = fract(g);
-    vec2 fw = fwidth(g) + 0.02;
-    vec2 q = smoothstep(vec2(0.27, 0.2), vec2(0.27, 0.2) + fw, f) * (1.0 - smoothstep(vec2(0.73, 0.66), vec2(0.73, 0.66) + fw, f));
-    base = mix(base, vec3(0.045, 0.055, 0.07), q.x * q.y * 0.8 * near);
-    base *= 0.86 + 0.14 * smoothstep(-9.0, 0.0, vWall.y);
-  } else if (vWall.z < 0.5) {
-    vec4 t = texture(uDetail, world.xz * 0.11);
-    base *= mix(1.0, 0.72 + 0.56 * t.b, near);
-  }
-#endif
   vec3 c = base * light;
   if (vColor.a > 0.02) {
     vec3 v = normalize(vRel), r = reflect(v, n);
@@ -88,8 +64,8 @@ void main() {
 }
 `;
 
-export function solidMaterial(opts: { instanced?: boolean; house?: boolean; side?: THREE.Side } = {}) {
-  const d = (opts.instanced ? '#define INSTANCED\n' : '') + (opts.house ? '#define HOUSE\n' : '');
+export function solidMaterial(opts: { instanced?: boolean; side?: THREE.Side } = {}) {
+  const d = opts.instanced ? '#define INSTANCED\n' : '';
   return sharedMaterial({
     vertexShader: d + VERT,
     fragmentShader: d + FRAG,
