@@ -47,7 +47,8 @@ export class Labels {
     this.items.push({ name, sub: peak && ele ? this.units.altText(ele) : '', x, y: ele, z, weight, peak, alpha: 0, seen: false, check: Math.random() * 0.5 });
   }
 
-  update(dt: number, cam: THREE.PerspectiveCamera) {
+  /** @param clear world position and radius in metres that names must not cover (the glider) */
+  update(dt: number, cam: THREE.PerspectiveCamera, clear?: { x: number; y: number; z: number; r: number }) {
     const { canvas: c, g, world } = this;
     const pr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
     if (c.width !== Math.round(W * pr) || c.height !== Math.round(H * pr)) { c.width = Math.round(W * pr); c.height = Math.round(H * pr); }
@@ -81,6 +82,15 @@ export class Labels {
     }
     shown.sort((a, b) => b.score - a.score);
     const boxes: [number, number, number, number][] = [];
+    if (clear) {
+      this.v.set(clear.x, clear.y, clear.z);
+      const depth = -this.v.applyMatrix4(cam.matrixWorldInverse).z;
+      if (depth > 1) {
+        this.v.applyMatrix4(cam.projectionMatrix);
+        const r = (clear.r / depth) * cam.projectionMatrix.elements[5] * 0.5 * H, x = (this.v.x * 0.5 + 0.5) * W, y = (-this.v.y * 0.5 + 0.5) * H;
+        boxes.push([x - r, y - r, x + r, y + r]);
+      }
+    }
     const small = W < 700 || H < 420, size = small ? 11 : 13, max = small ? 9 : 16;
     g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
     let n = 0;

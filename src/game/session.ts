@@ -123,6 +123,7 @@ export class Session {
     this.feet.y = this.ground.heightAt(x, z);
     this.launchAlt = this.feet.y;
     this.vy = 0;
+    this.g.setAttitude(this.heading, 0, 0);
     this.syncBody();
   }
 

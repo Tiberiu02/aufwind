@@ -1,6 +1,5 @@
 /** Ties everything together: menu, loading, flying, pausing and the flight report. */
-import * as THREE from 'three';
-import { DEG, clamp, damp, smoothstep } from '../core/math';
+import { DEG, clamp, damp, wrapPi } from '../core/math';
 import { Sound } from '../audio/audio';
 import { GliderView } from '../render/gliderView';
 import { Stage, guessQuality } from '../render/stage';
@@ -18,7 +17,7 @@ import { Lesson } from './lesson';
 import { Session, type PilotInput } from './session';
 import { siteById, type Site } from './sites';
 import { Store, Units, type Settings } from './store';
-import { World, defaultConditions } from './world';
+import { World } from './world';
 
 type Mode = 'menu' | 'loading' | 'flying' | 'paused' | 'report';
 
@@ -46,6 +45,8 @@ export class App {
   private reportDelay = 0;
   private loadingSince = 0;
   private menuOffset = { x: 0, y: 0 };
+  private menuYaw = 0;
+  private menuTime = 0;
   private profileTimer = 0;
   private dialog: { close(): void } | null = null;
   private readonly idle: PilotInput = { brakeL: 0, brakeR: 0, shift: 0, bar: 0, launch: false };
@@ -147,7 +148,9 @@ export class App {
     const y = Math.max(world.heightAt(L.x, L.z) + 70, world.heightAt(p.x, p.z) + 90);
     s.startAirborne(p.x, y, p.z, hd + 1.1);
     this.auto = new Autopilot(s, [at(site.coastal ? 110 : 420, 500), at(site.coastal ? 110 : 900, 0), at(site.coastal ? 110 : 420, -500), at(site.coastal ? 90 : 220, 0)], (a, b) => world.heightAt(a, b));
-    this.rig.zoom = 1.25;
+    this.rig.zoom = 1.3;
+    this.menuYaw = hd + 1.1 + 0.8 * Math.PI - (hd - 0.5);
+    this.menuTime = 0;
   }
 
   // ------------------------------------------------------------------ flow
@@ -306,8 +309,9 @@ export class App {
       if (s && this.auto) {
         s.update(dt, this.auto.update(dt));
         if (s.over || s.phase !== 'fly' || s.agl < 25) this.demo();
-        this.rig.yaw = this.time * 0.05;
-        this.rig.pitch = 0.02 + 0.05 * Math.sin(this.time * 0.11);
+        this.menuTime += dt;
+        this.rig.yaw = wrapPi(this.menuYaw - this.menuTime * 0.035);
+        this.rig.pitch = 0.05 + 0.04 * Math.sin(this.menuTime * 0.11);
       }
       this.profileTimer -= dt;
       if (this.profileTimer <= 0 && world.terrain.rootsReady) { this.menu.drawProfile(world); this.profileTimer = 1.5; }
@@ -349,7 +353,8 @@ export class App {
       world.update(dt, { x: c.x, y: c.y, z: c.z });
     }
     stage.render(this.time);
-    this.labels.update(dt, stage.camera);
+    const p = s?.g.pos;
+    this.labels.update(dt, stage.camera, p && this.rig.mode !== 'pilot' ? s!.phase === 'fly' ? { x: p[0], y: p[1] + 2.6, z: p[2], r: 5.4 } : { x: p[0], y: p[1], z: p[2], r: 1.6 } : undefined);
     if (this.frames === 3) stage.canvas.classList.add('lit');
   }
 
@@ -373,4 +378,3 @@ export class App {
   }
 }
 
-export { THREE, smoothstep, defaultConditions };
