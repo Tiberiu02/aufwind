@@ -1,0 +1,91 @@
+import { describe, expect, it } from 'vitest';
+import { Glider } from '../src/sim/glider';
+import { WINGS, wingById } from '../src/sim/wings';
+
+const RHO = 1.1116; // 1000 m
+const DEG = 180 / Math.PI;
+const input = { brakeL: 0, brakeR: 0, shift: 0, bar: 0 };
+
+function settle(g: Glider, inp = input, seconds = 20) {
+  for (let i = 0; i < seconds * 240; i++) {
+    g.updateControls(inp, 1 / 240);
+    g.step(1 / 240, RHO);
+  }
+}
+
+describe('gliders match their data sheets', () => {
+  for (const w of WINGS) {
+    it(w.name, () => {
+      const g = new Glider(w);
+      const trim = g.steady(0, 0);
+      expect(trim.speed * 3.6).toBeCloseTo(w.trimSpeed, 1);
+      expect(trim.glide).toBeCloseTo(w.trimGlide, 1);
+      const top = g.steady(0, 1);
+      expect(top.speed * 3.6).toBeCloseTo(w.topSpeed, 1);
+      expect(top.glide).toBeCloseTo(w.topGlide, 1);
+      const slow = g.steady(0.7, 0);
+      expect(slow.speed).toBeLessThan(trim.speed * 0.78);
+    });
+  }
+});
+
+describe('behaviour in flight', () => {
+  it('settles into its trim glide and stays level', () => {
+    const g = new Glider(wingById('kite'));
+    g.reset(0, 1000, 0, 0.7);
+    settle(g, input, 30);
+    expect(g.airspeed * 3.6).toBeCloseTo(39.7, 0);
+    expect(g.vel[1]).toBeGreaterThan(-1.25);
+    expect(g.vel[1]).toBeLessThan(-0.95);
+    expect(Math.abs(g.bank * DEG)).toBeLessThan(0.5);
+    expect(g.heading).toBeCloseTo(0.7, 1);
+  });
+
+  it('turns towards the pulled brake and the weight shift', () => {
+    const g = new Glider(wingById('kite'));
+    g.reset(0, 1000, 0, 0);
+    settle(g, { ...input, brakeR: 0.3, shift: 1 }, 6);
+    expect(g.bank * DEG).toBeGreaterThan(18);
+    expect(-g.w[1]).toBeGreaterThan(0.2);
+    const l = new Glider(wingById('kite'));
+    l.reset(0, 1000, 0, 0);
+    settle(l, { ...input, brakeL: 0.3, shift: -1 }, 6);
+    expect(l.bank * DEG).toBeLessThan(-18);
+  });
+
+  it('flares: pulling both brakes from trim stops the sink for a moment', () => {
+    const g = new Glider(wingById('stork'));
+    g.reset(0, 1000, 0, 0);
+    settle(g, input, 15);
+    let best = -9;
+    for (let i = 0; i < 2 * 240; i++) {
+      g.updateControls({ ...input, brakeL: 1, brakeR: 1 }, 1 / 240);
+      g.step(1 / 240, RHO);
+      best = Math.max(best, g.vel[1]);
+    }
+    expect(best).toBeGreaterThan(-0.1);
+    expect(Math.hypot(g.vel[0], g.vel[2])).toBeLessThan(8);
+  });
+
+  it('stalls when the brakes stay buried and flies again when they are released', () => {
+    const g = new Glider(wingById('kite'));
+    g.reset(0, 2000, 0, 0);
+    settle(g, { ...input, brakeL: 1, brakeR: 1 }, 6);
+    expect(g.stalled).toBeGreaterThan(0.7);
+    expect(g.vel[1]).toBeLessThan(-4);
+    settle(g, input, 15);
+    expect(g.stalled).toBeLessThan(0.05);
+    expect(g.vel[1]).toBeGreaterThan(-1.8);
+  });
+
+  it('spirals down hard when a turn is held, then recovers', () => {
+    const g = new Glider(wingById('kite'));
+    g.reset(0, 3000, 0, 0);
+    settle(g, { ...input, brakeR: 0.65, shift: 1 }, 12);
+    expect(g.vel[1]).toBeLessThan(-8);
+    expect(g.gLoad).toBeGreaterThan(2);
+    settle(g, input, 20);
+    expect(g.vel[1]).toBeGreaterThan(-2);
+    expect(Math.abs(g.bank * DEG)).toBeLessThan(12);
+  });
+});

@@ -1,0 +1,67 @@
+/** Messages between the page and the terrain workers. */
+
+export interface InitMsg {
+  type: 'init';
+  imageryUrl: string;
+  imageryMax: number;
+  elevationUrl: string;
+  elevationMax: number;
+  /** Cells along one side of a terrain node. */
+  cells: number;
+}
+
+export interface NodeRequest {
+  type: 'node';
+  id: number;
+  z: number;
+  x: number;
+  y: number;
+  /** Metres per node side, for normals. */
+  size: number;
+}
+
+export interface NodeResult {
+  type: 'node';
+  id: number;
+  /** (cells+1)^2 heights in metres, row by row from the north-west corner. */
+  heights: Float32Array;
+  /** Per vertex: normal x, normal z (snorm8), water (0..127), slope hint. */
+  surface: Int8Array;
+  min: number;
+  max: number;
+  image: ImageBitmap | null;
+  /** 64x64 RGBA overview of the image for tinting trees and houses. */
+  colors: Uint8Array | null;
+}
+
+export interface CancelMsg {
+  type: 'cancel';
+  id: number;
+}
+
+export interface NodeError {
+  type: 'error';
+  id: number;
+  message: string;
+}
+
+/** A coarse height grid for the weather model. */
+export interface GridRequest {
+  type: 'grid';
+  id: number;
+  z: number;
+  x0: number;
+  y0: number;
+  nx: number;
+  ny: number;
+}
+export interface GridResult {
+  type: 'grid';
+  id: number;
+  heights: Float32Array;
+  nx: number;
+  ny: number;
+}
+
+export type ToWorker = InitMsg | NodeRequest | CancelMsg | GridRequest;
+export type FromWorker = NodeResult | NodeError | GridResult;

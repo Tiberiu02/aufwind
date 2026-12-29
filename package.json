@@ -1,0 +1,28 @@
+{
+  "name": "aufwind",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A realistic paragliding simulator in the browser, flying over real terrain.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@mapbox/vector-tile": "^3.0.0",
+    "fflate": "^0.8.4",
+    "pbf": "^5.2.1",
+    "three": "^0.188.0"
+  }
+}

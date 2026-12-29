@@ -1,0 +1,414 @@
+/**
+ * Streaming terrain. A quadtree of square nodes, each a grid of real heights with its own
+ * aerial picture. Nodes are refined until one picture pixel covers about one screen pixel, so
+ * the cost on screen is roughly constant whatever the altitude, and only what is needed is
+ * downloaded.
+ */
+import * as THREE from 'three';
+import { clamp } from '../core/math';
+import { sharedMaterial } from '../render/shared';
+import type { GeoFrame } from './geo';
+import { ELEVATION, type ImagerySource } from './sources';
+import type { FromWorker, NodeResult, ToWorker } from '../workers/protocol';
+import { TERRAIN_FRAG, TERRAIN_VERT } from './terrain.glsl';
+
+export interface TerrainOptions {
+  geo: GeoFrame;
+  imagery: ImagerySource;
+  elevationMax: number;
+  /** Cells per node side: 128 for desktops, 64 for phones. */
+  cells: number;
+  workers: number;
+  /** Picture pixels per screen pixel at which a node is split; lower is sharper. */
+  detail: number;
+  /** Nodes kept on the GPU. */
+  budget: number;
+  maxAnisotropy: number;
+}
+
+const ROOT_Z = 9;
+const enum S { New, Loading, Loaded, Ready, Failed }
+
+class Node {
+  state: S = S.New;
+  id = 0;
+  mesh: THREE.Mesh | null = null;
+  tex: THREE.Texture | null = null;
+  data: NodeResult | null = null;
+  heights: Float32Array | null = null;
+  colors: Uint8Array | null = null;
+  min: number;
+  max: number;
+  kids: Node[] | null = null;
+  used = 0;
+  priority = 0;
+  tries = 0;
+  born = 0;
+  readonly ox: number;
+  readonly oz: number;
+  readonly size: number;
+  constructor(readonly z: number, readonly x: number, readonly y: number, readonly parent: Node | null, geo: GeoFrame) {
+    const o = geo.tileOrigin(z, x, y);
+    this.ox = o.x; this.oz = o.z;
+    this.size = geo.tileSize(z);
+    this.min = parent?.min ?? -50;
+    this.max = parent?.max ?? 4800;
+  }
+}
+
+export class Terrain {
+  readonly group = new THREE.Group();
+  private readonly roots: Node[] = [];
+  private readonly workers: Worker[] = [];
+  private readonly byId = new Map<number, Node>();
+  private readonly gpu = new Set<Node>();
+  private readonly uploads: Node[] = [];
+  private readonly grid: { position: THREE.BufferAttribute; index: THREE.BufferAttribute };
+  private readonly material: THREE.RawShaderMaterial;
+  private readonly frustum = new THREE.Frustum();
+  private readonly box = new THREE.Box3();
+  private readonly want: Node[] = [];
+  private nextId = 1;
+  private inflight = 0;
+  private frame = 0;
+  private readonly maxZ: number;
+  private readonly gridWaits = new Map<number, (h: Float32Array) => void>();
+  /** Nodes drawn in the last frame, for statistics. */
+  drawn = 0;
+  /** Pending work, for the loading screen. */
+  pending = 0;
+  failures = 0;
+  disposed = false;
+
+  constructor(readonly opt: TerrainOptions) {
+    const { geo, imagery, cells } = opt;
+    this.maxZ = Math.min(18, Math.max(imagery.maxZoom - 1, Math.min(opt.elevationMax + Math.log2(512 / cells), imagery.maxZoom + 2)));
+    this.grid = makeGrid(cells);
+    this.material = sharedMaterial({
+      vertexShader: TERRAIN_VERT,
+      fragmentShader: TERRAIN_FRAG,
+      uniforms: {
+        uRel: { value: new THREE.Vector4() },
+        uSkirt: { value: 10 },
+        uMap: { value: null },
+        uUv: { value: new THREE.Vector3(0, 0, 1) },
+        uGrade: { value: new THREE.Vector3(...imagery.grade) },
+        uTexel: { value: 1 },
+        uCells: { value: cells },
+      },
+    });
+    for (let i = 0; i < opt.workers; i++) {
+      const w = new Worker(new URL('../workers/terrain.worker.ts', import.meta.url), { type: 'module' });
+      w.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
+      const init: ToWorker = { type: 'init', imageryUrl: imagery.url, imageryMax: imagery.maxZoom, elevationUrl: ELEVATION.url, elevationMax: opt.elevationMax, cells };
+      w.postMessage(init);
+      this.workers.push(w);
+    }
+    const c = geo.tileAt(ROOT_Z, 0, 0);
+    const cx = Math.floor(c.x - 0.5), cy = Math.floor(c.y - 0.5);
+    // Two or three roots per axis, so at least half a root lies on every side of the site.
+    for (let y = cy; y <= cy + 1; y++) for (let x = cx; x <= cx + 1; x++) this.roots.push(new Node(ROOT_Z, x, y, null, geo));
+  }
+
+  /** Raw coarse elevation around the site for the weather model. */
+  requestGrid(z: number, x0: number, y0: number, nx: number, ny: number): Promise<Float32Array> {
+    const id = this.nextId++;
+    return new Promise((res) => {
+      this.gridWaits.set(id, res);
+      this.workers[0].postMessage({ type: 'grid', id, z, x0, y0, nx, ny } satisfies ToWorker);
+    });
+  }
+
+  private receive(m: FromWorker) {
+    if (this.disposed) return;
+    if (m.type === 'grid') {
+      this.gridWaits.get(m.id)?.(m.heights);
+      this.gridWaits.delete(m.id);
+      return;
+    }
+    const n = this.byId.get(m.id);
+    this.byId.delete(m.id);
+    if (!n) return;
+    this.inflight--;
+    if (m.type === 'error') {
+      n.tries++;
+      n.state = n.tries > 3 && m.message !== 'cancelled' ? S.Failed : S.New;
+      this.failures++;
+      return;
+    }
+    n.data = m;
+    n.min = m.min; n.max = m.max;
+    n.heights = m.heights;
+    n.colors = m.colors;
+    n.state = S.Loaded;
+    this.uploads.push(n);
+  }
+
+  /** Pick nodes for this view, issue downloads, and hand finished nodes to the GPU. */
+  update(cam: THREE.PerspectiveCamera, viewportHeight: number, uploadsPerFrame = 2) {
+    this.frame++;
+    const p = cam.position;
+    const focal = viewportHeight / (2 * Math.tan((cam.fov * Math.PI) / 360));
+    // The frustum is tested in camera-relative space without curvature, with some slack.
+    this.frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    for (let i = 0; i < uploadsPerFrame && this.uploads.length; i++) {
+      this.uploads.sort((a, b) => b.priority - a.priority);
+      this.upload(this.uploads.shift()!);
+    }
+    for (const n of this.gpu) n.mesh!.visible = false;
+    this.want.length = 0;
+    this.drawn = 0;
+    for (const r of this.roots) this.visit(r, p, focal);
+    this.want.sort((a, b) => b.priority - a.priority);
+    this.pending = this.want.length + this.inflight + this.uploads.length;
+    const limit = this.workers.length * 4 + 2;
+    for (const n of this.want) {
+      if (this.inflight >= limit) break;
+      this.request(n);
+    }
+    if (this.frame % 30 === 0) this.evict();
+  }
+
+  private visit(n: Node, p: THREE.Vector3, focal: number) {
+    n.used = this.frame;
+    const dx = Math.max(n.ox - p.x, 0, p.x - n.ox - n.size);
+    const dz = Math.max(n.oz - p.z, 0, p.z - n.oz - n.size);
+    const dy = Math.max(n.min - p.y, 0, p.y - n.max);
+    const d = Math.max(1, Math.hypot(dx, dy, dz));
+    this.box.min.set(n.ox, n.min - 60, n.oz);
+    this.box.max.set(n.ox + n.size, n.max + 20, n.oz + n.size);
+    const seen = this.frustum.intersectsBox(this.box);
+    const px = ((n.size / 512) * focal) / d;
+    n.priority = px * (seen ? 1 : 0.3);
+    if (n.state === S.New) {
+      this.want.push(n);
+      return false;
+    }
+    if (n.state !== S.Ready) return false;
+    // Behind the camera a coarser level will do until the view turns there.
+    if (px > this.opt.detail * (seen ? 1 : 2.2) && n.z < this.maxZ) {
+      if (!n.kids) {
+        n.kids = [];
+        for (let k = 0; k < 4; k++) n.kids.push(new Node(n.z + 1, n.x * 2 + (k & 1), n.y * 2 + (k >> 1), n, this.opt.geo));
+      }
+      let ok = true;
+      for (const k of n.kids) {
+        k.used = this.frame;
+        if (k.state === S.Ready) continue;
+        ok = false;
+        if (k.state === S.New) {
+          k.priority = px * (seen ? 1 : 0.3);
+          this.want.push(k);
+        }
+      }
+      if (ok) {
+        for (const k of n.kids) this.visit(k, p, focal);
+        return true;
+      }
+    }
+    if (seen) {
+      n.mesh!.visible = true;
+      this.drawn++;
+    }
+    return true;
+  }
+
+  private request(n: Node) {
+    n.state = S.Loading;
+    n.id = this.nextId++;
+    this.byId.set(n.id, n);
+    this.inflight++;
+    // Neighbours that share an elevation tile go to the same worker, which has it cached.
+    const s = Math.log2(512 / this.opt.cells);
+    const h = Math.imul(n.x >> s, 73856093) ^ Math.imul(n.y >> s, 19349663) ^ n.z;
+    const w = this.workers[(h >>> 0) % this.workers.length];
+    w.postMessage({ type: 'node', id: n.id, z: n.z, x: n.x, y: n.y, size: n.size } satisfies ToWorker);
+  }
+
+  private upload(n: Node) {
+    const d = n.data;
+    if (!d) return;
+    n.data = null;
+    const N = this.opt.cells, V = N + 1;
+    const count = V * V + 4 * V;
+    const h = new Float32Array(count);
+    const s = new Int8Array(count * 4);
+    h.set(d.heights);
+    s.set(d.surface);
+    let o = V * V;
+    for (let e = 0; e < 4; e++) for (let i = 0; i < V; i++, o++) {
+      const k = e === 0 ? i : e === 1 ? N * V + i : e === 2 ? i * V : i * V + N;
+      h[o] = d.heights[k];
+      s[o * 4] = d.surface[k * 4]; s[o * 4 + 1] = d.surface[k * 4 + 1]; s[o * 4 + 2] = d.surface[k * 4 + 2];
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', this.grid.position);
+    g.setIndex(this.grid.index);
+    g.setAttribute('aH', new THREE.BufferAttribute(h, 1));
+    g.setAttribute('aS', new THREE.BufferAttribute(s, 4, true));
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
+
+    // Where the survey has no finer picture, borrow the parent's.
+    let tex: THREE.Texture | null = null;
+    if (d.image) {
+      tex = new THREE.Texture(d.image as unknown as HTMLImageElement);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.flipY = false;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.anisotropy = Math.min(8, this.opt.maxAnisotropy);
+      tex.needsUpdate = true;
+      tex.onUpdate = () => { (d.image as ImageBitmap).close(); tex!.onUpdate = null; };
+    }
+    n.tex = tex;
+    const uv = new THREE.Vector3(0, 0, 1);
+    let a: Node = n;
+    while (!a.tex && a.parent) {
+      uv.x = (uv.x + (a.x & 1)) / 2;
+      uv.y = (uv.y + (a.y & 1)) / 2;
+      uv.z /= 2;
+      a = a.parent;
+    }
+    const map = a.tex;
+    const mesh = new THREE.Mesh(g, this.material);
+    mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.position.set(n.ox + n.size / 2, (n.min + n.max) / 2, n.oz + n.size / 2);
+    mesh.updateMatrix();
+    const cell = n.size / N;
+    const u = this.material.uniforms;
+    const texel = (n.size / 512) * (1 / uv.z);
+    mesh.onBeforeRender = (_r, _s, cam) => {
+      u.uRel.value.set(n.ox - cam.position.x, n.oz - cam.position.z, n.size, -cam.position.y);
+      u.uSkirt.value = cell * 2 + (n.max - n.min) * 0.06;
+      u.uMap.value = map;
+      u.uUv.value.copy(uv);
+      u.uTexel.value = texel;
+      this.material.uniformsNeedUpdate = true;
+    };
+    mesh.visible = false;
+    n.mesh = mesh;
+    n.born = performance.now();
+    this.group.add(mesh);
+    this.gpu.add(n);
+    n.state = S.Ready;
+  }
+
+  private evict() {
+    if (this.gpu.size <= this.opt.budget) return;
+    const old = [...this.gpu].filter((n) => n.used < this.frame - 60 && n.parent && !n.kids?.some((k) => k.state === S.Ready || k.state === S.Loading));
+    old.sort((a, b) => a.used - b.used);
+    for (const n of old) {
+      if (this.gpu.size <= this.opt.budget) break;
+      this.drop(n);
+    }
+  }
+
+  private drop(n: Node) {
+    if (n.mesh) {
+      this.group.remove(n.mesh);
+      n.mesh.geometry.deleteAttribute('position');
+      n.mesh.geometry.setIndex(null);
+      n.mesh.geometry.dispose();
+    }
+    n.tex?.dispose();
+    n.mesh = null; n.tex = null; n.heights = null; n.colors = null; n.kids = null;
+    n.state = S.New;
+    this.gpu.delete(n);
+  }
+
+  private find(x: number, z: number): Node | null {
+    let best: Node | null = null;
+    for (const r of this.roots) {
+      if (x < r.ox || z < r.oz || x >= r.ox + r.size || z >= r.oz + r.size) continue;
+      let n: Node | undefined = r;
+      while (n) {
+        if (n.heights) best = n;
+        if (!n.kids) break;
+        const i: number = x >= n.ox + n.size / 2 ? 1 : 0, j: number = z >= n.oz + n.size / 2 ? 2 : 0;
+        n = n.kids[i + j];
+      }
+    }
+    return best;
+  }
+
+  /** Ground height from the finest loaded data, on the same triangles that are drawn. */
+  heightAt(x: number, z: number): number {
+    const n = this.find(x, z);
+    if (!n) return 0;
+    const N = this.opt.cells, V = N + 1, h = n.heights!;
+    const u = clamp(((x - n.ox) / n.size) * N, 0, N - 1e-6), v = clamp(((z - n.oz) / n.size) * N, 0, N - 1e-6);
+    const i = u | 0, j = v | 0, fu = u - i, fv = v - j, k = j * V + i;
+    const a = h[k], b = h[k + 1], c = h[k + V], d = h[k + V + 1];
+    // cells are split along the b-c diagonal, see makeGrid
+    return fu + fv <= 1 ? a + (b - a) * fu + (c - a) * fv : d + (c - d) * (1 - fu) + (b - d) * (1 - fv);
+  }
+
+  /** Upward ground normal, averaged over `r` metres. */
+  normalAt(x: number, z: number, r = 4, out = new THREE.Vector3()): THREE.Vector3 {
+    const hx = this.heightAt(x + r, z) - this.heightAt(x - r, z), hz = this.heightAt(x, z + r) - this.heightAt(x, z - r);
+    return out.set(-hx / (2 * r), 1, -hz / (2 * r)).normalize();
+  }
+
+  /** Average picture colour (sRGB 0..255) near a point; `null` while nothing is loaded. */
+  colorAt(x: number, z: number, out: [number, number, number]): boolean {
+    for (let n = this.find(x, z); n; n = n.parent) {
+      if (!n.colors) continue;
+      const i = clamp((((x - n.ox) / n.size) * 64) | 0, 0, 63), j = clamp((((z - n.oz) / n.size) * 64) | 0, 0, 63);
+      const k = (j * 64 + i) * 4;
+      out[0] = n.colors[k]; out[1] = n.colors[k + 1]; out[2] = n.colors[k + 2];
+      return true;
+    }
+    return false;
+  }
+
+  /** Size in metres of the finest loaded node at a point. */
+  resolutionAt(x: number, z: number) {
+    const n = this.find(x, z);
+    return n ? n.size / 512 : Infinity;
+  }
+
+  get rootsReady() {
+    return this.roots.every((r) => r.state === S.Ready || r.state === S.Failed);
+  }
+
+  get gpuNodes() {
+    return this.gpu.size;
+  }
+
+  dispose() {
+    this.disposed = true;
+    for (const w of this.workers) w.terminate();
+    for (const n of [...this.gpu]) this.drop(n);
+    this.material.dispose();
+  }
+}
+
+/** Unit grid with a skirt. position = (u, skirt, v). */
+function makeGrid(N: number) {
+  const V = N + 1;
+  const pos = new Float32Array((V * V + 4 * V) * 3);
+  let o = 0;
+  for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) { pos[o++] = i / N; pos[o++] = 0; pos[o++] = j / N; }
+  for (let e = 0; e < 4; e++) for (let i = 0; i < V; i++) {
+    pos[o++] = e < 2 ? i / N : e === 2 ? 0 : 1;
+    pos[o++] = 1;
+    pos[o++] = e < 2 ? (e === 0 ? 0 : 1) : i / N;
+  }
+  const idx: number[] = [];
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const a = j * V + i, b = a + 1, c = a + V, d = c + 1;
+    idx.push(a, c, b, b, c, d);
+  }
+  const base = V * V;
+  for (let e = 0; e < 4; e++) for (let i = 0; i < N; i++) {
+    const s0 = base + e * V + i, s1 = s0 + 1;
+    const t0 = e === 0 ? i : e === 1 ? N * V + i : e === 2 ? i * V : i * V + N;
+    const t1 = e < 2 ? t0 + 1 : t0 + V;
+    if (e === 0 || e === 3) idx.push(t0, t1, s0, t1, s1, s0);
+    else idx.push(t0, s0, t1, t1, s0, s1);
+  }
+  return { position: new THREE.BufferAttribute(pos, 3), index: new THREE.BufferAttribute(new Uint16Array(idx), 1) };
+}

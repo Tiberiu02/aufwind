@@ -1,0 +1,582 @@
+/**
+ * Paraglider flight dynamics.
+ *
+ * The canopy is split into strips along its arc. Every strip sees its own airflow (the
+ * motion of the whole system, its rotation, and the local wind) and produces its own lift
+ * and drag, including flap effect of the brakes, separated flow at high angles of attack
+ * and deflation at negative ones. The pilot hangs ~7 m below and adds weight, drag and
+ * weight shift. Pendulum stability, adverse yaw, spirals, surges, spins and asymmetric
+ * collapses are not scripted: they come out of summing those forces.
+ *
+ * Body axes: x right, y up (towards the canopy), z backwards. Origin: centre of mass.
+ */
+import { DEG, G, airDensity, approach, clamp, clamp01, damp, smoothstep } from '../core/math';
+import type { WingSpec } from './wings';
+
+export const STRIPS = 14;
+
+export interface GliderInput {
+  /** Brake travel, 0 (hands up) to 1 (hands at the seat). */
+  brakeL: number;
+  brakeR: number;
+  /** Weight shift, -1 (left) to 1 (right). */
+  shift: number;
+  /** Speed bar, 0 to 1. */
+  bar: number;
+}
+
+const RHO_REF = airDensity(1000);
+const CL_A = 4.9; // section lift slope incl. finite-wing effect, 1/rad
+const ALPHA0 = -5 * DEG; // zero-lift angle of the cambered section
+const FLAP = 0.17; // angle-of-attack equivalent of full brake, rad
+const STALL = 15.2 * DEG;
+const STALL_BRAKE = 5.2 * DEG; // brakes lower the stall angle
+const STALL_WIDTH = 1.35 * DEG;
+const ARC_RATIO = 0.79; // projected span / flat span
+
+/** Handling constants, tuned against typical manoeuvre data (see tests/glider.test.ts). */
+export const TUNE = {
+  /** Share of the yaw-induced speed difference that reaches the lift (a soft wing sheds the rest). */
+  yawLift: 0.7,
+  yawDamp: 0.006,
+  /** Yaw damping that grows with the turn rate; keeps medium turns from winding up. */
+  yawDamp2: 0.035,
+  rollDamp: 0.018,
+  pitchDamp: 0.03,
+  sweep: 0.62,
+  shiftArm: 0.15,
+  /** Extra drag as the canopy deforms under load. */
+  loadDrag: 0.01,
+  /**
+   * Extra angle of attack per radian of flight-path deviation from the steady glide. A rigid
+   * pendulum with this geometry has a slowly growing phugoid, which real wings do not show;
+   * this supplies the missing heave damping and is zero in any steady glide or turn.
+   */
+  heave: 0.25,
+};
+
+export class Glider {
+  readonly spec: WingSpec;
+  readonly mass: number;
+  readonly weight: number;
+  /** Geometry of the canopy, metres. */
+  readonly flatSpan: number;
+  readonly arcRadius: number;
+  readonly arcHalf: number;
+  readonly lineLength: number;
+  readonly chord: number;
+  /** Height of canopy centre and of the hang point relative to the centre of mass. */
+  readonly canopyY: number;
+  readonly pilotY: number;
+
+  // --- state ---
+  readonly pos = new Float64Array(3);
+  readonly vel = new Float64Array(3);
+  /** Body-to-world rotation, x y z w. */
+  readonly q = new Float64Array([0, 0, 0, 1]);
+  /** Angular velocity in body axes, rad/s. */
+  readonly w = new Float64Array(3);
+  /** Actual control positions, lagging behind the hands. */
+  brakeL = 0;
+  brakeR = 0;
+  shift = 0;
+  bar = 0;
+  /** 1 = inflated, 0 = folded, per strip from left tip to right tip. */
+  readonly infl = new Float64Array(STRIPS).fill(1);
+  /** Flow attachment per strip, 1 = attached. */
+  readonly att = new Float64Array(STRIPS).fill(1);
+  readonly alpha = new Float64Array(STRIPS);
+  /** Wind at every strip and at the pilot, world axes. Filled by the caller. */
+  readonly windS = new Float64Array(STRIPS * 3);
+  readonly windP = new Float64Array(3);
+
+  /** 'relaxed' keeps the wing open and stops full stalls, 'real' does not. */
+  forgiving = false;
+  /** Builds up when the brakes are released in a stall: the wing pitches forward and flies again. */
+  private surge = 0;
+  /** 0..1, how much of the canopy is up and flying. Used while launching and landing. */
+  power = 1;
+
+  // --- telemetry ---
+  airspeed = 0;
+  gLoad = 1;
+  alphaMid = 0;
+  /** Force on the pilot's body in body axes, m/s2 (for the camera and the body model). */
+  readonly acc = new Float64Array(3);
+  readonly accWorld = new Float64Array(3);
+  liftWorldY = 0;
+
+  // --- strip geometry ---
+  readonly sx = new Float64Array(STRIPS);
+  readonly sy = new Float64Array(STRIPS);
+  readonly sz = new Float64Array(STRIPS);
+  readonly sPhi = new Float64Array(STRIPS);
+  private readonly sA = new Float64Array(STRIPS);
+  private readonly sBrake = new Float64Array(STRIPS);
+  private readonly sTwist = new Float64Array(STRIPS);
+
+  private readonly glideTable = new Float64Array(10); // 1/glide for 5 brake and 5 bar settings
+  private readonly alphaTrim = new Float64Array(STRIPS);
+  private readonly alphaBar = new Float64Array(STRIPS);
+  private cd0 = 0.02;
+  private cdBar = 0;
+  private iota0 = 2 * DEG;
+  private iotaBar = -4 * DEG;
+  private readonly aspectEff: number;
+  private readonly inertia = new Float64Array(3);
+  private readonly addedMass = new Float64Array(3);
+  private readonly cdaPilot: number;
+  private readonly cdaLines: number;
+
+  private readonly F = new Float64Array(3);
+  private readonly M = new Float64Array(3);
+  private readonly vb = new Float64Array(3);
+  private readonly wb = new Float64Array(3);
+  private readonly tmp = new Float64Array(3);
+
+  constructor(spec: WingSpec) {
+    this.spec = spec;
+    const { area, aspect } = spec;
+    this.flatSpan = Math.sqrt(area * aspect);
+    this.chord = area / this.flatSpan;
+    this.arcHalf = 1.165; // sin(x)/x = ARC_RATIO
+    this.arcRadius = this.flatSpan / 2 / this.arcHalf;
+    this.lineLength = (spec.tandem ? 7.9 : 7.1) * Math.pow(area / 25.6, 0.35);
+    this.mass = spec.payload + spec.wingMass;
+    this.weight = this.mass * G;
+
+    const air = area * this.chord * 0.075 * 1.1; // air enclosed in the canopy
+    const mc = spec.wingMass + air;
+    const total = spec.payload + mc;
+    this.pilotY = (-mc * this.lineLength) / total;
+    this.canopyY = this.lineLength + this.pilotY;
+
+    // Strips along the arc, equal flat width, elliptical-ish chord.
+    let sum = 0;
+    const yc = this.canopyY - this.arcRadius;
+    for (let i = 0; i < STRIPS; i++) {
+      const s = ((i + 0.5) / STRIPS) * 2 - 1;
+      const phi = s * this.arcHalf;
+      this.sPhi[i] = phi;
+      this.sx[i] = this.arcRadius * Math.sin(phi);
+      this.sy[i] = yc + this.arcRadius * Math.cos(phi);
+      this.sz[i] = TUNE.sweep * s * s; // swept-back tips give weathercock stability
+      const c = Math.sqrt(1 - Math.pow(0.93 * Math.abs(s), 2.4));
+      this.sA[i] = c;
+      sum += c;
+      const a = Math.abs(s);
+      this.sBrake[i] = smoothstep(0.02, 0.4, a) * (1 - 0.35 * smoothstep(0.86, 1, a));
+      this.sTwist[i] = 0.6 * DEG * a * a; // slight wash-in keeps the tips open
+    }
+    for (let i = 0; i < STRIPS; i++) this.sA[i] *= area / sum;
+
+    this.aspectEff = aspect * 0.86;
+    this.cdaPilot = spec.tandem ? 0.62 : spec.cls.startsWith('EN D') ? 0.24 : 0.34;
+    this.cdaLines = 0.0062 * area * (spec.cells < 45 ? 1.1 : 0.9);
+
+    // Added (apparent) mass of the air a light, large canopy drags along, after Lissaman & Brown.
+    const b = this.flatSpan * ARC_RATIO, c = this.chord, t = 0.16 * c, arc = this.arcRadius * (1 - Math.cos(this.arcHalf));
+    const mz = 0.666 * RHO_REF * (1 + (8 / 3) * (arc / b) ** 2) * t * t * b;
+    const mx = 0.267 * RHO_REF * (t * t + 2 * arc * arc) * c;
+    const my = 0.785 * RHO_REF * (aspect / (1 + aspect)) * c * c * b;
+    this.addedMass.set([mx, my, mz]);
+
+    const cy = this.canopyY, py = this.pilotY;
+    const Ip = spec.payload * py * py + mc * cy * cy;
+    this.inertia[0] = Ip + 8 * (spec.payload / 90) + (mz + 2) * cy * cy; // pitch
+    this.inertia[1] = (mc * b * b) / 12 + 6 * (spec.payload / 90) + 0.0555 * RHO_REF * t * t * b ** 3 + mx * 0.3; // yaw
+    this.inertia[2] = Ip + 8 * (spec.payload / 90) + (mc * b * b) / 12 + my * 0.35 * (cy - this.arcRadius) ** 2 + mx * 0.5 * cy * cy * 0.4; // roll
+
+    this.calibrate();
+  }
+
+  /** Section coefficients. Writes [CL, CD] into `out`. */
+  private section(alpha: number, brake: number, att: number, infl: number, bar: number, out: Float64Array) {
+    const clAtt = CL_A * (alpha - ALPHA0 + FLAP * brake * this.spec.brakeGain);
+    const sa = Math.sin(alpha);
+    // Kirchhoff: lift lost as the separation point moves forward.
+    const k = ((1 + Math.sqrt(att)) / 2) ** 2;
+    const kn = (k - 0.25) / 0.75;
+    const clPlate = 1.15 * Math.sin(2 * clamp(alpha, -0.8, 1.57));
+    let cl = kn * clamp(clAtt, -0.6, 2.4) + (1 - kn) * clPlate;
+    let cd =
+      this.cd0 + bar * this.cdBar +
+      (0.018 * brake + 0.075 * brake * brake) * this.spec.brakeGain +
+      (cl * cl) / (Math.PI * this.aspectEff) +
+      (1 - att) * (0.1 + 1.75 * sa * sa);
+    if (infl < 1) {
+      const d = 1 - infl;
+      cl *= infl * infl;
+      cd = cd * infl + d * 0.23;
+    }
+    out[0] = cl;
+    out[1] = cd;
+  }
+
+  private stallAngle(brake: number) {
+    return STALL - STALL_BRAKE * brake;
+  }
+
+  /** Tangent of the steady glide angle for the current brakes and bar, wings level. */
+  private steadySlope() {
+    const t = this.glideTable;
+    const look = (o: number, x: number) => {
+      const f = clamp01(x) * 4, i = Math.min(3, f | 0);
+      return t[o + i] + (t[o + i + 1] - t[o + i]) * (f - i);
+    };
+    return look(0, (this.brakeL + this.brakeR) / 2) + look(5, this.bar) - t[5];
+  }
+
+  /** Sum of aerodynamic force and moment in body axes for the current state. */
+  private aero(rho: number, dt: number) {
+    const F = this.F, M = this.M, vb = this.vb, wb = this.wb, w = this.w, cc = this.tmp;
+    F.fill(0);
+    M.fill(0);
+    const iotaBase = this.iota0 + this.bar * this.iotaBar;
+    // The pilot leaning right moves the centre of mass right, i.e. the canopy left of it.
+    const sh = this.shift * TUNE.shiftArm * this.spec.shiftGain;
+    const load = Math.max(0, this.gLoad - 1);
+    const spec = this.spec;
+    let aMid = 0;
+    let heave = 0;
+    if (dt > 0) {
+      const wm = STRIPS * 1.5 | 0, q = this.q; // wind at mid span
+      const rx = this.vel[0] - this.windS[wm], ry = this.vel[1] - this.windS[wm + 1], rz = this.vel[2] - this.windS[wm + 2];
+      const upY = clamp(1 - 2 * (q[0] * q[0] + q[2] * q[2]), 0.45, 1);
+      const dev = Math.atan2(-ry, Math.hypot(rx, rz) + 0.5) - Math.atan(this.steadySlope() / upY);
+      heave = TUNE.heave * clamp(dev, -0.6, 0.6);
+      const hands = (this.brakeL + this.brakeR) / 2;
+      this.surge = this.stalled > 0.55 && hands < 0.45 ? Math.min(1.6, this.surge + 2.2 * dt) : Math.max(0, this.surge - 1.5 * dt);
+    }
+    for (let i = 0; i < STRIPS; i++) {
+      const rx = this.sx[i] - sh, ry = this.sy[i], rz = this.sz[i];
+      const phi = this.sPhi[i], sp = Math.sin(phi), cp = Math.cos(phi);
+      // wind at the strip in body axes
+      this.toBody(this.windS[i * 3], this.windS[i * 3 + 1], this.windS[i * 3 + 2], wb);
+      const ux = vb[0] + w[1] * rz - w[2] * ry - wb[0];
+      const uy = vb[1] + w[2] * rx - w[0] * rz - wb[1];
+      const uz = vb[2] + w[0] * ry - w[1] * rx - wb[2];
+      // weight shift also pulls that side's riser down a little: more bite there
+      const side = i < STRIPS / 2 ? -1 : 1;
+      const iota = iotaBase + this.sTwist[i] - side * this.shift * 0.35 * DEG * spec.shiftGain;
+      const ci = Math.cos(iota), si = Math.sin(iota);
+      // chord direction (forward) and the section normal
+      const cx = si * sp, cy = si * cp, cz = -ci;
+      const nx = ci * sp, ny = ci * cp, nz = si;
+      const vc = ux * cx + uy * cy + uz * cz;
+      const vn = ux * nx + uy * ny + uz * nz;
+      // The advancing half flies faster in a turn; only part of that turns into extra lift.
+      const vq = vc + (1 - TUNE.yawLift) * w[1] * rx * ci;
+      const v2 = vq * vq + vn * vn;
+      const flow = Math.atan2(-vn, vc);
+      let al = flow + heave * cp;
+      if (this.surge > 0 && al > 8 * DEG) al = Math.max(8 * DEG, al - this.surge);
+      this.alpha[i] = al;
+      const brake = (side < 0 ? this.brakeL : this.brakeR) * this.sBrake[i];
+
+      if (dt > 0) this.updateFlow(i, al, brake, v2, rho, dt);
+
+      this.section(al, brake, this.att[i], this.infl[i], this.bar, cc);
+      const qS = 0.5 * rho * v2 * this.sA[i] * this.power;
+      const L = cc[0] * qS, D = (cc[1] + load * TUNE.loadDrag) * qS;
+      const ca = Math.cos(flow), sa = Math.sin(flow);
+      const fc = L * sa - D * ca; // along the chord, forward
+      const fn = L * ca + D * sa; // along the normal
+      const fx = fc * cx + fn * nx, fy = fc * cy + fn * ny, fz = fc * cz + fn * nz;
+      F[0] += fx; F[1] += fy; F[2] += fz;
+      M[0] += ry * fz - rz * fy;
+      M[1] += rz * fx - rx * fz;
+      M[2] += rx * fy - ry * fx;
+      if (i === STRIPS / 2 || i === STRIPS / 2 - 1) aMid += al * 0.5;
+    }
+    this.alphaMid = aMid;
+
+    // Pilot and lines: plain drag.
+    this.toBody(this.windP[0], this.windP[1], this.windP[2], wb);
+    this.drag(0, this.pilotY, 0, this.cdaPilot, rho);
+    this.drag(0, this.canopyY * 0.45, 0, this.cdaLines * this.power, rho);
+
+    // Residual damping of yaw and roll that strips along a rigid arc under-predict.
+    const u = Math.hypot(vb[0] - wb[0], vb[1] - wb[1], vb[2] - wb[2]);
+    const qv = 0.5 * rho * u * spec.area * this.flatSpan * this.flatSpan * 0.5 * this.power;
+    M[1] -= qv * spec.turnDamping * (TUNE.yawDamp + TUNE.yawDamp2 * Math.abs(w[1])) * w[1];
+    M[2] -= qv * TUNE.rollDamp * w[2];
+    M[0] -= qv * TUNE.pitchDamp * w[0];
+  }
+
+  private drag(rx: number, ry: number, rz: number, cda: number, rho: number) {
+    const vb = this.vb, wb = this.wb, w = this.w;
+    const ux = vb[0] + w[1] * rz - w[2] * ry - wb[0];
+    const uy = vb[1] + w[2] * rx - w[0] * rz - wb[1];
+    const uz = vb[2] + w[0] * ry - w[1] * rx - wb[2];
+    const k = -0.5 * rho * cda * Math.hypot(ux, uy, uz);
+    const fx = k * ux, fy = k * uy, fz = k * uz;
+    this.F[0] += fx; this.F[1] += fy; this.F[2] += fz;
+    this.M[0] += ry * fz - rz * fy;
+    this.M[1] += rz * fx - rx * fz;
+    this.M[2] += rx * fy - ry * fx;
+  }
+
+  /** Separation and inflation of one strip. */
+  private updateFlow(i: number, al: number, brake: number, v2: number, rho: number, dt: number) {
+    const as = this.stallAngle(brake) + (this.forgiving ? 5 * DEG : 0);
+    const target = 1 / (1 + Math.exp((al - as) / STALL_WIDTH));
+    const rate = target < this.att[i] ? 3.6 : 2.2;
+    this.att[i] = damp(this.att[i], target, rate, dt);
+
+    if (this.forgiving) {
+      this.infl[i] = damp(this.infl[i], 1, 3, dt);
+      return;
+    }
+    // A cell row stays open while the stagnation point stays below the nose, i.e. alpha is not too low.
+    const margin = this.spec.collapseMargin * (1 - 0.42 * this.bar) + 2.5 * brake;
+    let ac = this.alphaTrim[i] + (this.alphaBar[i] - this.alphaTrim[i]) * this.bar - margin * DEG;
+    const nb = Math.min(i > 0 ? this.infl[i - 1] : 1, i < STRIPS - 1 ? this.infl[i + 1] : 1);
+    ac += (1 - nb) * 2.4 * DEG; // a fold spreads
+    const q = 0.5 * rho * v2;
+    if (al < ac || q < 6) {
+      const push = q < 6 ? 0.4 : clamp((ac - al) / (3 * DEG), 0.25, 1.6);
+      this.infl[i] = Math.max(0, this.infl[i] - push * 7.5 * dt);
+    } else if (al > 50 * DEG) {
+      this.infl[i] = damp(this.infl[i], 0.45, 2.5, dt); // horseshoe in a full stall
+    } else if (this.infl[i] < 1) {
+      const open = this.spec.reinflate * clamp(q / 60, 0.2, 1.6) * clamp01((al - ac) / (5 * DEG)) * (1 + 1.4 * brake);
+      this.infl[i] = Math.min(1, this.infl[i] + open * (0.25 + 0.75 * nb) * dt);
+    }
+  }
+
+  toBody(x: number, y: number, z: number, out: Float64Array) {
+    const q = this.q, qx = -q[0], qy = -q[1], qz = -q[2], qw = q[3];
+    const tx = 2 * (qy * z - qz * y), ty = 2 * (qz * x - qx * z), tz = 2 * (qx * y - qy * x);
+    out[0] = x + qw * tx + qy * tz - qz * ty;
+    out[1] = y + qw * ty + qz * tx - qx * tz;
+    out[2] = z + qw * tz + qx * ty - qy * tx;
+  }
+
+  toWorld(x: number, y: number, z: number, out: Float64Array) {
+    const q = this.q, qx = q[0], qy = q[1], qz = q[2], qw = q[3];
+    const tx = 2 * (qy * z - qz * y), ty = 2 * (qz * x - qx * z), tz = 2 * (qx * y - qy * x);
+    out[0] = x + qw * tx + qy * tz - qz * ty;
+    out[1] = y + qw * ty + qz * tx - qx * tz;
+    out[2] = z + qw * tz + qx * ty - qy * tx;
+  }
+
+  /** Move the controls towards the hands at the speed arms and hips can manage. */
+  updateControls(input: GliderInput, dt: number) {
+    const lim = this.forgiving ? 0.86 : 1;
+    this.brakeL = approach(this.brakeL, clamp01(input.brakeL) * lim, 3.4 * dt);
+    this.brakeR = approach(this.brakeR, clamp01(input.brakeR) * lim, 3.4 * dt);
+    this.shift = damp(this.shift, clamp(input.shift, -1, 1), 3.2, dt);
+    this.bar = approach(this.bar, clamp01(input.bar), 0.9 * dt);
+  }
+
+  /** Advance the free-flying glider by dt seconds (use small steps, ~1/240 s). */
+  step(dt: number, rho: number) {
+    const { pos, vel, w, q, F, M, vb, inertia } = this;
+    this.toBody(vel[0], vel[1], vel[2], vb);
+    this.aero(rho, dt);
+
+    // Gravity in body axes acts on the real mass only; the added mass resists acceleration.
+    const m = this.mass;
+    const g = this.tmp;
+    this.toBody(0, -G, 0, g);
+    const p = this.power;
+    const mx = this.addedMass[0] * p, my = this.addedMass[1] * p, mz = this.addedMass[2] * p;
+    // Momentum of the dragged-along air lives in the rotating frame: d(Mu)/dt + w x (Mu).
+    const cx = w[1] * vb[2] - w[2] * vb[1], cy = w[2] * vb[0] - w[0] * vb[2], cz = w[0] * vb[1] - w[1] * vb[0];
+    const px = mx * vb[0], py = my * vb[1], pz = mz * vb[2];
+    const ax = (F[0] + m * g[0] + mx * cx - (w[1] * pz - w[2] * py)) / (m + mx);
+    const ay = (F[1] + m * g[1] + my * cy - (w[2] * px - w[0] * pz)) / (m + my);
+    const az = (F[2] + m * g[2] + mz * cz - (w[0] * py - w[1] * px)) / (m + mz);
+    this.acc[0] = ax - g[0]; this.acc[1] = ay - g[1]; this.acc[2] = az - g[2];
+    this.gLoad = Math.hypot(this.acc[0], this.acc[1], this.acc[2]) / G;
+    this.toWorld(ax, ay, az, this.accWorld);
+    this.toWorld(F[0], F[1], F[2], g);
+    this.liftWorldY = g[1];
+    vel[0] += this.accWorld[0] * dt;
+    vel[1] += this.accWorld[1] * dt;
+    vel[2] += this.accWorld[2] * dt;
+
+    const [Ix, Iy, Iz] = inertia;
+    const wx = w[0], wy = w[1], wz = w[2];
+    w[0] += ((M[0] - (Iz - Iy) * wy * wz) / Ix) * dt;
+    w[1] += ((M[1] - (Ix - Iz) * wz * wx) / Iy) * dt;
+    w[2] += ((M[2] - (Iy - Ix) * wx * wy) / Iz) * dt;
+    const wl = Math.hypot(w[0], w[1], w[2]);
+    if (wl > 7) { const k = 7 / wl; w[0] *= k; w[1] *= k; w[2] *= k; }
+    this.rotate(w[0] * dt, w[1] * dt, w[2] * dt);
+
+    pos[0] += vel[0] * dt;
+    pos[1] += vel[1] * dt;
+    pos[2] += vel[2] * dt;
+    this.airspeed = Math.hypot(vel[0] - this.windP[0], vel[1] - this.windP[1], vel[2] - this.windP[2]);
+    if (!Number.isFinite(q[0] + vel[0] + w[0])) this.recover();
+  }
+
+  /** Rotate the attitude by a small body-axis rotation vector. */
+  rotate(rx: number, ry: number, rz: number) {
+    const q = this.q;
+    const hx = rx * 0.5, hy = ry * 0.5, hz = rz * 0.5;
+    const x = q[0], y = q[1], z = q[2], ww = q[3];
+    q[0] = x + ww * hx + y * hz - z * hy;
+    q[1] = y + ww * hy + z * hx - x * hz;
+    q[2] = z + ww * hz + x * hy - y * hx;
+    q[3] = ww - x * hx - y * hy - z * hz;
+    const n = 1 / Math.hypot(q[0], q[1], q[2], q[3]);
+    q[0] *= n; q[1] *= n; q[2] *= n; q[3] *= n;
+  }
+
+  private recover() {
+    this.q.set([0, 0, 0, 1]);
+    this.w.fill(0);
+    this.vel.set([0, -1, -10]);
+    this.infl.fill(1);
+    this.att.fill(1);
+  }
+
+  /** Put the glider into steady trimmed flight. Heading in radians, 0 = north, clockwise. */
+  reset(x: number, y: number, z: number, heading: number, speed = this.spec.trimSpeed / 3.6) {
+    this.pos.set([x, y, z]);
+    const half = -heading / 2;
+    this.q.set([0, Math.sin(half), 0, Math.cos(half)]);
+    this.w.fill(0);
+    this.vel.set([Math.sin(heading) * speed, -speed / this.spec.trimGlide, -Math.cos(heading) * speed]);
+    this.infl.fill(1);
+    this.att.fill(1);
+    this.brakeL = this.brakeR = this.shift = this.bar = this.surge = 0;
+    this.windS.fill(0);
+    this.windP.fill(0);
+  }
+
+  get heading() {
+    const q = this.q;
+    // forward = -z
+    const fx = -2 * (q[0] * q[2] + q[3] * q[1]), fz = -(1 - 2 * (q[0] * q[0] + q[1] * q[1]));
+    return Math.atan2(fx, -fz);
+  }
+  /** Positive when the right side is low. */
+  get bank() {
+    const q = this.q;
+    const ry = 2 * (q[0] * q[1] + q[3] * q[2]); // y of body x axis
+    return -Math.asin(clamp(ry, -1, 1));
+  }
+  get pitch() {
+    const q = this.q;
+    return Math.asin(clamp(-(2 * (q[1] * q[2] - q[3] * q[0])), -1, 1));
+  }
+  /** Share of the canopy that is folded, 0..1. */
+  get collapsed() {
+    let s = 0;
+    for (let i = 0; i < STRIPS; i++) s += 1 - this.infl[i];
+    return s / STRIPS;
+  }
+  get stalled() {
+    let s = 0;
+    for (let i = 0; i < STRIPS; i++) s += 1 - this.att[i];
+    return s / STRIPS;
+  }
+
+  // ------------------------------------------------------------------ calibration
+
+  /** Steady straight glide for given brakes and bar: solves speed, glide angle and body pitch. */
+  steady(brake: number, bar: number, rho = RHO_REF) {
+    const save = { bl: this.brakeL, br: this.brakeR, b: this.bar, s: this.shift };
+    this.brakeL = this.brakeR = brake;
+    this.bar = bar;
+    this.shift = 0;
+    this.windS.fill(0); this.windP.fill(0); this.w.fill(0); this.infl.fill(1);
+    const W = this.weight;
+    const x = [this.spec.trimSpeed / 3.6, 0.11, 0];
+    const f = (v: number, ga: number, th: number, o: number[]) => {
+      this.q.set([Math.sin(th / 2), 0, 0, Math.cos(th / 2)]);
+      this.toBody(0, -v * Math.sin(ga), -v * Math.cos(ga), this.vb);
+      for (let k = 0; k < 3; k++) {
+        for (let i = 0; i < STRIPS; i++) {
+          const b = brake * this.sBrake[i];
+          this.att[i] = 1 / (1 + Math.exp((this.alpha[i] - this.stallAngle(b)) / STALL_WIDTH));
+        }
+        this.aero(rho, 0);
+      }
+      const out = this.tmp;
+      this.toWorld(this.F[0], this.F[1], this.F[2], out);
+      o[0] = (out[1] - W) / W; o[1] = out[2] / W; o[2] = this.M[0] / (W * 2);
+    };
+    const r0 = [0, 0, 0], r1 = [0, 0, 0];
+    const J = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    for (let it = 0; it < 60; it++) {
+      f(x[0], x[1], x[2], r0);
+      const err = Math.abs(r0[0]) + Math.abs(r0[1]) + Math.abs(r0[2]);
+      if (err < 1e-7) break;
+      const h = [1e-4, 1e-5, 1e-5];
+      for (let j = 0; j < 3; j++) {
+        const y = x.slice(); y[j] += h[j];
+        f(y[0], y[1], y[2], r1);
+        for (let i = 0; i < 3; i++) J[i][j] = (r1[i] - r0[i]) / h[j];
+      }
+      const d = solve3(J, r0);
+      const lim = [1.5, 0.08, 0.08];
+      for (let j = 0; j < 3; j++) x[j] -= clamp(d[j], -lim[j], lim[j]) * 0.8;
+      x[0] = clamp(x[0], 4, 40); x[1] = clamp(x[1], 0.02, 1.2);
+    }
+    const res = { speed: x[0], glide: 1 / Math.tan(x[1]), sink: x[0] * Math.sin(x[1]), pitch: x[2], alpha: this.alphaMid, ok: true };
+    f(x[0], x[1], x[2], r0);
+    res.ok = Math.abs(r0[0]) + Math.abs(r0[1]) + Math.abs(r0[2]) < 1e-3;
+    this.brakeL = save.bl; this.brakeR = save.br; this.bar = save.b; this.shift = save.s;
+    this.q.set([0, 0, 0, 1]);
+    this.att.fill(1);
+    return res;
+  }
+
+  /** Solve rigging angle and drag so the glider meets its data sheet at trim and at full speed. */
+  private calibrate() {
+    const s = this.spec;
+    const fit = (bar: number, speed: number, glide: number, get: () => [number, number], set: (i: number, d: number) => void) => {
+      const res = () => {
+        const r = this.steady(0, bar);
+        return [r.speed / speed - 1, (1 / r.glide - 1 / glide) * glide];
+      };
+      for (let it = 0; it < 40; it++) {
+        const [i0, d0] = get();
+        const r0 = res();
+        if (Math.abs(r0[0]) + Math.abs(r0[1]) < 1e-5) break;
+        const hi = 1e-3, hd = 1e-3;
+        set(i0 + hi, d0);
+        const ri = res();
+        set(i0, d0 + hd);
+        const rd = res();
+        const a = (ri[0] - r0[0]) / hi, c = (rd[0] - r0[0]) / hd, e = (ri[1] - r0[1]) / hi, f = (rd[1] - r0[1]) / hd;
+        const det = a * f - c * e || 1e-9;
+        const di = (r0[0] * f - c * r0[1]) / det, dd = (a * r0[1] - r0[0] * e) / det;
+        set(i0 - clamp(di, -0.02, 0.02), d0 - clamp(dd, -0.01, 0.01));
+      }
+    };
+    fit(0, s.trimSpeed / 3.6, s.trimGlide, () => [this.iota0, this.cd0], (i, d) => { this.iota0 = i; this.cd0 = d; });
+    fit(1, s.topSpeed / 3.6, s.topGlide, () => [this.iotaBar, this.cdBar], (i, d) => { this.iotaBar = i; this.cdBar = d; });
+    // Remember the angle of attack every strip has in steady flight; collapses are judged against it.
+    this.steady(0, 1);
+    this.alphaBar.set(this.alpha);
+    this.steady(0, 0);
+    this.alphaTrim.set(this.alpha);
+    for (let i = 0; i < 5; i++) {
+      this.glideTable[i] = 1 / this.steady(i * 0.23, 0).glide;
+      this.glideTable[5 + i] = 1 / this.steady(0, i / 4).glide;
+    }
+  }
+
+  /** For tests and debugging. */
+  get coefficients() {
+    return { cd0: this.cd0, cdBar: this.cdBar, iota0: this.iota0 / DEG, iotaBar: this.iotaBar / DEG, inertia: Array.from(this.inertia), addedMass: Array.from(this.addedMass), canopyY: this.canopyY, pilotY: this.pilotY, arcRadius: this.arcRadius };
+  }
+}
+
+function solve3(m: number[][], b: number[]): [number, number, number] {
+  const [[a, c, d], [e, f, g], [h, i, j]] = m;
+  const det = a * (f * j - g * i) - c * (e * j - g * h) + d * (e * i - f * h);
+  if (Math.abs(det) < 1e-14) return [b[0], 0, 0];
+  const inv = 1 / det;
+  return [
+    (b[0] * (f * j - g * i) - c * (b[1] * j - g * b[2]) + d * (b[1] * i - f * b[2])) * inv,
+    (a * (b[1] * j - g * b[2]) - b[0] * (e * j - g * h) + d * (e * b[2] - b[1] * h)) * inv,
+    (a * (f * b[2] - b[1] * i) - c * (e * b[2] - b[1] * h) + b[0] * (e * i - f * h)) * inv,
+  ];
+}
