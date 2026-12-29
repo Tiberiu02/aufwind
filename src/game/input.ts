@@ -15,10 +15,10 @@ export interface TouchZone {
   y: number;
 }
 
-export type Action = 'camera' | 'pause' | 'map' | 'restart' | 'recentre' | 'labels' | 'mute' | 'fast' | 'help';
+export type Action = 'camera' | 'pause' | 'map' | 'restart' | 'recentre' | 'labels' | 'mute' | 'fast' | 'help' | 'ears';
 
 const KEYMAP: Record<string, Action> = {
-  KeyC: 'camera', KeyV: 'recentre', Escape: 'pause', KeyP: 'pause', KeyM: 'map', KeyR: 'restart', KeyL: 'labels', KeyN: 'mute', KeyT: 'fast', KeyH: 'help',
+  KeyC: 'camera', KeyV: 'recentre', Escape: 'pause', KeyP: 'pause', KeyM: 'map', KeyR: 'restart', KeyL: 'labels', KeyN: 'mute', KeyT: 'fast', KeyH: 'help', KeyB: 'ears',
 };
 
 export class Input {
@@ -36,6 +36,8 @@ export class Input {
   /** Set by the on-screen buttons. */
   launchButton = false;
   barButton = 0;
+  /** Wingtips pulled in; stays until toggled again or until both brakes go down for landing. */
+  ears = false;
 
   private readonly keys = new Set<string>();
   private steer = 0;
@@ -74,6 +76,7 @@ export class Input {
     this.keys.clear();
     this.touches.clear();
     this.launchButton = false;
+    this.ears = false;
     this.lookId = this.pinchId = -1;
     this.steer = this.both = this.barKey = 0;
     this.steering.reset();
@@ -199,7 +202,7 @@ export class Input {
       if (rx || ry) this.onLook(-rx * dt * 520, -ry * dt * 380);
       this.padLaunch = b(0) > 0.5;
       const edge = (i: number, a: Action) => { const v = b(i) > 0.5; if (v && !this.padPrev[i]) this.onAction(a); this.padPrev[i] = v; };
-      edge(3, 'camera'); edge(9, 'pause'); edge(8, 'map'); edge(11, 'recentre');
+      edge(3, 'camera'); edge(9, 'pause'); edge(8, 'map'); edge(11, 'recentre'); edge(13, 'ears');
       go ||= this.padLaunch;
     }
     if (this.tiltOn) ask += this.tilt;
@@ -240,6 +243,9 @@ export class Input {
     o.brakeL = clamp01(bl); o.brakeR = clamp01(br); o.shift = clamp(sh, -1, 1);
     o.bar = clamp01(bar) * (1 - clamp01(Math.max(bl, br) * 2.5));
     o.launch = go;
+    if (Math.min(bl, br) > 0.45) this.ears = false;
+    o.ears = this.ears ? 1 : 0;
+    if (this.ears) { o.brakeL = Math.min(o.brakeL, 0.2); o.brakeR = Math.min(o.brakeR, 0.2); } // the hands hold the outer lines; steer by leaning
     if (!this.enabled) { o.brakeL = o.brakeR = o.shift = o.bar = 0; o.launch = false; }
     return o;
   }

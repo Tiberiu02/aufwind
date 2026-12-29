@@ -3,7 +3,7 @@
  * decides which rules apply: legs on the ground, wing in the air, or a combination of both
  * while running.
  */
-import { DEG, G, airDensity, approach, clamp, clamp01, damp, lerp, smoothstep, wrapPi } from '../core/math';
+import { DEG, G, approach, clamp, clamp01, damp, lerp, smoothstep, wrapPi } from '../core/math';
 import { HANG } from '../render/canopy';
 import { Glider, STRIPS, type GliderInput } from '../sim/glider';
 import type { Weather } from '../sim/weather';
@@ -51,6 +51,7 @@ export interface TrackPoint {
 
 /** Hang point above the soles when standing. */
 export const STAND = 1.32;
+/** Longest step of the flight model, s. */
 const STEP = 1 / 200;
 
 export class Session {
@@ -83,7 +84,7 @@ export class Session {
   readonly target: { x: number; z: number };
   onEvent: (e: 'inflate' | 'run' | 'takeoff' | 'touchdown' | 'landed' | 'crash' | 'collapse' | 'reopen' | 'stall') => void = () => {};
 
-  private acc = 0;
+  private windAge = 1;
   private readonly feet = { x: 0, y: 0, z: 0 };
   private vy = 0;
   private offGround = 0;
@@ -183,15 +184,15 @@ export class Session {
     const g = this.g;
     g.forgiving = this.assist;
     this.weather.update(dt, g.pos[0], g.pos[1] + 5, g.pos[2]);
-    this.sampleWind();
-    this.acc += dt;
-    let n = 0;
-    while (this.acc >= STEP && n++ < 24) {
-      this.acc -= STEP;
-      if (this.phase === 'fly') this.stepAir(STEP, inp);
-      else if (!this.over) this.stepGround(STEP, inp);
+    // Eddies take a good second to pass; more than some ninety looks a second would be wasted.
+    this.windAge += dt;
+    if (this.windAge > 0.0105) { this.windAge = 0; this.sampleWind(); }
+    // Equal steps that add up to exactly this picture's time: leftovers would make the ground judder at high frame rates.
+    const n = Math.max(1, Math.ceil(dt / STEP - 0.1)), h = dt / n;
+    for (let i = 0; i < n; i++) {
+      if (this.phase === 'fly') this.stepAir(h, inp);
+      else if (!this.over) this.stepGround(h, inp);
     }
-    if (n >= 24) this.acc = 0;
     if (this.over) this.collapseOnGround(dt);
     this.instruments(dt);
   }
@@ -228,7 +229,7 @@ export class Session {
     const g = this.g;
     g.power = 1;
     g.updateControls(this.assist ? this.easeFlare(inp, dt) : inp, dt);
-    g.step(dt, airDensity(g.pos[1]));
+    g.step(dt, this.weather.density(g.pos[1]));
     this.canopyPitch = damp(this.canopyPitch, 0, 6, dt);
     this.inflation = damp(this.inflation, 1, 5, dt);
     this.touchTips(dt);
@@ -252,7 +253,7 @@ export class Session {
     const sink = -0.12 - 0.3 * Math.max(0, this.agl - 0.4); // wanted vertical speed, gentler the lower
     this.flare = clamp(this.flare + clamp((sink - this.g.vel[1]) * 3.2, -2.2, 1.7) * dt, 0.12, m);
     const e = this.eased;
-    e.brakeL = this.flare + inp.brakeL - m; e.brakeR = this.flare + inp.brakeR - m; e.shift = inp.shift; e.bar = 0;
+    e.brakeL = this.flare + inp.brakeL - m; e.brakeR = this.flare + inp.brakeR - m; e.shift = inp.shift; e.bar = 0; e.ears = 0;
     return e;
   }
 
@@ -316,7 +317,7 @@ export class Session {
 
   private stepGround(dt: number, inp: PilotInput) {
     const g = this.g, f = this.feet;
-    g.updateControls({ ...inp, bar: 0 }, dt);
+    g.updateControls({ ...inp, bar: 0, ears: 0 }, dt);
     this.heading += ((inp.brakeR - inp.brakeL) * 0.8 + inp.shift * 0.35) * dt * smoothstep(0.2, 3, this.runSpeed + 0.6);
     const dx = Math.sin(this.heading), dz = -Math.cos(this.heading);
     const e = 1.2;
@@ -346,7 +347,7 @@ export class Session {
       g.setAttitude(this.heading, this.pitchNow, 0);
       g.power = this.inflation * clamp01(1.15 - Math.abs(this.canopyPitch) / 0.9);
       g.infl.fill(1); g.att.fill(1);
-      g.probe(airDensity(f.y), this.force);
+      g.probe(this.weather.density(f.y), this.force);
       const k = fwd > 0 ? 1 : 0;
       up = Math.max(0, this.force[1]) * k;
       pull = clamp((this.force[0] * dx + this.force[2] * dz) * k, -0.5 * g.weight, 0.18 * g.weight);

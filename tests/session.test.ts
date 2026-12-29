@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEG, wrapPi } from '../src/core/math';
+import { DEG, airDensity, wrapPi } from '../src/core/math';
 import { Session, type Ground, type PilotInput } from '../src/game/session';
 import type { Weather } from '../src/sim/weather';
 import { WINGS } from '../src/sim/wings';
@@ -10,7 +10,7 @@ const geo = new GeoFrame({ lat: 46.7, lon: 7.8 });
 const air = (speed: number, up = 0) => ({
   update() {},
   windAt(_x: number, _y: number, _z: number, o: Float64Array) { o[0] = 0; o[1] = up; o[2] = speed; return o; },
-  sigmaAt: () => 0.1,
+  sigmaAt: () => 0.1, density: (y: number) => airDensity(y),
   turbulenceAt(_x: number, _y: number, _z: number, _s: number, o: Float64Array) { o.fill(0); },
 }) as unknown as Weather;
 const ground = (h: (d: number) => number): Ground => ({ heightAt: (_x, z) => h(-z), isWater: () => false, obstacle: () => null });

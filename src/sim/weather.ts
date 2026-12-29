@@ -4,7 +4,7 @@
  * driven by the sun, thermals with a life cycle that lean and drift with the wind, and
  * turbulence. The same model moves the player, the other pilots, the clouds and the windsocks.
  */
-import { DEG, clamp, clamp01, damp, lerp, noise3, rng, smoothstep } from '../core/math';
+import { DEG, airDensity, clamp, clamp01, damp, lerp, noise3, rng, smoothstep } from '../core/math';
 import { FIELDS, LEVELS, analyse, solveFlow, type TerrainMaps } from './flow';
 import type { WeatherJob, WeatherReply } from '../workers/weather.worker';
 
@@ -113,6 +113,8 @@ export interface WeatherSetup {
   /** Coastal sites have no valley shelter. */
   coastal: boolean;
   valleyWind: number;
+  /** South of the equator. */
+  south?: boolean;
   /** Take-off position; a dependable thermal is placed on the slope below it. */
   launch?: { x: number; z: number; heading: number };
   /** Known trigger points, always working. */
@@ -291,7 +293,7 @@ export class Weather {
       this.thermals.push({
         x, z, ground,
         strength: k * lerp(4.3, 8, clamp01(q)) * clamp(Math.pow(depth / 1500, 0.4), 0.55, 1.25),
-        radius: lerp(145, 235, R()) * clamp(Math.pow(depth / 1500, 0.35), 0.6, 1.3),
+        radius: lerp(125, 205, R()) * clamp(Math.pow(depth / 1500, 0.35), 0.6, 1.3),
         period, duty: hot ? 0.93 : lerp(0.55, 0.78, clamp01(q)),
         offset: hot ? period * 0.3 : R() * period,
         active: 0, cloud: 0, top: this.cond.base + lerp(-60, 90, R()), seed: (R() * 1e6) | 0,
@@ -507,6 +509,12 @@ export class Weather {
     lift -= 0.32 * this.cond.thermals * this.heating() * smoothstep(60, 400, agl) * (1 - smoothstep(top - 300, top, y));
     out[1] += lift;
     return out;
+  }
+
+  /** Density of the air, kg/m3: thinner higher up and on warm days, so wings fly faster and sink faster there. */
+  density(y: number) {
+    const c = this.cond, isa = 288.15 - 0.0065 * y, day = Math.cos(((c.dayOfYear - 200) / 365.25) * 2 * Math.PI) * (this.s.south ? -1 : 1);
+    return (airDensity(y) * isa) / (isa + 2 + 9 * day + 4 * this.heating());
   }
 
   /** Daily rhythm of the sun's heating, 0..1. */

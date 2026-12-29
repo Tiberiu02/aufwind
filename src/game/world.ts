@@ -100,7 +100,7 @@ export class World implements Ground {
     const { site, geo } = this;
     const c = { x: (this.launch.x + this.landing.x) / 2, z: (this.launch.z + this.landing.z) / 2 };
     return new Weather({
-      terrain: this.terrain, geo, conditions: this.cond, sun: this.sun, centre: c, coastal: !!site.coastal, valleyWind: site.valleyWind ?? 1,
+      terrain: this.terrain, geo, conditions: this.cond, sun: this.sun, centre: c, coastal: !!site.coastal, south: site.launch.lat < 0, valleyWind: site.valleyWind ?? 1,
       launch: { ...this.launch, heading: site.launch.heading },
       hotspots: (site.hotspots ?? []).map((h) => ({ ...geo.toLocal(h), strength: h.strength })),
       colorAt: (x, z, o) => this.terrain.colorAt(x, z, o), seed: hashString(site.id),

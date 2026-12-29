@@ -11,6 +11,7 @@ import { MapView, type MapMarks } from './map';
 import { attribution } from '../world/sources';
 
 export interface HudHooks {
+  ears(): void;
   pause(): void;
   camera(): void;
   mute(): void;
@@ -33,6 +34,7 @@ export class Hud {
   private readonly bigCanvas: HTMLCanvasElement;
   private readonly launchBtn: HTMLElement;
   private readonly barBtn: HTMLElement;
+  private readonly earsBtn: HTMLElement;
   private readonly toggles: [HTMLElement, HTMLElement];
   private readonly soundBtn: HTMLElement;
   private readonly attrib: HTMLElement;
@@ -97,10 +99,11 @@ export class Hud {
       this.quietUntil = performance.now() + 1000;
     });
     this.barBtn = h('button', { class: 'barbtn', 'aria-label': 'Speed bar', onclick: () => this.stepBar() }, svg(ICON.foot, 24), h('span', {}, 'Speed bar'));
+    this.earsBtn = h('button', { class: 'barbtn', 'aria-label': 'Big ears', onclick: () => hooks.ears() }, svg(ICON.ears, 24), h('span', {}, 'Big ears'));
     const toggle = (side: 0 | 1) => h('div', { class: `brake b${side}` }, h('div', { class: 'cord' }), h('div', { class: 'grip' }, svg('<path d="M12 2v5"/><path d="M7 7h10l2 4v7a3 3 0 01-3 3H8a3 3 0 01-3-3v-7z" fill="currentColor" fill-opacity=".95"/><path d="M9 12h6v4a1 1 0 01-1 1h-4a1 1 0 01-1-1z" fill="#000" stroke="none"/>', 54, 'stroke-width="1.6"')));
     this.toggles = [toggle(0), toggle(1)];
 
-    this.root = h('div', { class: 'hud', hidden: true }, ...this.toggles, lcd, this.notice, this.mapCanvas, tools, h('div', { class: 'pedals' }, this.barBtn, this.launchBtn), this.attrib = h('p', { class: 'attrib' }), this.bigMap);
+    this.root = h('div', { class: 'hud', hidden: true }, ...this.toggles, lcd, this.notice, this.mapCanvas, tools, h('div', { class: 'pedals' }, this.earsBtn, this.barBtn, this.launchBtn), this.attrib = h('p', { class: 'attrib' }), this.bigMap);
     // A button that keeps the focus would react to the space bar, which is for running.
     this.root.addEventListener('click', () => (document.activeElement as HTMLElement | null)?.blur());
     parent.append(this.root);
@@ -183,6 +186,8 @@ export class Hud {
     const hide = (e: HTMLElement, v: boolean) => { if (e.hidden !== v) e.hidden = v; };
     hide(this.launchBtn, !ground || !touch);
     hide(this.barBtn, ground || !touch || s.over);
+    hide(this.earsBtn, ground || !touch || s.over || s.agl < 25);
+    if ((this.earsBtn.dataset.step === '1') !== input.ears) this.earsBtn.dataset.step = input.ears ? '1' : '0';
 
     // ---- brake handles under the thumbs
     for (const side of [0, 1] as const) {

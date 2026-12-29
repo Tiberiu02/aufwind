@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Session, type PilotInput } from '../src/game/session';
+import { airDensity } from '../src/core/math';
 import { easeHands, Steering } from '../src/game/steering';
 import type { Weather } from '../src/sim/weather';
 import { WINGS, type WingSpec } from '../src/sim/wings';
@@ -7,7 +8,7 @@ import { GeoFrame } from '../src/world/geo';
 
 const geo = new GeoFrame({ lat: 46.7, lon: 7.8 });
 const calm = {
-  update() {}, sigmaAt: () => 0.1,
+  update() {}, sigmaAt: () => 0.1, density: (y: number) => airDensity(y),
   windAt: (_x: number, _y: number, _z: number, o: Float64Array) => o.fill(0),
   turbulenceAt: (_x: number, _y: number, _z: number, _s: number, o: Float64Array) => { o.fill(0); },
 } as unknown as Weather;

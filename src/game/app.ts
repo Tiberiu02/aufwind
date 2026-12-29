@@ -71,7 +71,7 @@ export class App {
     this.stage.pace.saver = s.rate === 'save';
     this.input = new Input(canvas);
     this.rig = new CameraRig(this.stage.camera, (x, z) => this.world.heightAt(x, z), (x, y, z) => this.world.obstacle(x, y, z, 0.6) === 'house');
-    this.hud = new Hud(ui, this.input, this.rig, this.units, this.store, { pause: () => this.pause(), camera: () => this.act('camera'), mute: () => this.act('mute'), marks: () => this.marks() });
+    this.hud = new Hud(ui, this.input, this.rig, this.units, this.store, { ears: () => this.act('ears'), pause: () => this.pause(), camera: () => this.act('camera'), mute: () => this.act('mute'), marks: () => this.marks() });
     this.menu = new Menu(ui, this.store, this.units, {
       select: (site) => this.open(site),
       weather: (c) => void this.world.setConditions(c).then(() => this.demo()),
@@ -315,6 +315,7 @@ export class App {
     else if (a === 'map') this.hud.toggleMap();
     else if (a === 'recentre') this.rig.reset();
     else if (a === 'restart') this.restart();
+    else if (a === 'ears') { if (this.session?.phase === 'fly') { this.input.ears = !this.input.ears; this.hud.say(this.input.ears ? 'Big ears: wingtips in, sinking faster. Steer by leaning' : 'Wingtips open again', 2.6); } }
     else if (a === 'fast') { this.warp = this.warp === 1 ? 4 : 1; this.hud.say(this.warp > 1 ? 'Time runs four times faster' : 'Normal time', 1.6); }
   }
 

@@ -14,6 +14,8 @@ import { DEG, G, airDensity, approach, clamp, clamp01, damp, smoothstep } from '
 import type { WingSpec } from './wings';
 
 export const STRIPS = 14;
+/** Strips on either side that fold with big ears. */
+const EAR = 2;
 
 export interface GliderInput {
   /** Brake travel, 0 (hands up) to 1 (hands at the seat). */
@@ -23,6 +25,8 @@ export interface GliderInput {
   shift: number;
   /** Speed bar, 0 to 1. */
   bar: number;
+  /** Big ears, 1 = both wingtips pulled in to come down faster. */
+  ears?: number;
 }
 
 const RHO_REF = airDensity(1000);
@@ -32,19 +36,22 @@ const FLAP = 0.17; // angle-of-attack equivalent of full brake, rad
 const STALL = 15.2 * DEG;
 const STALL_BRAKE = 5.2 * DEG; // brakes lower the stall angle
 const STALL_WIDTH = 1.35 * DEG;
+const LINES = 7.5;
 const ARC_RATIO = 0.79; // projected span / flat span
 
 /** Handling constants, tuned against typical manoeuvre data (see tests/glider.test.ts). */
 export const TUNE = {
   /** Share of the yaw-induced speed difference that reaches the lift (a soft wing sheds the rest). */
   yawLift: 0.7,
-  yawDamp: 0.006,
+  yawDamp: 0.008,
   /** Yaw damping that grows with the turn rate; keeps medium turns from winding up. */
-  yawDamp2: 0.035,
+  yawDamp2: 0.06,
   rollDamp: 0.018,
-  pitchDamp: 0.03,
+  pitchDamp: 0,
   sweep: 0.62,
-  shiftArm: 0.15,
+  shiftArm: 0.2,
+  /** Weight shift loads that side's riser and changes the angle of attack there, degrees at full shift. */
+  shiftBite: 0,
   /** Extra drag as the canopy deforms under load. */
   loadDrag: 0.01,
   /**
@@ -53,6 +60,15 @@ export const TUNE = {
    * this supplies the missing heave damping and is zero in any steady glide or turn.
    */
   heave: 0.25,
+  /** Lift and drag left in a folded part of the canopy. */
+  foldLift: 0.15,
+  foldDrag: 0.3,
+  /** With one side folded the open half carries everything: the pilot drops to the folded side and the wing banks towards it. Lever, m. */
+  foldRoll: 0.8,
+  /** Braking of fast pitching, as when the canopy shoots forward: cloth deforms, lines go slack. */
+  pitchDamp2: 0.15,
+  /** How much earlier the flow lets go at full brake, rad. */
+  lastBrake: 5 * DEG,
 };
 
 export class Glider {
@@ -81,6 +97,7 @@ export class Glider {
   brakeR = 0;
   shift = 0;
   bar = 0;
+  ears = 0;
   /** 1 = inflated, 0 = folded, per strip from left tip to right tip. */
   readonly infl = new Float64Array(STRIPS).fill(1);
   /** Flow attachment per strip, 1 = attached. */
@@ -116,6 +133,7 @@ export class Glider {
   private readonly sTwist = new Float64Array(STRIPS);
 
   private readonly glideTable = new Float64Array(10); // 1/glide for 5 brake and 5 bar settings
+  private earSlope = 0;
   private readonly alphaTrim = new Float64Array(STRIPS);
   private readonly alphaBar = new Float64Array(STRIPS);
   private cd0 = 0.02;
@@ -141,14 +159,15 @@ export class Glider {
     this.chord = area / this.flatSpan;
     this.arcHalf = 1.165; // sin(x)/x = ARC_RATIO
     this.arcRadius = this.flatSpan / 2 / this.arcHalf;
-    this.lineLength = (spec.tandem ? 7.9 : 7.1) * Math.pow(area / 25.6, 0.35);
+    this.lineLength = (spec.tandem ? 8.1 : LINES) * Math.pow(area / 25.6, 0.35); // lines, risers, and down to the pilot's centre of mass
     this.mass = spec.payload + spec.wingMass;
     this.weight = this.mass * G;
 
     const air = area * this.chord * 0.075 * 1.1; // air enclosed in the canopy
     const mc = spec.wingMass + air;
     const total = spec.payload + mc;
-    this.pilotY = (-mc * this.lineLength) / total;
+    const low = this.arcRadius * (1 - Math.sin(this.arcHalf) / this.arcHalf); // the tips hang down, so its centre of mass lies below the middle
+    this.pilotY = (-mc * (this.lineLength - low)) / total;
     this.canopyY = this.lineLength + this.pilotY;
 
     // Strips along the arc, equal flat width, elliptical-ish chord.
@@ -181,17 +200,20 @@ export class Glider {
     const my = 0.785 * RHO_REF * (aspect / (1 + aspect)) * c * c * b;
     this.addedMass.set([mx, my, mz]);
 
-    const cy = this.canopyY, py = this.pilotY;
-    const Ip = spec.payload * py * py + mc * cy * cy;
-    this.inertia[0] = Ip + 8 * (spec.payload / 90) + (mz + 2) * cy * cy; // pitch
-    this.inertia[1] = (mc * b * b) / 12 + 6 * (spec.payload / 90) + 0.0555 * RHO_REF * t * t * b ** 3 + mx * 0.3; // yaw
-    this.inertia[2] = Ip + 8 * (spec.payload / 90) + (mc * b * b) / 12 + my * 0.35 * (cy - this.arcRadius) ** 2 + mx * 0.5 * cy * cy * 0.4; // roll
+    // Canopy and enclosed air lie along the arc; the pilot is a body of his own.
+    const cy = this.canopyY, py = this.pilotY, lever = cy - this.arcRadius, man = 8 * (spec.payload / 90), Ip = spec.payload * py * py;
+    let xx = 0, yy = 0;
+    for (let i = 0; i < STRIPS; i++) { const m = (mc * this.sA[i]) / area; xx += m * this.sx[i] ** 2; yy += m * this.sy[i] ** 2; }
+    this.inertia[0] = Ip + yy + man + mz * cy * cy; // pitch
+    this.inertia[1] = xx + 0.75 * man + 0.0555 * RHO_REF * t * t * b ** 3; // yaw
+    // Rolling about the middle of the arc moves no air aside; rolling about the centre of mass below it does a little.
+    this.inertia[2] = Ip + xx + yy + man + (my * 0.35 + mx) * lever * lever; // roll
 
     this.calibrate();
   }
 
   /** Section coefficients. Writes [CL, CD] into `out`. */
-  private section(alpha: number, brake: number, att: number, infl: number, bar: number, out: Float64Array) {
+  private section(alpha: number, brake: number, att: number, infl: number, bar: number, out: Float64Array, ear = false) {
     const clAtt = CL_A * (alpha - ALPHA0 + FLAP * brake * this.spec.brakeGain);
     const sa = Math.sin(alpha);
     // Kirchhoff: lift lost as the separation point moves forward.
@@ -206,15 +228,17 @@ export class Glider {
       (1 - att) * (0.1 + 1.75 * sa * sa);
     if (infl < 1) {
       const d = 1 - infl;
-      cl *= infl * infl;
-      cd = cd * infl + d * 0.23;
+      // folded cloth still catches air: some lift stays, and a lot of drag comes with it
+      cl *= TUNE.foldLift + (1 - TUNE.foldLift) * infl;
+      cd = cd * infl + d * (ear ? 0.42 : TUNE.foldDrag);
     }
     out[0] = cl;
     out[1] = cd;
   }
 
   private stallAngle(brake: number) {
-    return STALL - STALL_BRAKE * brake;
+    // The last hand's breadth of travel folds the trailing edge down so far that no wing keeps flying.
+    return STALL - STALL_BRAKE * brake - TUNE.lastBrake * smoothstep(0.8, 1, brake);
   }
 
   /** Tangent of the steady glide angle for the current brakes and bar, wings level. */
@@ -224,7 +248,7 @@ export class Glider {
       const f = clamp01(x) * 4, i = Math.min(3, f | 0);
       return t[o + i] + (t[o + i + 1] - t[o + i]) * (f - i);
     };
-    return look(0, (this.brakeL + this.brakeR) / 2) + look(5, this.bar) - t[5];
+    return look(0, (this.brakeL + this.brakeR) / 2) + look(5, this.bar) - t[5] + this.earSlope * this.ears;
   }
 
   /** Sum of aerodynamic force and moment in body axes for the current state. */
@@ -232,12 +256,13 @@ export class Glider {
     const F = this.F, M = this.M, vb = this.vb, wb = this.wb, w = this.w, cc = this.tmp;
     F.fill(0);
     M.fill(0);
-    const iotaBase = this.iota0 + this.bar * this.iotaBar;
+    // pulled down by their front lines, the folded tips tip the whole wing a little forward
+    const iotaBase = this.iota0 + this.bar * this.iotaBar - this.ears * 2.2 * DEG;
     // The pilot leaning right moves the centre of mass right, i.e. the canopy left of it.
     const sh = this.shift * TUNE.shiftArm * this.spec.shiftGain;
     const load = Math.max(0, this.gLoad - 1);
     const spec = this.spec;
-    let aMid = 0;
+    let aMid = 0, foldL = 0, foldR = 0;
     let heave = 0;
     if (dt > 0) {
       const wm = STRIPS * 1.5 | 0, q = this.q; // wind at mid span
@@ -260,7 +285,7 @@ export class Glider {
       const uz = vb[2] + w[0] * ry - w[1] * rx - wb[2];
       // weight shift also pulls that side's riser down a little: more bite there
       const side = i < STRIPS / 2 ? -1 : 1;
-      const iota = iotaBase + this.sTwist[i] - side * this.shift * 0.35 * DEG * spec.shiftGain;
+      const iota = iotaBase + this.sTwist[i] - side * this.shift * TUNE.shiftBite * DEG * spec.shiftGain;
       const ci = Math.cos(iota), si = Math.sin(iota);
       // chord direction (forward) and the section normal
       const cx = si * sp, cy = si * cp, cz = -ci;
@@ -279,8 +304,9 @@ export class Glider {
 
       if (dt > 0) this.updateFlow(i, al, brake, v2, rho, dt);
 
-      this.section(al, brake, this.att[i], this.infl[i], this.bar, cc);
+      this.section(al, brake, this.att[i], this.infl[i], this.bar, cc, this.ears > 0.01 && this.ear(i));
       const qS = 0.5 * rho * v2 * this.sA[i] * this.power;
+      if (side < 0) foldL += (1 - this.infl[i]) * this.sA[i]; else foldR += (1 - this.infl[i]) * this.sA[i];
       const L = cc[0] * qS, D = (cc[1] + load * TUNE.loadDrag) * qS;
       const ca = Math.cos(flow), sa = Math.sin(flow);
       const fc = L * sa - D * ca; // along the chord, forward
@@ -304,7 +330,8 @@ export class Glider {
     const qv = 0.5 * rho * u * spec.area * this.flatSpan * this.flatSpan * 0.5 * this.power;
     M[1] -= qv * spec.turnDamping * (TUNE.yawDamp + TUNE.yawDamp2 * Math.abs(w[1])) * w[1];
     M[2] -= qv * TUNE.rollDamp * w[2];
-    M[0] -= qv * TUNE.pitchDamp * w[0];
+    if (foldL !== foldR) M[2] -= ((foldR - foldL) / spec.area) * 2 * TUNE.foldRoll * Math.min(this.weight * 1.5, 0.5 * rho * u * u * spec.area * 0.55) * this.power;
+    M[0] -= qv * (TUNE.pitchDamp + TUNE.pitchDamp2 * Math.abs(w[0]) * (5.5 / spec.aspect)) * w[0];
   }
 
   private drag(rx: number, ry: number, rz: number, cda: number, rho: number) {
@@ -327,6 +354,7 @@ export class Glider {
     const rate = target < this.att[i] ? 3.6 : 2.2;
     this.att[i] = damp(this.att[i], target, rate, dt);
 
+    if (this.ears > 0.01 && this.ear(i)) { this.infl[i] = Math.min(this.infl[i] + 2 * dt, 1 - this.ears); return; }
     if (this.forgiving) {
       this.infl[i] = damp(this.infl[i], 1, 3, dt);
       return;
@@ -334,7 +362,11 @@ export class Glider {
     // A cell row stays open while the stagnation point stays below the nose, i.e. alpha is not too low.
     const margin = this.spec.collapseMargin * (1 - 0.42 * this.bar) + 2.5 * brake;
     let ac = this.alphaTrim[i] + (this.alphaBar[i] - this.alphaTrim[i]) * this.bar - margin * DEG;
-    const nb = Math.min(i > 0 ? this.infl[i - 1] : 1, i < STRIPS - 1 ? this.infl[i + 1] : 1);
+    // Pulled-in tips are held by their lines and do not drag the rest along; the smaller wing is also harder to fold.
+    const next = (k: number) => (this.ears > 0.01 && this.ear(k) ? 1 : this.infl[k]);
+    ac -= 2 * DEG * this.ears;
+    const nb = Math.min(i > 0 ? next(i - 1) : 1, i < STRIPS - 1 ? next(i + 1) : 1);
+    const full = Math.max(i > 0 ? this.infl[i - 1] : 0, i < STRIPS - 1 ? this.infl[i + 1] : 0);
     ac += (1 - nb) * 2.4 * DEG; // a fold spreads
     const q = 0.5 * rho * v2;
     if (al < ac || q < 6) {
@@ -344,8 +376,12 @@ export class Glider {
       this.infl[i] = damp(this.infl[i], 0.45, 2.5, dt); // horseshoe in a full stall
     } else if (this.infl[i] < 1) {
       const open = this.spec.reinflate * clamp(q / 60, 0.2, 1.6) * clamp01((al - ac) / (5 * DEG)) * (1 + 1.4 * brake);
-      this.infl[i] = Math.min(1, this.infl[i] + open * (0.25 + 0.75 * nb) * dt);
+      this.infl[i] = Math.min(1, this.infl[i] + open * (0.2 + 0.8 * full) * dt); // air comes in through the openings between the cells
     }
+  }
+
+  private ear(i: number) {
+    return i < EAR || i >= STRIPS - EAR;
   }
 
   toBody(x: number, y: number, z: number, out: Float64Array) {
@@ -371,6 +407,8 @@ export class Glider {
     this.brakeR = approach(this.brakeR, clamp01(input.brakeR) * lim, 3.4 * dt);
     this.shift = damp(this.shift, clamp(input.shift, -1, 1), 3.2, dt);
     this.bar = approach(this.bar, clamp01(input.bar), 0.9 * dt);
+    const ears = input.ears ?? 0;
+    this.ears = approach(this.ears, ears, (ears > this.ears ? 1.6 : 0.8) * dt);
   }
 
   /** Advance the free-flying glider by dt seconds (use small steps, ~1/240 s). */
@@ -465,7 +503,7 @@ export class Glider {
     this.vel.set([Math.sin(heading) * speed, -speed / this.spec.trimGlide, -Math.cos(heading) * speed]);
     this.infl.fill(1);
     this.att.fill(1);
-    this.brakeL = this.brakeR = this.shift = this.bar = this.surge[0] = this.surge[1] = 0;
+    this.ears = this.brakeL = this.brakeR = this.shift = this.bar = this.surge[0] = this.surge[1] = 0;
     this.windS.fill(0);
     this.windP.fill(0);
   }
@@ -486,10 +524,10 @@ export class Glider {
     const q = this.q;
     return Math.asin(clamp(-(2 * (q[1] * q[2] - q[3] * q[0])), -1, 1));
   }
-  /** Share of the canopy that is folded, 0..1. */
+  /** Share of the canopy that is folded without the pilot wanting it, 0..1. */
   get collapsed() {
     let s = 0;
-    for (let i = 0; i < STRIPS; i++) s += 1 - this.infl[i];
+    for (let i = 0; i < STRIPS; i++) if (!(this.ears > 0.01 && this.ear(i))) s += 1 - this.infl[i];
     return s / STRIPS;
   }
   /** Rate of climb, m/s. */
@@ -517,12 +555,13 @@ export class Glider {
   // ------------------------------------------------------------------ calibration
 
   /** Steady straight glide for given brakes and bar: solves speed, glide angle and body pitch. */
-  steady(brake: number, bar: number, rho = RHO_REF) {
+  steady(brake: number, bar: number, rho = RHO_REF, ears = 0) {
     const save = { bl: this.brakeL, br: this.brakeR, b: this.bar, s: this.shift };
     this.brakeL = this.brakeR = brake;
     this.bar = bar;
     this.shift = 0;
     this.windS.fill(0); this.windP.fill(0); this.w.fill(0); this.infl.fill(1);
+    if (ears) for (let i = 0; i < STRIPS; i++) if (this.ear(i)) this.infl[i] = 1 - ears;
     const W = this.weight;
     const x = [this.spec.trimSpeed / 3.6, 0.11, 0];
     const f = (v: number, ga: number, th: number, o: number[]) => {
@@ -562,6 +601,7 @@ export class Glider {
     this.brakeL = save.bl; this.brakeR = save.br; this.bar = save.b; this.shift = save.s;
     this.q.set([0, 0, 0, 1]);
     this.att.fill(1);
+    this.infl.fill(1);
     return res;
   }
 
@@ -599,6 +639,7 @@ export class Glider {
       this.glideTable[i] = 1 / this.steady(i * 0.23, 0).glide;
       this.glideTable[5 + i] = 1 / this.steady(0, i / 4).glide;
     }
+    this.earSlope = 1 / this.steady(0, 0, RHO_REF, 1).glide - this.glideTable[5];
   }
 
   /** For tests and debugging. */

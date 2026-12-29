@@ -34,6 +34,7 @@ export const ICON = {
   foot: '<path d="M4 17h16M6 17V7M18 17V7M6 11h12"/>',
   full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   back: '<path d="M14 5l-7 7 7 7"/>',
+  ears: '<path d="M6 11c2-4.5 10-4.5 12 0M6 11l-3.5 1 .8 4M18 11l3.5 1-.8 4M6 11l6 9 6-9"/>',
 };
 
 const POINTS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
