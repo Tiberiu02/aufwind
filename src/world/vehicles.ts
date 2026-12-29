@@ -102,6 +102,38 @@ export function wagon(L = 17.6): THREE.BufferGeometry {
   return merge([coach(L, 1.36, 1.0, 2.05, 3.35, 3.62, 1.75, 0.25), ...under]);
 }
 
+// ------------------------------------------------------------------ lifts, hanging from the rope at y = 0
+
+const rod = (a: V3, b: V3, r: number, c: V3, gloss = 0.5) => {
+  const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), g = new THREE.CylinderGeometry(r, r, d.length(), 8);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize())).translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+  return tint(g, c[0], c[1], c[2], gloss);
+};
+const STEEL: V3 = [0.32, 0.33, 0.35];
+
+/** A cabin for eight: rounded body, large curved windows, doors, hanger and grip. Travels along z. */
+export function gondola(scale = 1): THREE.BufferGeometry {
+  const w = 1.0, st: Station[] = [[-1.18, 0.30, 0.80, 1.55, 0.66, 0.52, 'g', 'p'], [-1.02, 0.12, 0.80, 1.86, 0.90, 0.72, 'p', 'p'], [-0.92, 0.10, 0.80, 1.90, w, 0.82, 'g', 'p'], [-0.10, 0.10, 0.80, 1.92, w, 0.84, 'p', 'p'], [0.10, 0.10, 0.80, 1.92, w, 0.84, 'g', 'p'], [0.92, 0.10, 0.80, 1.90, w, 0.82, 'p', 'p'], [1.02, 0.12, 0.80, 1.86, 0.90, 0.72, 'g', 'p'], [1.18, 0.30, 0.80, 1.55, 0.66, 0.52, 'g', 'p']];
+  const body = loft(st, 0.34);
+  body.scale(scale, scale, scale).translate(0, -3.95 * scale, 0);
+  const top = (-3.95 + 1.92) * scale;
+  return merge([body, slab(1.5 * scale, 0.10, 1.5 * scale, 0, top + 0.04, 0, STEEL, 0.4), rod([0, top, 0], [0.42 * scale, top + 0.5 * scale, 0], 0.055, STEEL), rod([0.42 * scale, top + 0.5 * scale, 0], [0.30 * scale, -0.25, 0], 0.055, STEEL), rod([0.30 * scale, -0.25, 0], [0, -0.05, 0], 0.05, STEEL), slab(0.16, 0.22, 0.9 * scale, 0, 0.02, 0, STEEL, 0.4), slab(0.12, 0.7, 1.7 * scale, -1.04 * scale, -3.3 * scale, 0, [0.25, 0.26, 0.28], 0.2), slab(0.12, 0.7, 1.7 * scale, 1.04 * scale, -3.3 * scale, 0, [0.25, 0.26, 0.28], 0.2)]);
+}
+
+/** The big cabin of an aerial tramway. */
+export function tram(): THREE.BufferGeometry {
+  const body = coach(7.2, 1.45, 0.1, 1.05, 2.45, 2.62, 1.3, 0.25);
+  body.translate(0, -7.2, 0);
+  return merge([body, rod([0, -4.7, -0.9], [0, -0.4, 0], 0.11, STEEL), rod([0, -4.7, 0.9], [0, -0.4, 0], 0.11, STEEL), slab(0.4, 0.45, 5.2, 0, -0.1, 0, STEEL, 0.4)]);
+}
+
+/** A chair for four. */
+export function chair(): THREE.BufferGeometry {
+  const pad: V3 = [0.05, 0.055, 0.065], w = 2.0;
+  const list = [slab(w, 0.10, 0.52, 0, -2.75, 0.02, pad, 0.1), slab(w, 0.62, 0.09, 0, -2.38, 0.30, pad, 0.1), rod([-w / 2, -2.75, 0.3], [-w / 2, -1.75, 0.3], 0.035, STEEL), rod([w / 2, -2.75, 0.3], [w / 2, -1.75, 0.3], 0.035, STEEL), rod([-w / 2, -1.75, 0.3], [w / 2, -1.75, 0.3], 0.045, STEEL), rod([0, -1.75, 0.3], [0.25, -0.9, 0.1], 0.045, STEEL), rod([0.25, -0.9, 0.1], [0, -0.05, 0], 0.045, STEEL), slab(0.14, 0.2, 0.6, 0, 0.02, 0, STEEL, 0.4), rod([-w / 2, -2.5, -0.32], [w / 2, -2.5, -0.32], 0.025, STEEL), rod([-w / 2, -2.5, -0.32], [-w / 2, -2.2, 0.3], 0.025, STEEL), rod([w / 2, -2.5, -0.32], [w / 2, -2.2, 0.3], 0.025, STEEL), rod([-0.6, -3.15, -0.42], [0.6, -3.15, -0.42], 0.025, STEEL)];
+  return merge(list);
+}
+
 // ------------------------------------------------------------------ boats
 
 function hull(L: number, w: number, h: number, draft: number, col: V3, deck: V3): THREE.BufferGeometry {

@@ -17,8 +17,12 @@ import type { Forest } from './forest';
 import type { Roads } from './roads';
 import { VECTOR } from './sources';
 import type { Terrain } from './terrain';
+import { chair, gondola, tram } from './vehicles';
 
 const Z = 14;
+/** Which model hangs on which kind of lift: cabins, chairs, the big cabins of aerial tramways. */
+const LIFTS = [['gondola', 'mixed_lift'], ['chair_lift'], ['cable_car']];
+const CABINS: [number, number, number][] = [[0.60, 0.03, 0.03], [0.72, 0.72, 0.70], [0.05, 0.16, 0.42], [0.78, 0.50, 0.02], [0.06, 0.28, 0.16], [0.16, 0.17, 0.19]];
 interface Tile {
   key: string;
   state: 'loading' | 'ready' | 'failed';
@@ -48,6 +52,7 @@ interface Solid {
   a: number;
 }
 
+interface CablePlan { kind: string; ax: number; az: number; bx: number; bz: number; L: number }
 interface Cable {
   kind: string;
   pts: THREE.Vector3[];
@@ -74,11 +79,12 @@ export class Scenery {
   private readonly cables: Cable[] = [];
   private readonly cableKeys = new Set<string>();
   private readonly cableGroup = new THREE.Group();
-  private cabins: THREE.InstancedMesh | null = null;
+  private cabins: THREE.InstancedMesh[] = [];
   private readonly labelTiles = new Set<string>();
   private readonly rgb: [number, number, number] = [0, 0, 0];
   private time = 0;
   loadedTiles = 0;
+  private closed = false;
   forest: Forest | null = null;
   roads: Roads | null = null;
   falls: Falls | null = null;
@@ -139,7 +145,6 @@ export class Scenery {
         this.loadTile(w.x, w.y);
       }
       for (const [k, t] of this.tiles) if (t.state !== 'loading' && this.frame - t.used > 900) { this.dropTile(t); this.tiles.delete(k); }
-      if (this.pendingCables.length) this.buildCables();
       for (const t of this.tiles.values()) if (t.state === 'ready' && t.data) this.refreshHouses(t, cam);
     }
     this.moveCabins();
@@ -238,19 +243,38 @@ export class Scenery {
       this.cableKeys.add(key);
       this.pendingCables.push({ kind, ax, az, bx, bz, L });
     }
-    this.buildCables();
+    void this.buildCables();
   }
-  private readonly pendingCables: { kind: string; ax: number; az: number; bx: number; bz: number; L: number }[] = [];
+  private readonly pendingCables: CablePlan[] = [];
+  private laying = false;
 
-  private buildCables() {
-    const left: typeof this.pendingCables = [];
-    for (const c of this.pendingCables) {
-      if (this.terrain.resolutionAt(c.ax, c.az) > 30 || this.terrain.resolutionAt(c.bx, c.bz) > 30) { left.push(c); continue; }
-      const clear = c.kind === 'cable_car' ? 16 : c.kind === 'chair_lift' ? 8 : 11;
-      const n = Math.max(2, Math.ceil(c.L / 40)), prof: [number, number][] = [];
+  /** Exact heights along a cable, straight from the elevation service: the ground on screen may still be coarse. */
+  private async survey(c: CablePlan): Promise<(x: number, z: number) => number> {
+    const N = 512;
+    let z = 14, x0 = 0, y0 = 0, nx = 0, ny = 0;
+    for (; z > 11; z--) {
+      const a = this.geo.tileAt(z, Math.min(c.ax, c.bx), Math.min(c.az, c.bz)), b = this.geo.tileAt(z, Math.max(c.ax, c.bx), Math.max(c.az, c.bz));
+      x0 = Math.floor(a.x * N) - 3; y0 = Math.floor(a.y * N) - 3; nx = Math.ceil(b.x * N) - x0 + 4; ny = Math.ceil(b.y * N) - y0 + 4;
+      if (nx * ny < 700000) break;
+    }
+    const H = await this.terrain.requestGrid(z, x0, y0, nx, ny);
+    return (px, pz) => {
+      const t = this.geo.tileAt(z, px, pz), u = clamp(t.x * N - x0 - 0.5, 0, nx - 1.001), v = clamp(t.y * N - y0 - 0.5, 0, ny - 1.001), i = u | 0, j = v | 0, f = u - i, g = v - j, o = j * nx + i;
+      return (H[o] * (1 - f) + H[o + 1] * f) * (1 - g) + (H[o + nx] * (1 - f) + H[o + nx + 1] * f) * g;
+    };
+  }
+
+  private async buildCables() {
+    if (this.laying) return;
+    this.laying = true;
+    while (this.pendingCables.length && !this.closed) {
+      const c = this.pendingCables.shift()!, ground = await this.survey(c);
+      if (this.closed) return;
+      const clear = c.kind === 'cable_car' ? 20 : c.kind === 'chair_lift' ? 9 : 12.5;
+      const n = Math.max(2, Math.ceil(c.L / 20)), prof: [number, number][] = [];
       for (let k = 0; k <= n; k++) {
         const t = k / n, end = k === 0 || k === n;
-        prof.push([t * c.L, this.terrain.heightAt(lerp(c.ax, c.bx, t), lerp(c.az, c.bz, t)) + (end ? 7 : clear)]);
+        prof.push([t * c.L, ground(lerp(c.ax, c.bx, t), lerp(c.az, c.bz, t)) + (end ? (c.kind === 'cable_car' ? 10 : 7) : clear)]);
       }
       // upper hull = where towers must stand
       const hull: [number, number][] = [];
@@ -262,15 +286,17 @@ export class Scenery {
         hull.push(p);
       }
       const at = (d: number, y: number) => new THREE.Vector3(lerp(c.ax, c.bx, d / c.L), y, lerp(c.az, c.bz, d / c.L));
-      const line: THREE.Vector3[] = [];
-      const maxSpan = c.kind === 'cable_car' ? 1e9 : 260;
+      const line: THREE.Vector3[] = [], parts: THREE.BufferGeometry[] = [], base = at(0, prof[0][1]);
+      const maxSpan = c.kind === 'cable_car' ? 1e9 : 260, sag0 = c.kind === 'cable_car' ? 16000 : 9000;
       for (let k = 0; k + 1 < hull.length; k++) {
-        const [d0, y0] = hull[k], [d1, y1] = hull[k + 1], parts = Math.max(1, Math.ceil((d1 - d0) / maxSpan));
-        for (let p = 0; p < parts; p++) {
-          const e0 = lerp(d0, d1, p / parts), e1 = lerp(d0, d1, (p + 1) / parts), h0 = lerp(y0, y1, p / parts), h1 = lerp(y0, y1, (p + 1) / parts);
-          const sag = Math.min(18, (e1 - e0) ** 2 / 9000);
+        const [d0, y0] = hull[k], [d1, y1] = hull[k + 1], m = Math.max(1, Math.ceil((d1 - d0) / maxSpan));
+        for (let p = 0; p < m; p++) {
+          const e0 = lerp(d0, d1, p / m), e1 = lerp(d0, d1, (p + 1) / m), h0 = lerp(y0, y1, p / m), h1 = lerp(y0, y1, (p + 1) / m);
+          // it hangs through between the towers, but never onto the ground
+          let sag = Math.min(18, (e1 - e0) ** 2 / sag0);
+          for (let s = 1; s < 8; s++) { const u = s / 8, q = at(lerp(e0, e1, u), 0); sag = Math.min(sag, Math.max(0, (lerp(h0, h1, u) - ground(q.x, q.z) - clear * 0.72) / (4 * u * (1 - u)))); }
           for (let s = 0; s < 6; s++) { const u = s / 6; line.push(at(lerp(e0, e1, u), lerp(h0, h1, u) - 4 * sag * u * (1 - u))); }
-          if (!(k === 0 && p === 0)) this.tower(at(e0, h0), c, h0);
+          if (!(k === 0 && p === 0)) { const q = at(e0, h0); parts.push(this.tower(q, c, ground(q.x, q.z), base)); }
         }
       }
       line.push(at(c.L, hull[hull.length - 1][1]));
@@ -279,20 +305,23 @@ export class Scenery {
       const cab = c.kind === 'cable_car' ? 2 : Math.floor(len / (c.kind === 'chair_lift' ? 45 : 95)) * 2;
       this.cables.push({ kind: c.kind, pts: line, length: len, cabins: cab });
       const dir = new THREE.Vector3(c.bx - c.ax, 0, c.bz - c.az).normalize(), side = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar(2.4);
-      for (const s of [-1, 1]) this.wire(line.map((p) => p.clone().addScaledVector(side, s)));
+      for (const s of [-1, 1]) parts.push(this.wire(line.map((p) => p.clone().addScaledVector(side, s).sub(base))));
+      const mesh = new THREE.Mesh(merge(parts), this.solid);
+      mesh.geometry.computeBoundingSphere();
+      mesh.position.copy(base);
+      this.cableGroup.add(mesh);
       this.rebuildCabins();
     }
-    this.pendingCables.length = 0;
-    this.pendingCables.push(...left);
+    this.laying = false;
   }
 
   private wire(pts: THREE.Vector3[]) {
     // thin three-sided tube: visible from far away yet cheap
-    const o = pts[0], pos: number[] = [], nor: number[] = [], idx: number[] = [];
+    const pos: number[] = [], nor: number[] = [], idx: number[] = [];
     pts.forEach((p, k) => {
       for (let s = 0; s < 3; s++) {
         const a = (s / 3) * Math.PI * 2;
-        pos.push(p.x - o.x + Math.cos(a) * 0.07, p.y - o.y + Math.sin(a) * 0.07, p.z - o.z + Math.cos(a) * 0.07);
+        pos.push(p.x + Math.cos(a) * 0.05, p.y + Math.sin(a) * 0.05, p.z + Math.cos(a) * 0.05);
         nor.push(Math.cos(a) * 0.7, Math.sin(a), Math.cos(a) * 0.7);
       }
       if (k) for (let s = 0; s < 3; s++) { const a = (k - 1) * 3 + s, b = (k - 1) * 3 + ((s + 1) % 3); idx.push(a, b, a + 3, b, b + 3, a + 3); }
@@ -301,50 +330,42 @@ export class Scenery {
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
     g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3));
     g.setIndex(idx);
-    const m = new THREE.Mesh(tint(g, 0.03, 0.03, 0.035, 0.2), this.solid);
-    m.geometry.computeBoundingSphere();
-    m.position.copy(o);
-    this.cableGroup.add(m);
+    return tint(g, 0.03, 0.03, 0.035, 0.2);
   }
 
-  private tower(p: THREE.Vector3, c: { ax: number; az: number; bx: number; bz: number }, top: number) {
-    const y = this.terrain.heightAt(p.x, p.z), h = Math.max(4, top - y);
+  private tower(p: THREE.Vector3, c: CablePlan, y: number, base: THREE.Vector3) {
+    const h = Math.max(4, p.y - y);
     const mast = new THREE.CylinderGeometry(0.28, 0.5, h + 2, 8); mast.translate(0, h / 2 - 1, 0);
-    const arm = new THREE.BoxGeometry(0.35, 0.35, 5.6); arm.translate(0, h, 0);
-    const g = merge([tint(mast, 0.42, 0.44, 0.45, 0.1), tint(arm, 0.42, 0.44, 0.45, 0.1)]);
-    g.computeBoundingSphere();
-    const m = new THREE.Mesh(g, this.solid);
-    m.position.set(p.x, y, p.z);
-    m.rotation.y = -Math.atan2(c.bz - c.az, c.bx - c.ax);
-    this.cableGroup.add(m);
+    const arm = new THREE.BoxGeometry(0.35, 0.35, 5.6); arm.translate(0, h + 0.1, 0);
+    const wheels = new THREE.BoxGeometry(1.5, 0.22, 0.2), g = merge([tint(mast, 0.42, 0.44, 0.45, 0.1), tint(arm, 0.42, 0.44, 0.45, 0.1), ...[-2.4, 2.4].map((z) => tint(wheels.clone().translate(0, h - 0.12, z), 0.05, 0.05, 0.055, 0.2))]);
+    g.rotateY(-Math.atan2(c.bz - c.az, c.bx - c.ax)).translate(p.x - base.x, y - base.y, p.z - base.z);
+    return g;
   }
 
   private rebuildCabins() {
-    const n = this.cables.reduce((s, c) => s + c.cabins, 0);
-    if (this.cabins) { this.cableGroup.remove(this.cabins); this.cabins.geometry.dispose(); this.cabins.dispose(); this.cabins = null; }
-    if (!n) return;
-    const body = new THREE.BoxGeometry(2, 1.9, 1.9, 1, 1, 1); body.translate(0, -3.1, 0);
-    const win = new THREE.BoxGeometry(2.04, 0.8, 1.94); win.translate(0, -2.9, 0);
-    const hang = new THREE.BoxGeometry(0.1, 2.2, 0.1); hang.translate(0, -1.1, 0);
-    const g = merge([tint(body, 0.62, 0.05, 0.05, 0.4), tint(win, 0.03, 0.04, 0.05, 0.9), tint(hang, 0.3, 0.3, 0.32, 0.2)]);
-    const m = new THREE.InstancedMesh(g, this.cabinMat, n);
-    g.setAttribute('aTint', new THREE.InstancedBufferAttribute(new Float32Array(n * 4).fill(0), 4));
-    m.frustumCulled = false;
-    this.cabins = m;
-    this.cableGroup.add(m);
+    for (const m of this.cabins) { this.cableGroup.remove(m); m.geometry.dispose(); m.dispose(); }
+    this.cabins = LIFTS.map((kinds, k) => {
+      const n = this.cables.reduce((s, c) => s + (kinds.includes(c.kind) ? c.cabins : 0), 0), g = [gondola(), chair(), tram()][k], m = new THREE.InstancedMesh(g, this.cabinMat, Math.max(1, n)), t = new Float32Array(Math.max(1, n) * 4);
+      // every lift has its own colour; the padding of chairs stays dark
+      let o = 0;
+      for (const c of this.cables) if (kinds.includes(c.kind)) { const p = CABINS[Math.abs(Math.round(c.pts[0].x + c.pts[0].z)) % CABINS.length]; for (let i = 0; i < c.cabins; i++) { t.set(k === 1 ? [1, 1, 1, 0] : [...p, 1], o); o += 4; } }
+      g.setAttribute('aTint', new THREE.InstancedBufferAttribute(t, 4));
+      m.count = 0;
+      m.frustumCulled = false;
+      this.cableGroup.add(m);
+      return m;
+    });
   }
 
   private moveCabins() {
-    const m = this.cabins;
-    if (!m) return;
+    if (!this.cabins.length || !this.cables.length) return;
     const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1), D = new THREE.Vector3();
-    const up = new THREE.Vector3(0, 1, 0);
-    let k = 0;
+    const up = new THREE.Vector3(0, 1, 0), n = this.cabins.map(() => 0);
     // Instances are placed relative to the first cable to keep numbers small.
     const base = this.cables[0].pts[0];
-    m.position.copy(base);
+    for (const m of this.cabins) m.position.copy(base);
     for (const c of this.cables) {
-      const v = c.kind === 'cable_car' ? 8 : c.kind === 'chair_lift' ? 2.5 : 5.5, loop = c.length * 2;
+      const v = c.kind === 'cable_car' ? 8 : c.kind === 'chair_lift' ? 2.5 : 5.5, loop = c.length * 2, k = LIFTS.findIndex((q) => q.includes(c.kind)), m = this.cabins[k < 0 ? 0 : k];
       for (let i = 0; i < c.cabins; i++) {
         let s = (this.time * v + (i / c.cabins) * loop) % loop;
         const back = s > c.length;
@@ -359,12 +380,13 @@ export class Scenery {
         D.copy(q).sub(p).setY(0).normalize();
         P.lerpVectors(p, q, clamp(s / l, 0, 1)).sub(base);
         P.x += -D.z * (back ? 2.4 : -2.4); P.z += D.x * (back ? 2.4 : -2.4);
-        Q.setFromAxisAngle(up, -Math.atan2(D.z, D.x));
+        // models look along -z; those on the way back face the other way
+        Q.setFromAxisAngle(up, Math.atan2(-D.x, -D.z) + (back ? Math.PI : 0));
         M.compose(P, Q, S);
-        m.setMatrixAt(k++, M);
+        m.setMatrixAt(n[k < 0 ? 0 : k]++, M);
       }
     }
-    m.instanceMatrix.needsUpdate = true;
+    this.cabins.forEach((m, k) => { m.count = n[k]; m.instanceMatrix.needsUpdate = true; });
   }
 
   // ------------------------------------------------------------------ collisions
@@ -432,6 +454,7 @@ export class Scenery {
   }
 
   dispose() {
+    this.closed = true;
     this.worker.terminate();
     for (const t of this.tiles.values()) this.dropTile(t);
     this.cableGroup.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
