@@ -196,7 +196,7 @@ export class World implements Ground {
     this.clouds?.update(dt, stage.camera.position);
     stage.glare.clear = this.clouds ? this.clouds.sunThrough(eye) : 1;
     stage.glare.update(dt, stage.camera);
-    stage.volume?.render(this.clouds, stage.camera, { x: this.breeze[0], z: this.breeze[2] }, dt, stage.renderer.domElement.width, stage.pixels);
+    stage.volume?.render(this.clouds, stage.camera, { x: this.breeze[0], z: this.breeze[2] }, dt, stage.renderer.domElement.width, stage.pixels, stage.pace.target < 11);
     if (this.terrain.rootsReady) this.props.update(dt, stage.camera.position);
     if (this.terrain.rootsReady && this.weather.ready) {
       this.weather.windAt(eye.x, eye.y, eye.z, this.breeze, false);

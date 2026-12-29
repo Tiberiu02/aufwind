@@ -14,11 +14,11 @@ void main() {
 `;
 const FRAG = /* glsl */ `
 in vec2 vNdc;
-uniform vec2 uTan;
+uniform vec4 uTan;
 uniform float uCirrus;
 out vec4 fragColor;
 void main() {
-  vec3 v = vec3(vNdc * uTan, -1.0);
+  vec3 v = vec3((vNdc + uTan.zw) * uTan.xy, -1.0);
   vec3 d = normalize(v * mat3(viewMatrix)); // transpose = inverse rotation
   vec3 c = skyRadiance(d);
   // thin high cloud, drawn on a shell 9 km up: patches, combed into fibres by the wind up there
@@ -66,7 +66,7 @@ export class Sky {
     this.mat = sharedMaterial({
       vertexShader: `#define FAR_Z ${reversed ? '0.0' : '1.0'}\n` + VERT,
       fragmentShader: FRAG,
-      uniforms: { uTan: { value: new THREE.Vector2(1, 1) }, uCirrus: { value: 0.5 } },
+      uniforms: { uTan: { value: new THREE.Vector4(1, 1, 0, 0) }, uCirrus: { value: 0.5 } },
       depthWrite: false,
       depthTest: true,
     });
@@ -76,8 +76,8 @@ export class Sky {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 10;
     this.mesh.onBeforeRender = (_r, _s, cam) => {
-      const c = cam as THREE.PerspectiveCamera, t = Math.tan((c.fov * Math.PI) / 360);
-      this.mat.uniforms.uTan.value.set(t * c.aspect, t);
+      const e = cam.projectionMatrix.elements;
+      this.mat.uniforms.uTan.value.set(1 / e[0], 1 / e[5], e[8], e[9]);
       this.mat.uniformsNeedUpdate = true;
     };
     this.worker = new Worker(new URL('../workers/sky.worker.ts', import.meta.url), { type: 'module' });

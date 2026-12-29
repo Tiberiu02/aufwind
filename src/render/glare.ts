@@ -28,13 +28,13 @@ void main() { vNdc = position.xy; gl_Position = vec4(position.xy, 0.5, 1.0); }
 `;
 const VEIL_FRAG = /* glsl */ `
 in vec2 vNdc;
-uniform vec2 uTan;
+uniform vec4 uTan;
 uniform float uAmount;
 out vec4 c;
 void main() {
-  vec3 d = normalize(vec3(vNdc * uTan, -1.0)), s = mat3(viewMatrix) * uSunDir;
+  vec3 d = normalize(vec3((vNdc + uTan.zw) * uTan.xy, -1.0)), s = mat3(viewMatrix) * uSunDir;
   float ang = acos(clamp(dot(d, s), -1.0, 1.0));
-  vec2 q = s.z < -0.05 ? vNdc * uTan - s.xy / -s.z : vec2(1.0);
+  vec2 q = s.z < -0.05 ? (vNdc + uTan.zw) * uTan.xy - s.xy / -s.z : vec2(1.0);
   float a = atan(q.y, q.x), r = length(q);
   // six soft rays from the iris, a tight halo and a wide veil
   float rays = pow(abs(cos(a * 3.0 + 0.4)), 40.0) * 0.6 + pow(abs(cos(a * 3.0 + 1.1)), 90.0) * 0.4;
@@ -50,7 +50,7 @@ export class Glare {
   private readonly disc: THREE.Mesh;
   private readonly veil: THREE.Mesh;
   private readonly amount = { value: 0 };
-  private readonly tan = { value: new THREE.Vector2(1, 1) };
+  private readonly tan = { value: new THREE.Vector4(1, 1, 0, 0) };
   private readonly gl: WebGL2RenderingContext;
   private query: WebGLQuery | null = null;
   private asking = false;
@@ -89,8 +89,8 @@ export class Glare {
       this.asking = false;
     }
     const e = camera.matrixWorldInverse.elements, x = e[0] * s.x + e[4] * s.y + e[8] * s.z, y = e[1] * s.x + e[5] * s.y + e[9] * s.z, z = e[2] * s.x + e[6] * s.y + e[10] * s.z;
-    const t = Math.tan((camera.fov * Math.PI) / 360), front = z < -0.05, u = x / (-z * t * camera.aspect), v = y / (-z * t);
-    this.tan.value.set(t * camera.aspect, t);
+    const e = camera.projectionMatrix.elements, front = z < -0.05, u = (x * e[0]) / -z - e[8], v = (y * e[5]) / -z - e[9];
+    this.tan.value.set(1 / e[0], 1 / e[5], e[8], e[9]);
     const inside = front && Math.abs(u) < 1.02 && Math.abs(v) < 1.02;
     this.disc.visible = inside;
     // Just outside the picture the sun still shines onto the lens; nobody can ask the card then.

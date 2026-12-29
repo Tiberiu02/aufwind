@@ -58,6 +58,11 @@ vec4 cloudMap(vec2 xz) {
   else if (max(abs(p.x), abs(p.y)) < 0.495) m = textureLod(uFar, p + 0.5, 0.0);
   return m;
 }
+/** The map only knows outlines from above; noise bends them in and out with height, or clouds would have upright walls. */
+vec4 cloudWarped(vec3 p) {
+  vec4 w = textureLod(uNoise, (p - uDrift) * vec3(0.0021, 0.0026, 0.0021) + vec3(0.0, 0.0, 0.43), 0.0);
+  return cloudMap(p.xz + (w.gb - vec2(0.42, 0.5)) * vec2(300.0, 420.0));
+}
 /** Density at a point; h is the height in the cloud, 0 at its base. */
 float cloudAt(vec3 p, vec4 m, bool fine, out float h) {
   float base = uAlt.x + m.g / uAlt.y, thick = m.b / uAlt.z + 1.0;
@@ -87,7 +92,7 @@ float cloudAt(vec3 p, vec4 m, bool fine, out float h) {
 
 const MARCH_FRAG = /* glsl */ `
 in vec2 vNdc;
-uniform vec2 uTan;
+uniform vec4 uTan; // from the middle of the picture to its edges; shift of the middle
 uniform vec2 uSlab;   // lowest base, highest top
 uniform float uFrame;
 uniform vec2 uShift; // part of a pixel, different every time
@@ -97,7 +102,7 @@ layout(location = 1) out vec4 outDepth;
 ${DENSITY}
 float hg(float c, float g) { float g2 = g * g; return (1.0 - g2) / pow(1.0 + g2 - 2.0 * g * c, 1.5); }
 void main() {
-  vec3 d = normalize(vec3((vNdc + uShift) * uTan, -1.0) * mat3(viewMatrix)), eye = uCam;
+  vec3 d = normalize(vec3((vNdc + uShift + uTan.zw) * uTan.xy, -1.0) * mat3(viewMatrix)), eye = uCam;
   outColor = vec4(0.0);
   outDepth = vec4(1e6);
   // where the ray crosses the cloud layer; far away the layer sinks with the curve of the earth
@@ -117,6 +122,7 @@ void main() {
     p.y += dot(d.xz, d.xz) * t * t * CURVE;
     vec4 m = cloudMap(p.xz);
     if (m.a < 0.01) { t += ds * 2.4; continue; }
+    m = cloudWarped(p);
     float h, den = cloudAt(p, m, t < 26000.0, h);
     if (den <= 0.0) { t += ds * 0.9; continue; }
     // sunlight that reaches this point
@@ -152,7 +158,7 @@ in vec2 vNdc;
 uniform sampler2D uNow;
 uniform sampler2D uNowDepth;
 uniform sampler2D uOld;
-uniform vec2 uTan;
+uniform vec4 uTan; // from the middle of the picture to its edges; shift of the middle
 uniform mat4 uOldView;  // world, relative to the camera now, to clip space of the last picture
 uniform vec3 uMoved;
 uniform float uKeep;
@@ -170,7 +176,7 @@ void main() {
     dep = min(dep, texture(uNowDepth, q).r);
   }
   outDepth = vec4(dep);
-  vec3 d = normalize(vec3(vNdc * uTan, -1.0) * mat3(viewMatrix));
+  vec3 d = normalize(vec3((vNdc + uTan.zw) * uTan.xy, -1.0) * mat3(viewMatrix));
   vec4 c = uOldView * vec4(d * min(dep, 50000.0) + uMoved, 1.0);
   vec2 q = c.xy / c.w * 0.5 + 0.5;
   float keep = c.w > 0.0 && all(greaterThan(q, vec2(0.0))) && all(lessThan(q, vec2(1.0))) ? uKeep : 0.0;
@@ -179,17 +185,34 @@ void main() {
 }
 `;
 
+/** The picture is laid over the view in tiles; those without clouds shrink to nothing and cost nothing. */
+const TILES = [40, 24] as const;
 const SHOW_VERT = /* glsl */ `
-in vec3 position;
+in vec3 position; // tile, corner of a tile
+uniform sampler2D uImage;
+uniform vec4 uTan; // from the middle of the picture to its edges; shift of the middle
+uniform mat4 uSeen;
 out vec2 vNdc;
-void main() { vNdc = position.xy; gl_Position = vec4(position.xy, 0.5, 1.0); }
+vec2 old(vec2 ndc) {
+  vec4 c = uSeen * vec4(vec3((ndc + uTan.zw) * uTan.xy, -1.0) * mat3(viewMatrix), 1.0);
+  return c.w > 0.0 ? c.xy / c.w * 0.5 + 0.5 : vec2(-1.0);
+}
+void main() {
+  vec2 n = vec2(${TILES[0]}.0, ${TILES[1]}.0), at = position.xy;
+  float full = 0.0;
+  for (int j = 0; j < 7; j++) for (int i = 0; i < 7; i++) full = max(full, textureLod(uImage, old((at + (vec2(float(i), float(j)) - 0.5) / 6.0) / n * 2.0 - 1.0), 0.0).a);
+  vec2 corner = vec2(mod(position.z, 2.0), floor(position.z * 0.5));
+  vNdc = (at + corner) / n * 2.0 - 1.0;
+  gl_Position = full > 0.002 ? vec4(vNdc, 0.5, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+}
 `;
 const SHOW_FRAG = /* glsl */ `
 in vec2 vNdc;
 uniform sampler2D uImage;
 uniform sampler2D uDepthImage;
-uniform vec2 uTan;
+uniform vec4 uTan; // from the middle of the picture to its edges; shift of the middle
 uniform vec4 uClip; // projection z terms, reversed
+uniform mat4 uSeen; // the view for which the clouds were last computed
 out vec4 fragColor;
 /** Smooth enlargement: a cubic B-spline out of four filtered reads. */
 vec4 enlarge(sampler2D t, vec2 uv) {
@@ -199,12 +222,14 @@ vec4 enlarge(sampler2D t, vec2 uv) {
   return (texture(t, a) * g0.x + texture(t, vec2(b.x, a.y)) * g1.x) * g0.y + (texture(t, vec2(a.x, b.y)) * g0.x + texture(t, b) * g1.x) * g1.y;
 }
 void main() {
-  vec2 uv = vNdc * 0.5 + 0.5;
-  if (texture(uImage, uv).a < 0.001) discard; // most of the picture
+  vec3 ray = vec3((vNdc + uTan.zw) * uTan.xy, -1.0), dir = ray * mat3(viewMatrix);
+  vec4 q = uSeen * vec4(dir, 1.0);
+  vec2 uv = q.xy / q.w * 0.5 + 0.5;
+  if (textureLod(uImage, uv, 0.0).a < 0.001) discard;
   vec4 c = enlarge(uImage, uv);
   if (c.a < 0.004) discard;
   float t = min(texture(uDepthImage, uv).r, 60000.0);
-  vec3 ray = vec3(vNdc * uTan, -1.0), rel = normalize(ray * mat3(viewMatrix)) * t, ext, ins;
+  vec3 rel = normalize(dir) * t, ext, ins;
   float z = -t / length(ray), clip = (uClip.x * z + uClip.y) / -z;
   gl_FragDepth = uClip.z > 0.5 ? clip : clip * 0.5 + 0.5;
   aerialThrough(rel, 1.0, ext, ins);
@@ -276,15 +301,22 @@ export class VolumeClouds {
     this.mapScene.add(mm);
     const field = { uNear: { value: this.maps[0].texture }, uFar: { value: this.maps[1].texture }, uNearRect: this.rects[0], uFarRect: this.rects[1], uAlt: this.alt, uNoise: this.noise, uDrift: this.drift };
     const flat = { depthTest: false, depthWrite: false };
-    this.march = sharedMaterial({ vertexShader: FULL_VERT, fragmentShader: `#define STEPS ${q.steps}\n#define LIGHT ${q.light}\n` + MARCH_FRAG, ...flat, uniforms: { ...field, uTan: { value: new THREE.Vector2() }, uSlab: { value: new THREE.Vector2() }, uFrame: { value: 0 }, uShift: { value: new THREE.Vector2() }, uGroundLight: { value: new THREE.Vector3() } } });
+    this.march = sharedMaterial({ vertexShader: FULL_VERT, fragmentShader: `#define STEPS ${q.steps}\n#define LIGHT ${q.light}\n` + MARCH_FRAG, ...flat, uniforms: { ...field, uTan: { value: new THREE.Vector4() }, uSlab: { value: new THREE.Vector2() }, uFrame: { value: 0 }, uShift: { value: new THREE.Vector2() }, uGroundLight: { value: new THREE.Vector3() } } });
     this.blend = sharedMaterial({ vertexShader: FULL_VERT, fragmentShader: BLEND_FRAG, ...flat, uniforms: { uNow: { value: null }, uNowDepth: { value: null }, uOld: { value: null }, uTan: this.march.uniforms.uTan, uOldView: { value: new THREE.Matrix4() }, uMoved: { value: new THREE.Vector3() }, uKeep: { value: 0.9 } } });
-    this.show = sharedMaterial({ vertexShader: SHOW_VERT, fragmentShader: SHOW_FRAG, transparent: true, depthWrite: false, depthTest: true, uniforms: { uImage: { value: null }, uDepthImage: { value: null }, uTan: this.march.uniforms.uTan, uClip: { value: new THREE.Vector4() } } });
+    this.show = sharedMaterial({ vertexShader: SHOW_VERT, fragmentShader: SHOW_FRAG, transparent: true, depthWrite: false, depthTest: true, uniforms: { uImage: { value: null }, uDepthImage: { value: null }, uTan: this.march.uniforms.uTan, uClip: { value: new THREE.Vector4() }, uSeen: { value: new THREE.Matrix4() } } });
     const tri = new THREE.BufferGeometry();
     tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     this.quad = new THREE.Mesh(tri, this.march);
     this.quad.frustumCulled = false;
     this.scene.add(this.quad);
-    this.mesh = new THREE.Mesh(tri, this.show);
+    const tiles = new THREE.BufferGeometry(), [tw, th] = TILES, pos = new Float32Array(tw * th * 12), idx = new Uint16Array(tw * th * 6);
+    for (let k = 0; k < tw * th; k++) {
+      for (let c = 0; c < 4; c++) pos.set([k % tw, Math.floor(k / tw), c], (k * 4 + c) * 3);
+      idx.set([0, 1, 2, 2, 1, 3].map((v) => v + k * 4), k * 6);
+    }
+    tiles.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    tiles.setIndex(new THREE.BufferAttribute(idx, 1));
+    this.mesh = new THREE.Mesh(tiles, this.show);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 15;
     this.mesh.visible = false;
@@ -314,10 +346,20 @@ export class VolumeClouds {
     this.march.uniforms.uSlab.value.set(lo - 30, hi + thick);
   }
 
-  render(field: Clouds | null, camera: THREE.PerspectiveCamera, wind: { x: number; z: number }, dt: number, width: number, height: number) {
+  /** @param rest at very high frame rates the clouds are only computed for every second picture and moved along in between */
+  render(field: Clouds | null, camera: THREE.PerspectiveCamera, wind: { x: number; z: number }, dt: number, width: number, height: number, rest = false) {
     const r = this.renderer;
+    if (!field || !this.ready) { this.mesh.visible = false; return; }
+    this.frameTime += dt;
+    if (rest && !this.fresh && !this.rested && this.mesh.visible && this.lastCam.distanceTo(camera.position) < 3) {
+      this.rested = true;
+      this.aim(camera);
+      return;
+    }
+    this.rested = false;
     this.mesh.visible = false;
-    if (!field || !this.ready) return;
+    dt = this.frameTime;
+    this.frameTime = 0;
     const old = r.getRenderTarget(), auto = r.autoClear, clear = r.getClearColor(new THREE.Color()), alpha = r.getClearAlpha();
     r.autoClear = false;
     const cam = camera.position;
@@ -346,8 +388,8 @@ export class VolumeClouds {
     }
     if (this.count) {
       this.frame++;
-      const tan = Math.tan((camera.fov * Math.PI) / 360), u = this.march.uniforms, s = shared;
-      u.uTan.value.set(tan * camera.aspect, tan);
+      const u = this.march.uniforms, s = shared;
+      this.aim(camera);
       u.uFrame.value = this.frame % 64;
       const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
       u.uShift.value.set((halton((this.frame % 16) + 1, 2) * 2 - 1) / w, (halton((this.frame % 16) + 1, 3) * 2 - 1) / h);
@@ -367,8 +409,8 @@ export class VolumeClouds {
       this.lastView.copy(camera.matrixWorldInverse).setPosition(0, 0, 0).premultiply(camera.projectionMatrix);
       this.show.uniforms.uImage.value = to.textures[0];
       this.show.uniforms.uDepthImage.value = to.textures[1];
-      const e = camera.projectionMatrix.elements;
-      this.show.uniforms.uClip.value.set(e[10], e[14], r.capabilities.reversedDepthBuffer ? 1 : 0, 0);
+      this.show.uniforms.uSeen.value.copy(this.lastView);
+      this.aim(camera);
       this.mesh.visible = true;
     }
     r.setRenderTarget(old);
@@ -376,12 +418,21 @@ export class VolumeClouds {
     r.setClearColor(clear, alpha);
   }
 
+  private aim(camera: THREE.PerspectiveCamera) {
+    const e = camera.projectionMatrix.elements;
+    this.show.uniforms.uClip.value.set(e[10], e[14], this.renderer.capabilities.reversedDepthBuffer ? 1 : 0, 0);
+    this.show.uniforms.uTan.value.set(1 / e[0], 1 / e[5], e[8], e[9]); // the menu shifts the view to the side
+  }
+  private rested = false;
+  private frameTime = 0;
+
   dispose() {
     this.now?.dispose();
     for (const t of [...this.hist, ...this.maps]) t.dispose();
     this.noise.value.dispose();
     this.lobes.dispose();
     this.quad.geometry.dispose();
+    this.mesh.geometry.dispose();
     for (const m of [this.mapMat, this.march, this.blend, this.show]) m.dispose();
     this.mesh.removeFromParent();
   }
