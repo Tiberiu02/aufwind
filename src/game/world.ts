@@ -10,6 +10,7 @@ import { sunDirection } from '../world/atmosphere';
 import { GeoFrame } from '../world/geo';
 import { IMAGERY } from '../world/sources';
 import { Boats } from '../world/boats';
+import { Falls } from '../world/falls';
 import { Forest } from '../world/forest';
 import { Roads } from '../world/roads';
 import { Scenery } from '../world/scenery';
@@ -29,6 +30,7 @@ export class World implements Ground {
   readonly forest: Forest;
   readonly roads: Roads;
   readonly boats: Boats;
+  readonly falls: Falls;
   readonly shadows: SunShadows;
   private readonly ground = new THREE.Vector3();
   private readonly ahead = new THREE.Vector3();
@@ -81,7 +83,9 @@ export class World implements Ground {
     this.roads = new Roads(this.terrain, { ...q.life, leftHand: !!site.leftHand, train: site.train ?? null, postbus: site.swiss });
     this.scenery.roads = this.roads;
     this.boats = new Boats(this.terrain, q.life.boats, q.life.reach, site.swiss || site.id === 'annecy', (x, z) => this.scenery.waterAt(x, z));
-    stage.scene.add(this.roads.group, this.boats.group);
+    this.falls = new Falls(this.terrain);
+    this.scenery.falls = this.falls;
+    stage.scene.add(this.roads.group, this.boats.group, this.falls.group);
     this.applySun();
     this.weather = this.makeWeather();
     this.props = new Props(this);
@@ -259,6 +263,7 @@ export class World implements Ground {
     this.scenery.dispose();
     this.roads.dispose();
     this.boats.dispose();
+    this.falls.dispose();
     this.forest.dispose();
     this.shadows.dispose();
     this.clouds?.dispose();

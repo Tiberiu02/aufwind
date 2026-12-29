@@ -8,7 +8,7 @@ import { PbfReader } from 'pbf';
 import { fill } from '../world/sources';
 import { COVER, COVER_N } from './cover';
 import { plan, raise, type HouseMesh, type Plan, type Pt } from './houses';
-import { noRoads, readRoads, type Block, type RoadSet } from './roads';
+import { noRoads, readRoads, readStreams, type Block, type RoadSet, type StreamSet } from './roads';
 
 export interface VectorRequest {
   id: number;
@@ -64,6 +64,7 @@ export interface VectorReply {
   /** Cableways: kind and local x, z pairs. */
   lines: { kind: string; pts: number[] }[];
   roads: RoadSet;
+  streams: StreamSet;
   labels: Label[];
 }
 
@@ -110,7 +111,7 @@ ctx.onmessage = async (e: MessageEvent<VectorRequest | RaiseRequest | ForgetRequ
     ctx.postMessage(r, [r.position.buffer, r.normal.buffer, r.wall.buffer, r.color.buffer, r.index.buffer]);
     return;
   }
-  const out: VectorReply = { id: m.id, ok: false, houses: new Float32Array(0), outline: new Float32Array(0), outlineAt: new Uint32Array(1), cover: new Uint8Array(COVER_N * COVER_N), lines: [], roads: noRoads(), labels: [] };
+  const out: VectorReply = { id: m.id, ok: false, houses: new Float32Array(0), outline: new Float32Array(0), outlineAt: new Uint32Array(1), cover: new Uint8Array(COVER_N * COVER_N), lines: [], roads: noRoads(), streams: { at: new Uint32Array(1), pts: new Float32Array(0), big: new Uint8Array(0) }, labels: [] };
   try {
     const r = await fetch(fill(m.url, m.z, m.x, m.y), { credentials: 'omit' });
     if (r.ok) {
@@ -119,7 +120,7 @@ ctx.onmessage = async (e: MessageEvent<VectorRequest | RaiseRequest | ForgetRequ
       read(vt, m, out);
     } else out.ok = r.status === 404 || r.status === 204;
   } catch { /* reported through ok = false */ }
-  ctx.postMessage(out, [out.houses.buffer, out.outline.buffer, out.outlineAt.buffer, out.cover.buffer, out.roads.info.buffer, out.roads.at.buffer, out.roads.pts.buffer, out.roads.parked.buffer]);
+  ctx.postMessage(out, [out.houses.buffer, out.outline.buffer, out.outlineAt.buffer, out.cover.buffer, out.roads.info.buffer, out.roads.at.buffer, out.roads.pts.buffer, out.roads.parked.buffer, out.streams.at.buffer, out.streams.pts.buffer, out.streams.big.buffer]);
 };
 
 function read(vt: VectorTile, m: VectorRequest, out: VectorReply) {
@@ -176,6 +177,7 @@ function read(vt: VectorTile, m: VectorRequest, out: VectorReply) {
   const blocks: Block[] = [];
   for (let i = 0; i < houses.length; i += 6) blocks.push({ cx: houses[i], cz: houses[i + 1], hl: houses[i + 2], hw: houses[i + 3], a: houses[i + 4] });
   out.roads = readRoads(vt, m.ox, m.oz, S, blocks);
+  out.streams = readStreams(vt, m.ox, m.oz, S);
 
   each('transportation', (f, ext) => {
     if (f.properties.class !== 'aerialway' || f.type !== 2) return;

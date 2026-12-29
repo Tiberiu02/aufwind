@@ -12,6 +12,7 @@ import type { SunShadows } from '../render/shadows';
 import { COVER, COVER_N } from '../workers/cover';
 import type { ForgetRequest, Label, RaiseReply, RaiseRequest, VectorReply, VectorRequest } from '../workers/vector.worker';
 import type { GeoFrame } from './geo';
+import type { Falls } from './falls';
 import type { Forest } from './forest';
 import type { Roads } from './roads';
 import { VECTOR } from './sources';
@@ -80,6 +81,7 @@ export class Scenery {
   loadedTiles = 0;
   forest: Forest | null = null;
   roads: Roads | null = null;
+  falls: Falls | null = null;
 
   constructor(private readonly geo: GeoFrame, private readonly terrain: Terrain, private readonly q: Quality, private readonly alpineHouses: boolean, private readonly shadows: SunShadows) {
     this.worker = new Worker(new URL('../workers/vector.worker.ts', import.meta.url), { type: 'module' });
@@ -154,6 +156,7 @@ export class Scenery {
       this.loadedTiles++;
       for (const l of r.lines) this.addCable(l.kind, l.pts);
       this.roads?.add(key, r.roads);
+      this.falls?.add(key, x, y, t.ox, t.oz, t.size, r.streams);
     });
   }
 
@@ -216,6 +219,7 @@ export class Scenery {
   private dropTile(t: Tile) {
     this.takeHouses(t);
     this.roads?.remove(t.key);
+    this.falls?.remove(t.key);
     this.lastCover = null;
     t.data = null;
     this.worker.postMessage({ forget: t.key } satisfies ForgetRequest);

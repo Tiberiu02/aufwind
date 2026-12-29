@@ -11,6 +11,8 @@ export interface SoundScene {
   /** Altitude above the sea and whether there is a sea. */
   altitude: number;
   coastal: boolean;
+  /** Roar of a waterfall close by, 0..1. */
+  falls: number;
   cows: boolean;
   forest: boolean;
   collapsed: number;
@@ -29,6 +31,7 @@ export class Sound {
   private flutterGain!: GainNode;
   private flutterLfo!: OscillatorNode;
   private surfGain!: GainNode;
+  private fallGain!: GainNode;
   private sinkOsc!: OscillatorNode;
   private sinkGain!: GainNode;
   private noise!: AudioBuffer;
@@ -91,6 +94,7 @@ export class Sound {
     [, this.hissGain] = chain(1.3, 'highpass', 2600, 0.4);
     [this.whistle, this.whistleGain] = chain(0.9, 'bandpass', 1900, 22);
     [, this.surfGain] = chain(0.7, 'lowpass', 520, 0.3);
+    [, this.fallGain] = chain(1.15, 'lowpass', 1500, 0.2);
     const flutterF = c.createBiquadFilter();
     flutterF.type = 'bandpass'; flutterF.frequency.value = 620; flutterF.Q.value = 0.7;
     const am = c.createGain(); am.gain.value = 0.5;
@@ -177,6 +181,7 @@ export class Sound {
     }
     const sea = s.coastal ? (1 - smoothstep(20, 380, s.altitude)) * (0.55 + 0.45 * Math.sin(this.t * 0.85) * Math.sin(this.t * 0.31 + 1)) : 0;
     set(this.surfGain.gain, sea * 0.34, 0.4);
+    set(this.fallGain.gain, s.falls * s.falls * 0.42, 0.5);
   }
 
   private burst(len: number, f: number, g: number, type: BiquadFilterType, at = 0) {

@@ -19,6 +19,22 @@ export interface RoadSet {
 }
 export interface Block { cx: number; cz: number; hl: number; hw: number; a: number }
 
+export interface StreamSet { at: Uint32Array; pts: Float32Array; big: Uint8Array }
+/** Rivers and streams as lines in local metres. */
+export function readStreams(vt: VectorTile, ox: number, oz: number, S: number): StreamSet {
+  const at = [0], pts: number[] = [], big: number[] = [], layer = vt.layers.waterway;
+  if (layer) for (let i = 0; i < layer.length; i++) {
+    const f = layer.feature(i), c = String(f.properties.class ?? '');
+    if (f.type !== 2 || !/river|stream/.test(c) || f.properties.brunnel === 'tunnel') continue;
+    for (const line of f.loadGeometry()) for (const l of clip(line, f.extent)) {
+      for (const p of l) pts.push(ox + (p.x / f.extent) * S, oz + (p.y / f.extent) * S);
+      at.push(pts.length / 2);
+      big.push(c === 'river' ? 1 : 0);
+    }
+  }
+  return { at: new Uint32Array(at), pts: new Float32Array(pts), big: new Uint8Array(big) };
+}
+
 export const noRoads = (): RoadSet => ({ info: new Uint8Array(0), at: new Uint32Array(1), pts: new Float32Array(0), parked: new Float32Array(0) });
 
 const kindOf = (f: VectorTileFeature) => {
