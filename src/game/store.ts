@@ -3,6 +3,7 @@ import type { QualityName } from '../render/stage';
 import type { CameraMode } from './camera';
 import type { ChallengeId, Medal } from './challenges';
 import { SITES, siteById, type Site } from './sites';
+import type { Climbed } from './summits';
 
 export interface Settings {
   quality: 'auto' | QualityName;
@@ -125,6 +126,13 @@ export class Store {
     this.book.unshift(e);
     this.book.length = Math.min(this.book.length, BOOK);
     write('aufwind.book', this.book);
+  }
+
+  /** Summits flown over, by name and place. */
+  readonly climbed: Record<string, Climbed> = read<Record<string, Climbed>>('aufwind.peaks', {});
+  climb(key: string, c: Climbed) {
+    this.climbed[key] = c;
+    write('aufwind.peaks', this.climbed);
   }
 
   /** Launches the player has found. */

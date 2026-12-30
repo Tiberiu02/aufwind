@@ -15,6 +15,7 @@ interface Item {
   alpha: number;
   seen: boolean;
   check: number;
+  mine?: boolean;
   text?: { key: number; img: HTMLCanvasElement; w: number; scale: number };
 }
 
@@ -25,6 +26,8 @@ export class Labels {
   private known = 0;
   private world: World | null = null;
   enabled = true;
+  /** Is this mountain in the player's collection? */
+  owned: (name: string, x: number, z: number) => boolean = () => false;
   private readonly v = new THREE.Vector3();
 
   constructor(parent: HTMLElement, private readonly units: Units) {
@@ -81,7 +84,7 @@ export class Labels {
       const sx = (this.v.x * 0.5 + 0.5) * W, sy = (-this.v.y * 0.5 + 0.5) * H;
       if (sx < -40 || sx > W + 40 || sy < 30 || sy > H - 10) { i.alpha = 0; continue; }
       i.check -= dt;
-      if (i.check <= 0) { i.check = 0.45; i.seen = this.visible(i, p, d, world); }
+      if (i.check <= 0) { if (i.peak && !i.mine && this.owned(i.name, i.x, i.z)) { i.mine = true; i.text = undefined; } i.check = 0.45; i.seen = this.visible(i, p, d, world); }
       i.alpha = damp(i.alpha, i.seen ? 1 : 0, 5, dt);
       if (i.alpha > 0.03) shown.push({ i, sx, sy, d, score: i.weight * 9000 + (i.peak ? i.y * 3 : 0) - d * 0.4 });
     }
@@ -125,13 +128,16 @@ export class Labels {
     if (i.text?.key === key) return i.text;
     const img = document.createElement('canvas'), g = img.getContext('2d')!, bold = `700 ${size}px "Istok Web", sans-serif`, thin = `400 ${size - 1}px "Istok Web", sans-serif`;
     g.font = bold;
-    const w = Math.max(g.measureText(i.name).width, 30) + 12, h = (i.sub ? size * 2.4 : size * 1.4) + 6;
+    const w = Math.max(g.measureText(i.name).width, 30) + (i.mine ? size * 2 + 12 : 12), h = (i.sub ? size * 2.4 : size * 1.4) + 6;
     img.width = Math.ceil(w * scale); img.height = Math.ceil(h * scale);
     g.scale(scale, scale);
     g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
     g.lineWidth = 3; g.strokeStyle = 'rgba(8,20,34,.55)'; g.fillStyle = '#fff';
     const base = h - 6, up = i.sub ? base - size * 1.05 : base;
     g.font = bold; g.strokeText(i.name, w / 2, up); g.fillText(i.name, w / 2, up);
+    if (i.mine) { // a small flag beside the name
+      const x = w / 2 - g.measureText(i.name).width / 2 - 5; g.beginPath(); g.moveTo(x, up); g.lineTo(x, up - size * 0.95); g.lineTo(x - size * 0.75, up - size * 0.65); g.lineTo(x, up - size * 0.35); g.stroke(); g.fillStyle = '#f5c400'; g.fill(); g.fillStyle = '#fff';
+    }
     if (i.sub) { g.font = thin; g.strokeText(i.sub, w / 2, base); g.fillText(i.sub, w / 2, base); }
     return (i.text = { key, img, w, scale });
   }

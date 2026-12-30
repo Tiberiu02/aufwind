@@ -4,15 +4,17 @@ A paragliding simulator that runs in the browser, over real terrain. *Aufwind* i
 
 **Play it: <https://tiberiu02.github.io/aufwind/>** (computer or phone, nothing to install)
 
-![Gliding over a sea of fog on Lake Lucerne](docs/fog.jpg)
+![Ready for take-off above the Lauterbrunnen valley](docs/launch.jpg)
 
 | | |
 | --- | --- |
 | ![Winter in front of the Eiger](docs/winter.jpg) | ![October in Zermatt](docs/autumn.jpg) |
 | ![Smoke trail over Lake Thun](docs/smoke.jpg) | ![Pilot's view in the Lauterbrunnen valley](docs/cockpit.jpg) |
-| ![The signpost menu](docs/menu.jpg) | ![Choosing a launch on the map](docs/map.jpg) |
+| ![Gliding over a sea of fog on Lake Lucerne](docs/fog.jpg) | ![The signpost menu](docs/menu.jpg) |
 
-![On a phone](docs/phone.jpg)
+| | |
+| --- | --- |
+| ![Choosing a launch on the map](docs/map.jpg) | ![On a phone](docs/phone.jpg) |
 
 ## Where you can fly
 
@@ -27,6 +29,7 @@ Launches and landing fields are where they are in reality, mostly as mapped in O
 ## What to do there
 
 - **Medals.** Seven challenges at every site: 24 rings laid along the real slopes, a race around two turnpoints against three pilots at bronze, silver and gold pace, spot landing, climb, cross-country, low pass, tricks. Medals buy colours for the wing.
+- **Summits.** Fly over a named mountain, close to its top, and it goes into your collection. Every peak on the map counts, at every launch.
 - **Logbook.** Every flight with its track, and what they add up to.
 - **Cross-country.** The world has no edge. Climb under a cloud, glide to the next one, and see your flight scored as pilots do it: distance over up to three turning points, more for a triangle.
 - **Flight of the day.** Everyone gets the same site, weather, glider and task; fly it every day to keep your streak.
@@ -56,7 +59,7 @@ A gamepad works too: the triggers are the brakes. "First flight lesson" explains
 
 - **The glider.** Lift, drag and moment are computed for 14 strips along the canopy, 200 times per second. Each strip has its own airspeed, angle of attack and internal pressure, so stalls, spins, spirals, asymmetric collapses and surges come out of the physics and are not scripted. Five wings are matched to typical data-sheet numbers, from a school glider to a mini wing; [docs/physics.md](docs/physics.md) compares the result with published figures. "Real air" off softens the turbulence, keeps the wing open and helps you stay in the core of a thermal.
 - **The air.** The wind is solved over the actual terrain with a potential-flow model, so there is lift in front of ridges, sink and rotor behind them, and stronger wind over crests. On top come valley and slope winds that follow the sun, and thermals that start where sunny, dry, steep ground really is, lean with the wind and build the clouds you see. The other pilots and the birds use the same air: where they climb, you can climb.
-- **The place.** Elevation, houses, forests, roads, railways, waterfalls and cableways are streamed while you fly, with more detail the closer you get, and cars, trains, boats and gondolas move on them. In Switzerland every tree stands where the national laser scan found one, at its measured height, as a conifer or a broadleaf according to the forest inventory. Elsewhere trees are found in the aerial photo. The ground is built from real surfaces (turf, forest floor, stones, layered rock, snow, sand) lit by the sun; the aerial photo only gives them their colour and shows through in the distance.
+- **The place.** Elevation, houses, forests, roads, railways, waterfalls and cableways are streamed while you fly, with more detail the closer you get, and cars, trains, boats and gondolas move on them. Pilots wait beside their wings at launch, and the people at the landing field cheer when you hit the target. In Switzerland every tree stands where the national laser scan found one, at its measured height, as a conifer or a broadleaf according to the forest inventory. Elsewhere trees are found in the aerial photo. The ground is built from real surfaces (turf, forest floor, stones, layered rock, snow, sand) lit by the sun; the aerial photo only gives them their colour and shows through in the distance.
 - **The light.** Sky, haze and sunlight come from an atmosphere model for the date, time and position of the sun. Clouds are volumes that throw shadows.
 - **The speed.** The game learns the refresh rate of the screen and adjusts its resolution to keep up with it. The settings can cap it at 60 pictures a second to save power, and show the frame rate.
 

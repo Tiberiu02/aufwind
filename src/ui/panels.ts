@@ -171,8 +171,9 @@ export class Menu {
     const n = this.store.medalCount, flown = this.store.book.length;
     this.log.hidden = !flown;
     this.log.textContent = `Logbook, ${flown} ${flown === 1 ? 'flight' : 'flights'}`;
-    this.count.hidden = !(n[0] + n[1] + n[2]);
-    this.count.replaceChildren(...[2, 1, 0].filter((k) => n[k]).map((k) => h('span', {}, h('i', { class: `medal m${k + 1}` }), `${n[k]} ${MEDALS[k + 1].toLowerCase()}`)));
+    const tops = Object.keys(this.store.climbed).length;
+    this.count.hidden = !(n[0] + n[1] + n[2] + tops);
+    this.count.replaceChildren(...[2, 1, 0].filter((k) => n[k]).map((k) => h('span', {}, h('i', { class: `medal m${k + 1}` }), `${n[k]} ${MEDALS[k + 1].toLowerCase()}`)), ...(tops ? [h('span', {}, h('i', { class: 'medal peak' }), `${tops} ${tops === 1 ? 'summit' : 'summits'}`)] : []));
   }
 
   private changed() {
@@ -494,6 +495,8 @@ export interface Report {
   day: { text: string; line: string; streak: number } | null;
   /** The outcome against a friend's flight, and a text with a link to fly against this one. */
   duel: { line: string; text: string | null } | null;
+  /** Mountains flown over. */
+  summits: { name: string; ele: number; fresh: boolean }[];
 }
 
 export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks: { again(): void; watch: (() => void) | null; menu(): void; save(): void; relaunch: (() => void) | null }) {
@@ -528,6 +531,7 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
     r.day ? h('p', { class: 'today-line' }, h('b', {}, 'Flight of the day '), r.day.line, r.day.streak > 1 ? ` ${r.day.streak} days in a row.` : '', ' ', h('button', { class: 'plain', onclick: (e: Event) => void share(r.day!.text, e.currentTarget as HTMLButtonElement) }, 'Share')) : null,
     r.duel ? h('p', { class: 'today-line duel' }, r.duel.line ? h('b', {}, `${r.duel.line} `) : null, r.duel.text ? h('button', { class: 'plain', onclick: (e: Event) => void share(r.duel!.text!, e.currentTarget as HTMLButtonElement) }, r.duel.line ? 'Send yours back' : 'Challenge a friend with this flight') : null) : null,
     r.won.length ? h('ul', { class: 'wins' }, ...r.won.map((w) => h('li', {}, h('i', { class: `medal m${w.medal}` }), h('b', {}, w.challenge.name), h('span', {}, `${MEDALS[w.medal]}, ${resultText(w.challenge, w.value, u)}`), w.medal === 1 || w.medal === 2 ? h('small', {}, `${MEDALS[w.medal + 1].toLowerCase()} ${w.challenge.less ? 'within' : 'from'} ${resultText(w.challenge, w.challenge.levels[w.medal], u)}`) : null))) : null,
+    r.summits.length ? h('p', { class: 'today-line' }, h('i', { class: 'medal peak' }), h('b', {}, r.summits.length > 1 ? 'Summits ' : 'Summit '), r.summits.map((x) => `${x.name} ${u.altText(x.ele)}${x.fresh ? ' (new)' : ''}`).join(', ')) : null,
     h('dl', { class: 'facts' },
       row('Airtime', duration(st.duration), r.broke.includes('duration')),
       row('Highest point', u.altText(st.maxAlt)),

@@ -20,6 +20,7 @@ import { defaultConditions } from './conditions';
 import { decodeDuel, encodeDuel, type Course, type Duel } from './duel';
 import { painted, liveryById } from './liveries';
 import { scout, siteKey } from './anywhere';
+import { Summits } from './summits';
 import { Judge, MEDALS, challengesFor, medalFor, raceLevels, soaring, type Challenge, type ChallengeId, type Medal } from './challenges';
 import { Ghost, GhostWriter } from './ghost';
 import { PhotoMode } from './photo';
@@ -77,6 +78,8 @@ export class App {
   private done: { course: Course; time: number; hits: number; path: string } | null = null;
   private lastReport: (() => void) | null = null;
   private judge = new Judge();
+  private summits: Summits | null = null;
+  private hinted = false;
   private challenges: Challenge[] = [];
   /** Medals won on this flight, for the report. */
   private won: { challenge: Challenge; medal: Medal; value: number }[] = [];
@@ -173,7 +176,8 @@ export class App {
     for (const f of w.site.alternates ?? []) circles.push({ ...w.geo.toLocal(f), r: 45, color: '#1a5c9e', label: f.name });
     if (t) t.points.forEach((p, i) => circles.push({ x: p.x, z: p.z, r: p.r, color: i < t.index ? '#8e969b' : '#d52b1e', label: i < 2 ? String(i + 1) : undefined, fill: i === t.index }));
     if (w.showLift) for (const q of w.weather.thermals) if (q.active > 0.15) { const l = w.weather.lean(q, y); circles.push({ x: q.x + l.x, z: q.z + l.z, r: q.radius, color: '#0b7a3b', fill: true }); }
-    return { others: [...(w.showTraffic ? w.traffic.positions : []), ...(this.rivals?.positions ?? [])], line: t ? [w.launch, ...t.points] : this.xc && this.xc.distance > 2500 ? this.xc.route : undefined, circles };
+    const peaks = this.summits?.all.map((p) => ({ x: p.x, z: p.z, mine: this.summits!.has(p) }));
+    return { peaks, others: [...(w.showTraffic ? w.traffic.positions : []), ...(this.rivals?.positions ?? [])], line: t ? [w.launch, ...t.points] : this.xc && this.xc.distance > 2500 ? this.xc.route : undefined, circles };
   }
 
   // ------------------------------------------------------------------ worlds
@@ -306,6 +310,9 @@ export class App {
     if (this.race && !this.task) { this.task = new Task(this.world); this.stage.scene.add(this.task.group); }
     this.hud.begin(this.world);
     this.judge = new Judge();
+    this.hinted = false;
+    this.summits = new Summits(this.world.scenery.peaks, this.overGround, this.world.geo, this.store);
+    this.labels.owned = (n, x, z) => !!this.summits?.owns(n, x, z);
     this.xc = null;
     this.xcTimer = 0;
     this.rec = new Recorder();
@@ -415,6 +422,18 @@ export class App {
   private compete(dt: number, s: Session) {
     const { judge, hud, units: u, rings: r } = this;
     const feat = judge.update(dt, s);
+    const top = this.summits?.update(dt, s.g.pos, s.phase === 'fly');
+    if (top?.fresh) {
+      const n = Object.keys(this.store.climbed).length;
+      hud.summit(top.summit.name, `${u.altText(top.summit.ele)}, ${n === 1 ? 'your first summit' : `summit number ${n}`}`);
+      this.sound.event('summit');
+      navigator.vibrate?.([30, 40, 60]);
+    }
+    // until the first one is collected, say once a flight how it works
+    if (!this.hinted && !r && !this.task && s.phase === 'fly' && s.flightTime > 25 && !Object.keys(this.store.climbed).length) {
+      const near = this.summits?.close(s.g.pos);
+      if (near) { this.hinted = true; hud.say(`${near.name}, ${u.altText(near.ele)}, is within your glide. Fly over a summit to collect it`, 6); }
+    }
     if (feat) { hud.feat(feat.name, `${feat.chain > 1 ? `${feat.chain} in a row, ` : ''}+${feat.points}`); this.sound.event('trick'); }
     if (r?.ready) {
       const e = r.update(dt, s), n = r.rings.length;
@@ -514,7 +533,7 @@ export class App {
     const slope = w.terrain.normalAt(s.g.pos[0], s.g.pos[2], 12);
     const steep = Math.acos(clamp(slope.y, 0, 1)) / DEG;
     const relaunch = s.phase === 'landed' && steep > 9 && steep < 38 ? () => this.relaunch(Math.atan2(slope.x, -slope.z)) : null;
-    const data = { session: s, world: w, broke, race: this.task?.finish ?? null, rings: this.rings?.ready ? ([this.rings.hits, this.rings.rings.length] as [number, number]) : null, won: this.won, low: this.judge.low, tricks: this.judge.points, xc: this.xc, day: this.dayReport(), duel: this.duelReport() };
+    const data = { session: s, world: w, broke, race: this.task?.finish ?? null, rings: this.rings?.ready ? ([this.rings.hits, this.rings.rings.length] as [number, number]) : null, won: this.won, low: this.judge.low, tricks: this.judge.points, xc: this.xc, day: this.dayReport(), duel: this.duelReport(), summits: (this.summits?.today ?? []).map((t) => ({ name: t.summit.name, ele: t.summit.ele, fresh: t.fresh })) };
     const show = () => (this.dialog = reportPanel(this.ui, data, this.units, {
       watch: this.rec.length > 8 ? () => this.watch() : null,
       again: () => { this.dialog = null; this.restart(); },

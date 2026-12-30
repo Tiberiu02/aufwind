@@ -69,6 +69,8 @@ interface Cable {
 export class Scenery {
   readonly group = new THREE.Group();
   readonly labels: Label[] = [];
+  /** Every named mountain on the map tiles seen so far. */
+  readonly peaks: Label[] = [];
   private readonly worker: Worker;
   private readonly tiles = new Map<string, Tile>();
   private readonly waits = new Map<number, (r: VectorReply) => void>();
@@ -122,7 +124,7 @@ export class Scenery {
       const k = `${cx + i}/${cy + j}`;
       if (this.labelTiles.has(k)) continue;
       this.labelTiles.add(k);
-      void this.ask(10, cx + i, cy + j, true).then((r) => this.labels.push(...r.labels));
+      void this.ask(10, cx + i, cy + j, true).then((r) => { this.labels.push(...r.labels); this.peaks.push(...r.labels.filter((l) => l.kind === 'peak')); });
     }
   }
 
@@ -165,6 +167,7 @@ export class Scenery {
       t.data = r;
       if (!r.ok) return;
       this.loadedTiles++;
+      this.peaks.push(...r.labels.filter((l) => l.kind === 'peak'));
       for (const l of r.lines) this.addCable(l.kind, l.pts);
       this.roads?.add(key, r.roads);
       this.falls?.add(key, x, y, t.ox, t.oz, t.size, r.streams);

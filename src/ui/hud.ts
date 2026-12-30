@@ -145,6 +145,13 @@ export class Hud {
     setTimeout(() => e.remove(), 5200);
   }
 
+  /** A mountain flown over. */
+  summit(name: string, text: string) {
+    const e = h('div', { class: 'won' }, h('i', { class: 'medal peak' }), h('p', {}, h('b', {}, name), h('span', {}, text)));
+    this.root.append(e);
+    setTimeout(() => e.remove(), 4600);
+  }
+
   begin(world: World) {
     this.setScore('');
     this.feats.replaceChildren();

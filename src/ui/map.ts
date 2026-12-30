@@ -18,6 +18,8 @@ export interface MapMarks {
   circles?: { x: number; z: number; r: number; color: string; label?: string; fill?: boolean }[];
   others?: { x: number; z: number }[];
   line?: { x: number; z: number }[];
+  /** Summits, and whether they are in the collection. */
+  peaks?: { x: number; z: number; mine: boolean }[];
 }
 
 const ORDER: Record<string, number> = { city: 0, town: 1, village: 3, suburb: 4, hamlet: 5 };
@@ -100,6 +102,12 @@ export class MapView {
       const x = X(m.target.x), y = Y(m.target.z);
       for (const [r, c] of [[9, '#fff'], [6.5, '#d52b1e'], [3, '#fff']] as const) { g.beginPath(); g.arc(x, y, r * scale, 0, 7); g.fillStyle = c; g.fill(); }
       g.beginPath(); g.arc(x, y, 9 * scale, 0, 7); g.strokeStyle = '#000'; g.lineWidth = scale; g.stroke();
+    }
+    for (const o of m.peaks ?? []) {
+      const x = X(o.x), y = Y(o.z), r = (o.mine ? 8 : 5.5) * scale;
+      if (x < -r || y < -r || x > w + r || y > hgt + r) continue;
+      g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r * 0.95, y + r * 0.7); g.lineTo(x - r * 0.95, y + r * 0.7); g.closePath();
+      g.lineJoin = 'round'; g.lineWidth = 2 * scale; g.strokeStyle = '#000'; g.stroke(); g.fillStyle = o.mine ? '#f5c400' : '#fff'; g.fill();
     }
     for (const o of m.others ?? []) this.dot(g, X(o.x), Y(o.z), 3 * scale, '#1b5fa8', '#fff');
 

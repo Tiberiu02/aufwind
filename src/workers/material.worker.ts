@@ -16,7 +16,6 @@ export interface MaterialReply {
   data: Uint8Array;
 }
 
-type G = OffscreenCanvasRenderingContext2D;
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
 ctx.onmessage = (e: MessageEvent<{ size?: number; noise?: number; waves?: number }>) => {
@@ -94,69 +93,73 @@ function billows(N: number): Uint8Array {
   return out;
 }
 
-const hsl = (h: number, s: number, l: number) => `hsl(${h.toFixed(0)} ${s.toFixed(0)}% ${l.toFixed(1)}%)`;
-const grey = (v: number) => { const k = Math.round(clamp(v, 0, 1) * 255); return `rgb(${k},${k},${k})`; };
+type Rgb = [number, number, number];
+/** The usual hue, saturation and lightness, as numbers from 0 to 1. */
+function hsl(h: number, s: number, l: number): Rgb {
+  l = clamp(l / 100, 0, 1);
+  const a = clamp(s / 100, 0, 1) * Math.min(l, 1 - l), f = (n: number) => { const k = (n + h / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  return [f(0), f(8), f(4)];
+}
 
-/** Draws the same shape into the colour and the height picture, repeated across the edges. */
+/**
+ * Paints shapes into a colour and a height picture that repeat across their edges. It writes the
+ * pixels itself: tens of thousands of tiny strokes take a canvas seconds, and this a moment.
+ */
 class Painter {
-  readonly c: G;
-  readonly h: G;
-  constructor(readonly S: number, base: string, level: number) {
-    this.c = new OffscreenCanvas(S, S).getContext('2d', { willReadFrequently: true })!;
-    this.h = new OffscreenCanvas(S, S).getContext('2d', { willReadFrequently: true })!;
-    this.c.fillStyle = base; this.c.fillRect(0, 0, S, S);
-    this.h.fillStyle = grey(level); this.h.fillRect(0, 0, S, S);
-    this.c.lineCap = this.h.lineCap = this.c.lineJoin = this.h.lineJoin = 'round';
+  readonly c: Float32Array;
+  readonly h: Float32Array;
+  constructor(readonly S: number, base: Rgb, level: number) {
+    this.c = new Float32Array(S * S * 3);
+    this.h = new Float32Array(S * S).fill(level);
+    for (let o = 0; o < this.c.length; o += 3) { this.c[o] = base[0]; this.c[o + 1] = base[1]; this.c[o + 2] = base[2]; }
   }
-  at(x: number, y: number, r: number, f: (g: G, x: number, y: number, height: boolean) => void) {
-    const { S } = this;
-    for (const dx of [0, x < r ? S : 0, x > S - r ? -S : 0]) for (const dy of [0, y < r ? S : 0, y > S - r ? -S : 0]) {
-      if ((dx === 0 && dy === 0) || dx || dy) { f(this.c, x + dx, y + dy, false); f(this.h, x + dx, y + dy, true); }
-      if (!dy && (y < r || y > S - r)) continue;
+  private dot(o: number, col: Rgb, light: number, z: number, a: number, b: number) {
+    const { c, h } = this, q = o * 3;
+    c[q] += (col[0] * light - c[q]) * a; c[q + 1] += (col[1] * light - c[q + 1]) * a; c[q + 2] += (col[2] * light - c[q + 2]) * a;
+    h[o] += (z - h[o]) * b;
+  }
+  /** A blade: curved, from (x, y) in direction `a`. */
+  blade(x: number, y: number, a: number, len: number, wid: number, col: Rgb, z: number, bend: number) {
+    const m = this.S - 1, S = this.S, x1 = Math.cos(a) * len * 0.55, y1 = Math.sin(a) * len * 0.55, x2 = Math.cos(a + bend) * len, y2 = Math.sin(a + bend) * len, r = wid / 2, n = Math.max(2, Math.ceil(len / Math.max(0.8, r * 0.8)));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, u = 2 * t * (1 - t), v = t * t, px = x + x1 * u + x2 * v, py = y + y1 * u + y2 * v;
+      for (let j = Math.floor(py - r); j <= py + r + 1; j++) for (let k = Math.floor(px - r); k <= px + r + 1; k++) {
+        const cov = r + 0.52 - Math.sqrt((k - px) * (k - px) + (j - py) * (j - py));
+        if (cov > 0) { const w = cov < 1 ? cov : 1; this.dot((j & m) * S + (k & m), col, 1, z, w, w); }
+      }
     }
   }
-  /** A blade: curved, tapering, darker at the foot. */
-  blade(x: number, y: number, a: number, len: number, wid: number, col: string, z: number, bend: number) {
-    const x1 = x + Math.cos(a) * len * 0.55, y1 = y + Math.sin(a) * len * 0.55, x2 = x + Math.cos(a + bend) * len, y2 = y + Math.sin(a + bend) * len;
-    this.at(x, y, len + 2, (g, px, py, height) => {
-      const ox = px - x, oy = py - y;
-      g.strokeStyle = height ? grey(z) : col;
-      g.lineWidth = wid;
-      g.beginPath();
-      g.moveTo(px, py);
-      g.quadraticCurveTo(x1 + ox, y1 + oy, x2 + ox, y2 + oy);
-      g.stroke();
-    });
+  /** A soft-edged ellipse. */
+  leaf(x: number, y: number, l: number, w: number, a: number, col: Rgb, z: number, over = 1, rise = 1) {
+    const m = this.S - 1, S = this.S, c = Math.cos(a), s = Math.sin(a), R = Math.max(l, w) + 1, q = Math.min(l, w);
+    for (let j = Math.floor(y - R); j <= y + R; j++) for (let k = Math.floor(x - R); k <= x + R; k++) {
+      const u = ((k - x) * c + (j - y) * s) / l, v = ((j - y) * c - (k - x) * s) / w, cov = (1 - Math.sqrt(u * u + v * v)) * q + 0.5;
+      if (cov > 0) { const t = Math.min(1, cov); this.dot((j & m) * S + (k & m), col, 1, z, t * over, t * rise); }
+    }
   }
-  /** A stone: an irregular polygon, domed in the height picture. */
-  stone(x: number, y: number, r: number, R: () => number, col: [number, number, number], z: number) {
-    const n = 6 + ((R() * 4) | 0), pts: [number, number][] = [], sq = 0.65 + 0.35 * R(), rot = R() * 6.283;
-    for (let k = 0; k < n; k++) { const a = (k / n) * 6.283 + (R() - 0.5) * 0.5, q = r * (0.78 + 0.3 * R()), u = Math.cos(a) * q, v = Math.sin(a) * q * sq; pts.push([u * Math.cos(rot) - v * Math.sin(rot), u * Math.sin(rot) + v * Math.cos(rot)]); }
-    this.at(x, y, r * 1.3, (g, px, py, height) => {
-      g.beginPath();
-      pts.forEach(([u, v], k) => (k ? g.lineTo(px + u, py + v) : g.moveTo(px + u, py + v)));
-      g.closePath();
-      if (height) {
-        const q = g.createRadialGradient(px - r * 0.15, py - r * 0.15, r * 0.1, px, py, r * 1.08);
-        q.addColorStop(0, grey(z)); q.addColorStop(0.62, grey(z * 0.93)); q.addColorStop(1, grey(z * 0.55));
-        g.fillStyle = q;
-      } else {
-        // worn round on top, dull at the foot where it sits in the earth
-        const q = g.createRadialGradient(px - r * 0.2, py - r * 0.2, r * 0.05, px, py, r * 1.05), [a, b, l] = col;
-        q.addColorStop(0, hsl(a, b, l * 1.08)); q.addColorStop(0.6, hsl(a, b, l)); q.addColorStop(1, hsl(a, b, l * 0.72));
-        g.fillStyle = q;
-      }
-      g.fill();
-      if (r < 5 || height) return;
-      // broken faces: a lighter and a darker plane
-      g.save(); g.clip();
-      for (let k = 0; k < 3; k++) {
-        const a = rot + k * 2.1, d = r * (0.25 + 0.2 * k);
-        g.fillStyle = k & 1 ? 'rgba(0,0,0,.13)' : 'rgba(255,250,240,.10)';
-        g.beginPath(); g.moveTo(px + Math.cos(a) * d, py + Math.sin(a) * d); g.lineTo(px + Math.cos(a + 0.9) * r * 1.6, py + Math.sin(a + 0.9) * r * 1.6); g.lineTo(px + Math.cos(a - 0.8) * r * 1.6, py + Math.sin(a - 0.8) * r * 1.6); g.closePath(); g.fill();
-      }
-      g.restore();
-    });
+  private readonly ang = new Float32Array(12);
+  private readonly rad = new Float32Array(12);
+  /** A stone: an irregular polygon with broken faces, domed in the height picture and dull at the foot, where it sits in the earth. */
+  stone(x: number, y: number, r: number, R: () => number, col: Rgb, z: number) {
+    const { ang, rad, S } = this, m = S - 1, n = 6 + ((R() * 4) | 0), sq = 0.65 + 0.35 * R(), rot = R() * 6.283, c = Math.cos(rot), s = Math.sin(rot);
+    for (let k = 0; k < n; k++) { ang[k] = (k / n) * 6.283 + R() * 0.5; rad[k] = r * (0.78 + 0.3 * R()); }
+    ang[n] = ang[0] + 6.2832; rad[n] = rad[0];
+    const E = r * 1.12 + 1, faces = r >= 4;
+    for (let j = Math.floor(y - E); j <= y + E; j++) for (let k = Math.floor(x - E); k <= x + E; k++) {
+      const dx = k - x, dy = j - y, u = dx * c + dy * s, v = (dy * c - dx * s) / sq, d = Math.sqrt(u * u + v * v);
+      if (d > E) continue;
+      let t = Math.atan2(v, u);
+      while (t < ang[0]) t += 6.2832;
+      let i = 0;
+      while (i < n - 1 && t > ang[i + 1]) i++;
+      // where the ray from the middle meets the edge between two corners
+      const edge = (rad[i] * rad[i + 1] * Math.sin(ang[i + 1] - ang[i])) / Math.max(1e-3, rad[i] * Math.sin(t - ang[i]) + rad[i + 1] * Math.sin(ang[i + 1] - t)), cov = (edge - d) * sq + 0.5;
+      if (cov <= 0) continue;
+      const q = d / edge, w = Math.min(1, cov);
+      let light = q < 0.6 ? 1.08 - 0.13 * q : 1 - 0.7 * (q - 0.6);
+      if (faces) { if (u > r * 0.3) light *= 1.09; if (u * -0.5 + v * 0.87 > r * 0.38) light *= 0.86; if (u * -0.55 - v * 0.83 > r * 0.45) light *= 1.05; }
+      this.dot((j & m) * S + (k & m), col, light, z * (q < 0.62 ? 1 - 0.11 * q : 0.93 - 1.0 * (q - 0.62)), w, w);
+    }
   }
 }
 
@@ -208,20 +211,13 @@ function field(S: number, f: (u: number, v: number) => [number, number, number, 
   return { c, h };
 }
 
-function read(p: Painter) {
-  const S = p.S, a = p.c.getImageData(0, 0, S, S).data, b = p.h.getImageData(0, 0, S, S).data, c = new Float32Array(S * S * 3), h = new Float32Array(S * S);
-  for (let o = 0; o < h.length; o++) {
-    for (let k = 0; k < 3; k++) c[o * 3 + k] = Math.pow(a[o * 4 + k] / 255, 2.2);
-    h[o] = b[o * 4] / 255;
-  }
-  return { c, h };
-}
+const read = (p: Painter) => ({ c: p.c.map((v) => Math.pow(clamp(v, 0, 1), 2.2)), h: p.h });
 
 function make(name: (typeof LAYERS)[number], S: number): { c: Float32Array; h: Float32Array; bump: number } {
-  const R = rng(name.length * 131 + name.charCodeAt(1)), k = S / 512, area = k * k;
+  const R = rng(name.length * 131 + name.charCodeAt(1)), k = S / 512; // every tile shows the same piece of ground, larger ones in more detail
   switch (name) {
     case 'turf': {
-      const p = new Painter(S, hsl(74, 30, 17), 0.12), n = 21000 * area;
+      const p = new Painter(S, hsl(74, 30, 17), 0.12), n = 21000;
       for (let i = 0; i < n; i++) {
         const q = i / n, x = R() * S, y = R() * S, dry = R() < 0.09, l = lerp(17, 45, q) * (0.8 + 0.4 * R());
         p.blade(x, y, R() * 6.283, (12 + 22 * R()) * k, (1.2 + 1.1 * R()) * k, dry ? hsl(52 + 8 * R(), 34, l * 1.25) : hsl(76 + 20 * R(), 32 + 14 * R(), l), 0.2 + 0.75 * q, (R() - 0.5) * 1.3);
@@ -229,7 +225,7 @@ function make(name: (typeof LAYERS)[number], S: number): { c: Float32Array; h: F
       return { ...read(p), bump: 2.2 };
     }
     case 'meadow': {
-      const p = new Painter(S, hsl(78, 34, 14), 0.08), n = 1150 * area;
+      const p = new Painter(S, hsl(78, 34, 14), 0.08), n = 1150;
       for (let i = 0; i < n; i++) {
         const q = i / n, x = R() * S, y = R() * S, tuft = 13 + 12 * R(), hue = 74 + 26 * R(), l = lerp(16, 42, q);
         const wide = R() < 0.24; // rosettes of broad leaves between the grass
@@ -242,20 +238,20 @@ function make(name: (typeof LAYERS)[number], S: number): { c: Float32Array; h: F
     }
     case 'litter': {
       const p = new Painter(S, hsl(30, 28, 14), 0.25);
-      for (let i = 0; i < 420 * area; i++) { const x = R() * S, y = R() * S, r = (8 + 26 * R()) * k; p.at(x, y, r, (g, px, py, h) => { g.fillStyle = h ? 'rgba(130,130,130,.10)' : `hsla(${78 + 20 * R()},34%,${13 + 9 * R()}%,.28)`; g.beginPath(); g.arc(px, py, r, 0, 7); g.fill(); }); } // moss
-      for (let i = 0; i < 12000 * area; i++) { const q = i / (12000 * area); p.blade(R() * S, R() * S, R() * 6.283, (6 + 11 * R()) * k, (1 + 0.6 * R()) * k, hsl(20 + 18 * R(), 34 + 14 * R(), lerp(12, 32, q) * (0.75 + 0.5 * R())), 0.25 + 0.3 * q, (R() - 0.5) * 0.4); }
-      for (let i = 0; i < 520 * area; i++) { const x = R() * S, y = R() * S, a = R() * 6.283, l = (9 + 9 * R()) * k, w = l * (0.28 + 0.12 * R()), col = hsl(22 + 20 * R(), 40, 18 + 18 * R()); p.at(x, y, l, (g, px, py, h) => { g.fillStyle = h ? grey(0.6 + 0.25 * R()) : col; g.beginPath(); g.ellipse(px, py, l, w, a, 0, 7); g.fill(); }); }
-      for (let i = 0; i < 110 * area; i++) p.blade(R() * S, R() * S, R() * 6.283, (30 + 70 * R()) * k, (2.2 + 2.4 * R()) * k, hsl(26, 22, 16 + 12 * R()), 0.95, (R() - 0.5) * 0.5);
+      for (let i = 0; i < 420; i++) { const x = R() * S, y = R() * S, r = (8 + 26 * R()) * k; p.leaf(x, y, r, r, 0, hsl(78 + 20 * R(), 34, 13 + 9 * R()), 0.51, 0.28, 0.1); } // moss
+      for (let i = 0; i < 12000; i++) { const q = i / (12000); p.blade(R() * S, R() * S, R() * 6.283, (6 + 11 * R()) * k, (1 + 0.6 * R()) * k, hsl(20 + 18 * R(), 34 + 14 * R(), lerp(12, 32, q) * (0.75 + 0.5 * R())), 0.25 + 0.3 * q, (R() - 0.5) * 0.4); }
+      for (let i = 0; i < 520; i++) { const x = R() * S, y = R() * S, a = R() * 6.283, l = (9 + 9 * R()) * k, w = l * (0.28 + 0.12 * R()), col = hsl(22 + 20 * R(), 40, 18 + 18 * R()); p.leaf(x, y, l, w, a, col, 0.6 + 0.25 * R()); }
+      for (let i = 0; i < 110; i++) p.blade(R() * S, R() * S, R() * 6.283, (30 + 70 * R()) * k, (2.2 + 2.4 * R()) * k, hsl(26, 22, 16 + 12 * R()), 0.95, (R() - 0.5) * 0.5);
       return { ...read(p), bump: 2.4 };
     }
     case 'stones': {
       // earth and grit, with stones that lie together in drifts and leave other patches almost bare
       const p = new Painter(S, hsl(34, 12, 35), 0.12), drift = (x: number, y: number) => smoothstep(0.36, 0.66, fbm(x / S, y / S, 5, 3, 19));
-      for (let i = 0; i < 11000 * area; i++) p.stone(R() * S, R() * S, (0.9 + 1.9 * R()) * k, R, [34, 9, 30 + 26 * R()], 0.16 + 0.12 * R());
-      for (const [n, r0, r1, z, dark] of [[2300, 2.4, 5, 0.34, 34], [640, 5, 9, 0.55, 32], [80, 8, 16, 0.85, 29]] as const) for (let i = 0; i < n * area; i++) {
+      for (let i = 0; i < 11000; i++) p.stone(R() * S, R() * S, (0.9 + 1.9 * R()) * k, R, hsl(34, 9, 30 + 26 * R()), 0.16 + 0.12 * R());
+      for (const [n, r0, r1, z, dark] of [[2300, 2.4, 5, 0.34, 34], [640, 5, 9, 0.55, 32], [80, 8, 16, 0.85, 29]] as const) for (let i = 0; i < n; i++) {
         const x = R() * S, y = R() * S, d = drift(x, y);
         if (R() > 0.12 + 0.88 * d) continue;
-        p.stone(x, y, lerp(r0, r1, R() * R()) * k, R, [30 + 16 * R(), 6 + 6 * R(), dark + 20 * R()], z * (0.8 + 0.2 * R()));
+        p.stone(x, y, lerp(r0, r1, R() * R()) * k, R, hsl(30 + 16 * R(), 6 + 6 * R(), dark + 20 * R()), z * (0.8 + 0.2 * R()));
       }
       const o = read(p);
       for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const q = 0.82 + 0.36 * fbm(x / S, y / S, 32, 3, 7), i = (y * S + x) * 3; o.c[i] *= q; o.c[i + 1] *= q; o.c[i + 2] *= q; }
