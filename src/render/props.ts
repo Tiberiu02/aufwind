@@ -101,7 +101,8 @@ export class Props {
   private cows: THREE.InstancedMesh | null = null;
   private cast: (() => void) | null = null;
   private readonly spots: { x: number; z: number; a: number; s: number; near: { x: number; z: number } }[] = [];
-  private timer = 0;
+  /** When to look around for places again, s. */
+  timer = 0;
   private time = 0;
 
   constructor(private readonly world: World) {

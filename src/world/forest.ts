@@ -173,14 +173,27 @@ export class Forest {
     if (!t) return;
     t.data = r;
     t.state = r.pos.length ? 'arrived' : 'empty';
+    this.due = true;
+  }
+  /** A worker has nothing to do: look for the next tile right away. */
+  private due = true;
+
+  /**
+   * @param map cover of level 14 tiles, null while they are not there yet, and their roads
+   * @param hidden nobody sees the picture, so more can be done at once
+   */
+  update(cam: THREE.Vector3, map: MapOf, hidden = false) {
+    const f = this.frame++;
+    if (f % 10 === 0 || this.due) this.choose(cam, map);
+    if (this.flora.update(this.renderer)) { this.shadows?.touch(); return; }
+    // one tile per picture is planted or set on finer ground
+    for (let k = hidden ? 4 : 1; k > 0 && this.settle(cam); k--);
+    if (f % 6 === 0) this.thin(cam);
+    this.closeUp(cam);
   }
 
-  /** @param map cover of level 14 tiles, null while they are not there yet, and their roads */
-  update(cam: THREE.Vector3, map: MapOf) {
-    const f = this.frame++;
-    if (this.flora.update(this.renderer)) { this.shadows?.touch(); if (f % 10 === 0) this.choose(cam, map); return; }
-    if (f % 10 === 0) this.choose(cam, map);
-    // one tile per picture is planted or set on finer ground
+  /** Plants the closest tile that waits for it, or sets it on finer ground. False if there is none. */
+  private settle(cam: THREE.Vector3) {
     let work: Tile | null = null, best = Infinity;
     for (const t of this.tiles.values()) {
       if (t.state !== 'arrived' && t.state !== 'planted') continue;
@@ -189,14 +202,12 @@ export class Forest {
       const p = d + (t.state === 'arrived' ? 0 : 300);
       if (p < best) { best = p; work = t; }
     }
-    if (work) {
-      if (work.state === 'arrived') this.plant(work); else this.seat(work);
-      this.version++;
-      this.nearDirty = true;
-      this.shadows?.touch();
-    }
-    if (f % 6 === 0) this.thin(cam);
-    this.closeUp(cam);
+    if (!work) return false;
+    if (work.state === 'arrived') this.plant(work); else this.seat(work);
+    this.version++;
+    this.nearDirty = true;
+    this.shadows?.touch();
+    return true;
   }
 
   /** Pieces around the eye that are still on their way. */
@@ -222,11 +233,13 @@ export class Forest {
       if (t) t.used = this.frame; else want.push({ x, y, d });
     }
     want.sort((p, r) => p.d - r.d);
+    this.due = false;
     this.busy = want.length + loading + this.flora.pending;
     for (const w of want) {
-      if (loading >= this.workers.length * 2) break;
+      // two are drawn while others are still on the line
+      if (loading >= this.workers.length + 2) break;
       const big = map.coverOf(w.x >> 2, w.y >> 2);
-      if (!big) continue;
+      if (!big) { this.due = true; continue; }
       loading++;
       this.load(w.x, w.y, big, map);
     }

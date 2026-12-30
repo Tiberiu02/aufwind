@@ -91,6 +91,8 @@ export class Scenery {
   private readonly labelTiles = new Set<string>();
   private readonly rgb: [number, number, number] = [0, 0, 0];
   private time = 0;
+  /** Something has arrived: ask for the next pieces right away. */
+  private due = true;
   loadedTiles = 0;
   private closed = false;
   forest: Forest | null = null;
@@ -104,9 +106,10 @@ export class Scenery {
       if ('position' in d) { this.raises.get(d.id)?.(d); this.raises.delete(d.id); return; }
       this.waits.get(d.id)?.(d);
       this.waits.delete(d.id);
+      this.due = true;
     };
     this.group.add(this.cableGroup);
-    const ask = () => { if (!this.closed) vectorUrl().then((u) => { this.url = u; }, () => setTimeout(ask, 8000)); };
+    const ask = () => { if (!this.closed) vectorUrl().then((u) => { this.url = u; this.due = true; }, () => setTimeout(ask, 8000)); };
     ask();
   }
 
@@ -129,13 +132,16 @@ export class Scenery {
     }
   }
 
-  update(dt: number, cam: THREE.Vector3, focus: { x: number; y: number; z: number }) {
+  /** @param hidden nobody sees the picture yet, and everything waits for what is still missing */
+  update(dt: number, cam: THREE.Vector3, focus: { x: number; y: number; z: number }, hidden = false) {
     this.frame++;
     this.time += dt;
+    this.eye.copy(cam);
     if (!this.url) return;
     if (this.frame % 60 === 1 || !this.labelTiles.size) this.loadLabels(focus.x, focus.z);
     const size = this.geo.tileSize(Z);
-    if (this.frame % 12 === 1) {
+    if (this.frame % (hidden ? 3 : 12) === 1 || this.due) {
+      this.due = false;
       // ---- which map tiles are needed
       const reach = Math.max(this.q.scenery * 1.1, this.q.forest.reach, 1200);
       const a = this.geo.tileAt(Z, cam.x - reach, cam.z - reach), b = this.geo.tileAt(Z, cam.x + reach, cam.z + reach);
@@ -162,7 +168,7 @@ export class Scenery {
   /** Pieces that are still on their way. */
   get todo() {
     let n = this.tiles.size ? 0 : 1;
-    for (const t of this.tiles.values()) if (t.state === 'loading' || t.raising) n++;
+    for (const t of this.tiles.values()) if (t.state === 'loading' || t.raising || (!t.ground && this.wanted(t))) n++;
     return n;
   }
 
@@ -183,6 +189,13 @@ export class Scenery {
   }
 
   // ------------------------------------------------------------------ houses
+
+  private readonly eye = new THREE.Vector3(1e9, 0, 0);
+  /** Do houses stand here, close enough to be drawn, on ground that is known well enough? */
+  private wanted(t: Tile) {
+    if (t.state !== 'ready' || !t.data || t.data.outlineAt.length < 2) return false;
+    return Math.hypot(Math.max(t.ox - this.eye.x, 0, this.eye.x - t.ox - t.size), Math.max(t.oz - this.eye.z, 0, this.eye.z - t.oz - t.size)) < this.q.scenery * 0.95 && this.terrain.resolutionAt(t.ox + t.size / 2, t.oz + t.size / 2) <= 9;
+  }
 
   private refreshHouses(t: Tile, cam: THREE.Vector3) {
     const d = Math.hypot(Math.max(t.ox - cam.x, 0, cam.x - t.ox - t.size), Math.max(t.oz - cam.z, 0, cam.z - t.oz - t.size)), R = this.q.scenery;

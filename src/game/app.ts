@@ -258,7 +258,7 @@ export class App {
     if (!w.ready) { this.calm = 0; this.readyAt = waited; return false; }
     this.most = Math.max(this.most, w.missing);
     this.calm = w.missing ? 0 : this.calm + 1;
-    return this.calm > 13;
+    return this.calm > 9;
   }
   /** Seconds it took until the base was there. */
   private readyAt = 0;
@@ -854,7 +854,7 @@ export class App {
       world.update(dt, { x: c.x, y: c.y, z: c.z });
     }
     // what nobody sees is drawn only now and then, to get everything onto the graphics card
-    if (!this.curtain.up || this.calm > 6 || this.hidden++ % 3 === 0) stage.render(this.time);
+    if (!this.curtain.up || this.calm > 2 || this.hidden++ % 3 === 0) stage.render(this.time);
     const p = s?.g.pos;
     const edge = mode !== 'menu' ? { left: 0, right: 0 } : stage.seen.width < 760 ? { left: stage.seen.width, right: 0 } : this.menu.covered();
     this.labels.update(dt, stage.camera, stage.width, stage.height, p && this.rig.mode !== 'pilot' ? s!.phase === 'fly' ? { x: p[0], y: p[1] + 2.6, z: p[2], r: 5.4 } : { x: p[0], y: p[1], z: p[2], r: 1.6 } : undefined, edge.left, edge.right, mode === 'menu' ? [] : this.hud.covers());
