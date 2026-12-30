@@ -53,6 +53,8 @@ export interface Friend {
   puppet: { wing: string; s: Session; view: GliderView } | null;
   smoke: Smoke | null;
   told: boolean;
+  /** When he last changed his wing or its colours, ms. */
+  dressed: number;
 }
 
 const same = (a: Conditions, b: Conditions) => packWeather(a) === packWeather(b);
@@ -199,7 +201,7 @@ export class Friends {
   private joined(id: string) {
     const f = this.list.get(id);
     if (f) f.gone = 0;
-    else this.list.set(id, { id, about: null, gone: 0, track: null, now: null, distance: Infinity, climb: 0, gain: 0, far: 0, low: Infinity, flight: -1, called: 0, puppet: null, smoke: null, told: false });
+    else this.list.set(id, { id, about: null, gone: 0, track: null, now: null, distance: Infinity, climb: 0, gain: 0, far: 0, low: Infinity, flight: -1, called: 0, puppet: null, smoke: null, told: false, dressed: 0 });
     this.full = false;
     this.tellAbout(id);
     if (this.air!.rev) this.say({ k: 'air', air: this.air! }, id);
@@ -267,17 +269,19 @@ export class Friends {
         if (old) this.drop(old);
         f.told = true;
         if (!old) { this.notice(`${n.about.name} is here`); app.sound.event({ ring: 4 }); }
-      } else if (before.wing !== n.about.wing || before.livery !== n.about.livery) this.clear(f, true);
+      } else if (before.wing !== n.about.wing || before.livery !== n.about.livery) {
+        // building a glider takes a moment, so not at every whim
+        if (performance.now() - f.dressed < 1500) { f.about.wing = before.wing; f.about.livery = before.livery; } else { f.dressed = performance.now(); this.clear(f, true); }
+      }
       this.settleRank();
       this.party.refresh();
     } else if (n.k === 'air') {
       if (this.air && !newer(n.air, this.air)) return;
-      const first = !this.air?.rev;
       this.air = n.air;
       this.theirs.clear();
       this.follow = true;
       history.replaceState(null, '', this.search);
-      if (!first && !this.isHere) this.notice(`${f.about?.name ?? 'A friend'} has taken the group to ${this.placeName}. You follow when you leave this flight`);
+      if (!this.isHere) this.notice(`${f.about?.name ?? 'A friend'} has taken the group to ${this.placeName}. You follow when you leave this flight`);
       this.party.refresh();
     } else if (n.k === 'thermals') {
       if (n.rev !== this.air?.rev) return;
@@ -374,7 +378,7 @@ export class Friends {
 
   /** Seconds since the air of the group began. */
   get time() {
-    return (performance.now() - this.zero) / 1000;
+    return clamp((performance.now() - this.zero) / 1000, 0, 43200);
   }
 
   private keepTime() {
@@ -505,7 +509,7 @@ export class Friends {
     if (!here || !w.terrain.rootsReady) { this.hide(); for (const f of this.list.values()) f.now = null; return; }
     for (const f of this.list.values()) {
       f.now = null;
-      if (!f.track || !f.about || f.about.doing !== 'here' || f.track.silent(now) > HOLD) continue;
+      if (!f.track || !f.about || f.about.doing !== 'here' || (f.track.silent(now) > HOLD && (f.gone || !f.track.newest.paused))) continue;
       const m = f.track.at(this.clock, dt), o = w.geo.origin, [lat, lon] = f.about.origin;
       if (lat !== o.lat || lon !== o.lon) { const d = w.geo.toLocal({ lat, lon }); m.p[0] += d.x; m.p[2] += d.z; }
       // his ground and ours may differ by a little: close to it, its height counts

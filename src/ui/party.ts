@@ -33,7 +33,7 @@ export class Party {
   /** Lies in the sheet of the site. */
   readonly strip = h('section', { class: 'together', 'aria-label': 'Flying together' });
   private panel: ReturnType<typeof dialog> | null = null;
-  private readonly rows: HTMLElement[] = [];
+  private rows: HTMLElement[] = [];
   private shown = '';
 
   constructor(private readonly ui: HTMLElement, private readonly friends: Friends, private readonly units: Units, private readonly settings: Settings) {}
@@ -41,7 +41,7 @@ export class Party {
   /** During the flight. */
   open() {
     const f = this.friends, field = nameField(f.name, (n) => { f.name = n; this.refresh(); }), list = this.list();
-    const end = () => { d.close(); this.panel = null; this.rows.splice(this.rows.indexOf(list), 1); }, d = (this.panel = dialog(this.ui, 'party', h('h2', {}, 'Flying together'), list, field.row,
+    const end = () => { d.close(); this.panel = null; }, d = (this.panel = dialog(this.ui, 'party', h('h2', {}, 'Flying together'), list, field.row,
       h('div', { class: 'foot' }, h('button', { class: 'go', onclick: end }, 'Done'), this.send(), this.exit(end)), h('p', { class: 'fine' }, FINE)));
     this.refresh(true);
   }
@@ -103,6 +103,7 @@ export class Party {
     if (key === this.shown && !now) return;
     this.shown = key;
     const fill = (): Node[] => [h('ul', {}, ...lines.map((l) => h('li', {}, swatch(l.c), h('b', {}, l.name), h('span', {}, l.text)))), ...(note ? [h('p', { class: 'note', role: 'status' }, note)] : [])];
+    this.rows = this.rows.filter((r) => r.isConnected);
     for (const r of this.rows) r.replaceChildren(...fill());
     const foot = here ? h('div', { class: 'foot' }, this.send(), this.exit())
       : h('div', { class: 'foot' }, h('button', { class: 'plain first', onclick: () => void f.go() }, f.otherWeather ? 'Back to their weather' : `Back to ${f.placeName}`), h('button', { class: 'plain', onclick: () => f.bring() }, f.otherWeather ? 'This weather for all' : 'Bring them here'), this.exit());

@@ -154,7 +154,7 @@ export class Labels {
       const d = Math.hypot(q.x - p.x, q.z - p.z), depth = this.v.set(q.x, q.y - (d * d) / 14866000, q.z).applyMatrix4(cam.matrixWorldInverse).z;
       this.v.applyMatrix4(cam.projectionMatrix);
       const sx = (this.v.x * 0.5 + 0.5) * W, sy = (-this.v.y * 0.5 + 0.5) * H, inside = depth < -2 && sx > -30 && sx < W + 30 && sy > 10 && sy < H + 60;
-      i.alpha = damp(i.alpha, inside ? (i.seen ? 1 : 0.45) : 0, 7, dt);
+      i.alpha = damp(i.alpha, inside ? (i.seen ? 1 : 0.45) * (1 - 0.4 * clamp01((d - 1500) / 9000)) : 0, 7, dt);
       if (!inside || i.alpha < 0.03) continue;
       const t = this.text(i, size + 1), w = t.w, hh = (size + 1) * (i.sub ? 2.4 : 1.4), y = Math.max(sy - 13, hh + 4);
       boxes.push([sx - w / 2, y - hh, sx + w / 2, y + 4]);

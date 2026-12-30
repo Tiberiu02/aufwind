@@ -85,6 +85,8 @@ interface Member {
   tries: number;
   /** A direct connection has failed. */
   blocked: boolean;
+  /** When he last had something to say over the relays: whoever does so is there. */
+  spoke: number;
   /** Whom he reaches himself. */
   links: Set<string>;
   here: boolean;
@@ -95,6 +97,8 @@ export class Room {
   private readonly members = new Map<string, Member>();
   private readonly timer: ReturnType<typeof setInterval>;
   private readonly recent = new Set<string>();
+  /** Addresses that were quicker than the call they belong to. */
+  private readonly early = new Map<string, RTCIceCandidateInit[]>();
   private nextHi = 0;
   private hellos = 0;
   private second = 0;
@@ -112,7 +116,7 @@ export class Room {
   }
   /** Those who are in the group but cannot be reached, whichever way. */
   get unreachable() {
-    return [...this.members.values()].filter((m) => m.blocked && !m.here).map((m) => m.id);
+    return [...this.members.values()].filter((m) => m.blocked && !m.here && m.spoke && ms() - m.spoke < 45000).map((m) => m.id);
   }
   get relays() {
     return this.signal.open;
@@ -185,12 +189,15 @@ export class Room {
     if (w.k === 'gone') { const m = this.members.get(w.f); if (m && !m.link?.open) this.forget(m, true); return; }
     const m = this.meet(w.f);
     if (!m) { if (w.k === 'hi') this.say({ k: 'full', t: w.f }); return; }
+    m.spoke = ms();
     if (w.k === 'hi') {
       if (m.link && (m.link.open || ms() - m.link.since < PATIENCE * 1000)) return;
       if (this.me < m.id) void this.call(m);
       else if (w.t === undefined || m.next < ms()) { m.next = ms() + 2500; this.say({ k: 'hi', t: m.id }); }
     } else if (w.k === 'call' && typeof w.s === 'string' && typeof w.d === 'string' && m.id < this.me) void this.answer(m, w.s, w.d);
-    else if (m.link && m.link.session === w.s) {
+    else if (w.k === 'ice' && m.link?.session !== w.s) {
+      if (typeof w.s === 'string' && Array.isArray(w.d) && this.early.size < 20) this.early.set(w.s, [...(this.early.get(w.s) ?? []), ...(w.d as RTCIceCandidateInit[])].slice(0, 20));
+    } else if (m.link && m.link.session === w.s) {
       if (w.k === 'take' && typeof w.d === 'string' && !m.link.settled) void this.settle(m, m.link, 'answer', w.d);
       else if (w.k === 'ice' && Array.isArray(w.d)) for (const c of (w.d as RTCIceCandidateInit[]).slice(0, 20)) this.address(m.link, c);
     }
@@ -200,7 +207,7 @@ export class Room {
     let m = this.members.get(id);
     if (!m) {
       if (this.members.size >= MOST - 1) return null;
-      this.members.set(id, (m = { id, link: null, seen: 0, next: 0, tries: 0, blocked: false, links: new Set(), here: false, via: null }));
+      this.members.set(id, (m = { id, link: null, seen: 0, next: 0, tries: 0, blocked: false, spoke: 0, links: new Set(), here: false, via: null }));
     }
     m.seen = ms();
     return m;
@@ -209,6 +216,8 @@ export class Room {
   private begin(m: Member, session: string): Link {
     m.link?.close();
     const l = (m.link = new Link(session, this.make));
+    l.early.push(...(this.early.get(session) ?? []));
+    this.early.clear();
     l.pc.onicecandidate = (e) => {
       // the first ones travel with the description, later ones by themselves
       if (!e.candidate || !l.sent) return;
@@ -289,6 +298,7 @@ export class Room {
     m.link?.close();
     m.link = null;
     m.links.clear();
+    m.spoke = 0;
     m.next = ms() + 300;
     m.seen = ms();
     this.routes();
@@ -328,9 +338,13 @@ export class Room {
     }
   }
 
+  private ticked = ms();
   private tick() {
     if (this.closed) return;
     const t = ms();
+    // after sleep nobody has been heard for long: a moment to find out who is still there
+    if (t - this.ticked > 2500) for (const m of this.members.values()) if (m.link) m.link.heard = Math.max(m.link.heard, t - SILENCE * 1000 + 1500);
+    this.ticked = t;
     if (t - this.second > 1000) {
       this.second = t;
       for (const m of this.members.values()) if (m.link) { m.link.count = 0; if (m.link.open) this.ping(m.link); }

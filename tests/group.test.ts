@@ -287,6 +287,13 @@ describe('a group', () => {
     await settle(8);
     expect(a.room.here).toEqual([b.id]); expect(b.room.here).toEqual([a.id]);
   });
+  it('does not take somebody whose tab was closed for unreachable', async () => {
+    const a = member('a'), b = member('b'); await settle(4);
+    b.end.close(); for (const p of b.peers) p.cut = true;
+    await settle(30);
+    expect(a.room.here).toEqual([]); expect(a.room.unreachable).toEqual([]);
+    b.room.leave();
+  });
   it('says so when two cannot reach each other', async () => {
     Peer.walls.add('a,b');
     const a = member('a'), b = member('b'); await settle(22);
