@@ -63,6 +63,18 @@ describe('the moving air', () => {
       }
       expect(s.g.pos[1] - y).toBeGreaterThan(100);
     }
+  }, 30000);
+
+  it('has thermals with an even core, an edge to be felt within seconds, and sinking air around them', async () => {
+    const w = await make({ windSpeed: 4 }), sum = [0, 0, 0, 0], list = w.thermals.filter((q) => q.top - q.ground > 900 && q.strength > 4);
+    for (const t of list) {
+      t.active = 1;
+      const y = t.ground + 500, l = w.lean(t, y), r = t.radius * (0.55 + 0.75 * (500 / (t.top - t.ground)) ** 0.45);
+      [0, 0.35, 1, 1.4].forEach((d, i) => { for (let a = 0; a < 6; a++) sum[i] += lift(w, t.x + l.x + Math.sin(a) * d * r, y, t.z + l.z + Math.cos(a) * d * r) / t.strength / 6 / list.length; });
+    }
+    expect(sum[1]).toBeGreaterThan(sum[0] * 0.8);
+    expect(sum[2]).toBeLessThan(sum[0] * 0.3);
+    expect(sum[3]).toBeLessThan(-0.03);
   });
 
   it('has no thermals at night or when they are switched off', async () => {
@@ -79,5 +91,26 @@ describe('the moving air', () => {
     const kept = w.thermals.filter((t) => before.has(t)).length;
     expect(kept).toBeGreaterThan(w.thermals.length * 0.4);
     expect(w.thermals.some((t) => t.x > f0.ox + f0.n * f0.cell)).toBe(true);
+  });
+
+  it('has eddies that pass as slowly after an hour as in the first minutes', async () => {
+    const w = await make({ windSpeed: 20 }), o = new Float64Array(3);
+    /** Mean rate of change felt by a wing that crosses the air at 11 m/s. */
+    const pace = () => {
+      let sum = 0, last = 0, x = 0;
+      for (let i = 0; i < 6000; i++) {
+        w.update(1 / 60, x, 2500, 0);
+        x += 11 / 60;
+        w.turbulenceAt(x, 2500, 0, 1, o);
+        if (i) sum += Math.abs(o[1] - last) * 60;
+        last = o[1];
+      }
+      return sum / 6000;
+    };
+    const early = pace();
+    w.t += 3600;
+    const late = pace();
+    expect(late / early).toBeGreaterThan(0.6);
+    expect(late / early).toBeLessThan(1.6);
   });
 });

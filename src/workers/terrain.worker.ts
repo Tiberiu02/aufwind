@@ -18,7 +18,8 @@ const DEM = 512;
 
 type Dem = Float32Array | null;
 const demCache = new Map<string, Promise<Dem>>();
-const DEM_KEEP = 56;
+/** A megabyte each, in every worker; phones have little to spare. */
+const demKeep = () => (cfg.cells > 32 ? 56 : 32);
 let demCanvas: OffscreenCanvasRenderingContext2D | null = null;
 
 const getBlob = (url: string, signal?: AbortSignal) => download(url, blobOf, signal);
@@ -77,7 +78,7 @@ function dem(z: number, x: number, y: number): Promise<Dem> {
   p = getBlob(fill(cfg.elevationUrl, z, x, y)).then((b) => (b ? decodeDem(b) : null));
   p.catch(() => demCache.delete(key));
   demCache.set(key, p);
-  if (demCache.size > DEM_KEEP) demCache.delete(demCache.keys().next().value!);
+  if (demCache.size > demKeep()) demCache.delete(demCache.keys().next().value!);
   return p;
 }
 
@@ -425,7 +426,7 @@ function clutter(px: Uint8ClampedArray, lum: Float32Array, obj: Uint8Array, geo:
   }
 }
 
-const GROUND = 128;
+const GROUND = 128, MEADOW = [112, 114, 80];
 let photoSmall: OffscreenCanvasRenderingContext2D | null = null;
 
 /**
@@ -483,8 +484,7 @@ function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, c
   if (cfg.paint) for (let o = 0; o < N2; o++) obj[o] = cov && fine && cov.b[o * 4] > 60 ? 1 : 0;
   // From far away woods, water and blue shade are left out by their colour.
   const other = (o: number) => geo[o * 4 + 3] > 20 || (px[o * 4 + 2] > px[o * 4] * 1.15 && px[o * 4 + 2] > px[o * 4 + 1] * 0.92);
-  let holes = 0;
-  for (let o = 0; o < N2; o++) { const w = obj[o] ? 0.0005 : cov && cov.a[o * 4] > 60 ? 0.0002 : grove ? (lum[o] < 58 ? 1 - 0.99 * Math.min(1, Math.max(0, grove[o] * 5 - 0.75)) : 1) : guess && other(o) ? 0.01 : 1; if (w < 0.5) holes++; for (let k = 0; k < 3; k++) c[o * 4 + k] = px[o * 4 + k] * w; c[o * 4 + 3] = w; }
+  for (let o = 0; o < N2; o++) { const w = obj[o] ? 0.0005 : cov && cov.a[o * 4] > 60 ? 0.0002 : grove ? (lum[o] < 58 ? 1 - 0.99 * Math.min(1, Math.max(0, grove[o] * 5 - 0.75)) : 1) : guess && other(o) ? 0.01 : 1; for (let k = 0; k < 3; k++) c[o * 4 + k] = px[o * 4 + k] * w; c[o * 4 + 3] = w; }
   const pyr: { c: Float32Array; n: number }[] = [];
   while (W > 1) {
     const h = W >> 1, d = new Float32Array(h * h * 4);
@@ -492,18 +492,17 @@ function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, c
     c = d; W = h;
     pyr.push({ c, n: h });
   }
-  // Where there is none, the piece this one is a quarter of says what to assume, so that neighbours assume the same;
-  // without it the colour of an ordinary meadow has its say.
-  const from = guess && m.bare ? m.bare : null;
-  if (guess && !from) { const top = pyr[pyr.length - 1].c, w = 0.05 * Math.min(N2, 4 * holes); [112, 114, 80].forEach((v, k) => { top[k] += v * w; }); top[3] += w; }
+  // Without open ground within some 25 m it is an ordinary meadow. Looking further would lead every piece
+  // to another colour, and a straight line would show where two of them meet in a wood.
+  const far = guess ? Math.max(0, pyr.findIndex((p) => m.size / p.n > 18)) : pyr.length - 1;
   let up: Float32Array | null = null;
-  for (let l = from ? pyr.findIndex((p) => p.n === 32) : pyr.length - 1; l >= 0; l--) {
+  for (let l = far; l >= 0; l--) {
     const { c: q, n: h } = pyr[l], r = new Float32Array(h * h * 3), full = (n / h) ** 2;
     for (let y = 0; y < h; y++) for (let x = 0; x < h; x++) {
       const o = y * h + x, w = q[o * 4 + 3], t = Math.min(1, (w / full) * 3);
       for (let k = 0; k < 3; k++) {
         let below = q[o * 4 + k] / w;
-        if (!up && from) below = from[o * 4 + k];
+        if (!up && guess) below = MEADOW[k];
         else if (up) {
           // bilinear from the coarser level
           const H2 = h >> 1, u = Math.max(0, Math.min(H2 - 1.001, (x - 0.5) / 2)), v = Math.max(0, Math.min(H2 - 1.001, (y - 0.5) / 2)), i = u | 0, j = v | 0, fu = u - i, fv = v - j, a = (j * H2 + i) * 3 + k, i1 = Math.min(H2 - 1, i + 1) - i, j1 = (Math.min(H2 - 1, j + 1) - j) * H2;
@@ -527,26 +526,32 @@ function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, c
 
 /** What the ground looks like without the light in the photo: the same steps as in the shader, done once here instead of in every picture. */
 function develop(ground: Uint8Array, geo: Uint8Array, n: number) {
-  const [sat, gamma, gain] = cfg.grade, [sx, sy, sz] = cfg.photoSun, q = n / GROUND, c = [0, 0, 0];
+  const [sat, gamma, gain] = cfg.grade, [sx, sy, sz] = cfg.photoSun, q = Math.max(1, n / GROUND), [tr, tg, tb] = cfg.tint;
+  // powers are slow, and there are six in every pixel: look them up
+  const T = 2047 / 2;
+  if (tableOf !== gamma) { tableOf = gamma; for (let i = 0; i < 2049; i++) power[i] = Math.pow(i / T, gamma); }
+  const raised = (v: number) => { if (v <= 0) return 0; const u = Math.min(v * T, 2047), i = u | 0; return power[i] + (power[i + 1] - power[i]) * (u - i); };
   for (let y = 0; y < GROUND; y++) for (let x = 0; x < GROUND; x++) {
     const o = (y * GROUND + x) * 4;
-    for (let k = 0; k < 3; k++) c[k] = LINEAR[ground[o + k]];
-    let l = lum3(c);
-    const hi = Math.max(c[0], c[1], c[2]), s = (hi - Math.min(c[0], c[1], c[2])) / Math.max(hi, 1e-3), t = Math.min(1, Math.max(0, (s - 0.45) / 0.5)), v = sat + (0.8 - sat) * t * t * (3 - 2 * t);
-    let nx = 0, nz = 0, w = 0;
-    for (let j = 0; j < Math.max(1, q); j++) for (let i = 0; i < Math.max(1, q); i++) { const g = (Math.floor(y * q + j) * n + Math.floor(x * q + i)) * 4; nx += geo[g] / 127 - 1; nz += geo[g + 1] / 127 - 1; w++; }
-    nx /= w; nz /= w;
+    let r = LINEAR[ground[o]], g = LINEAR[ground[o + 1]], b = LINEAR[ground[o + 2]], l = r * 0.2126 + g * 0.7152 + b * 0.0722;
+    const hi = Math.max(r, g, b), s = (hi - Math.min(r, g, b)) / Math.max(hi, 1e-3), t = Math.min(1, Math.max(0, (s - 0.45) / 0.5)), v = sat + (0.8 - sat) * t * t * (3 - 2 * t);
+    let nx = 0, nz = 0;
+    for (let j = 0; j < q; j++) for (let i = 0; i < q; i++) { const k = ((y * q + j) * n + x * q + i) * 4; nx += geo[k]; nz += geo[k + 1]; }
+    nx = nx / (127 * q * q) - 1; nz = nz / (127 * q * q) - 1;
     const sun = Math.min(1.7, Math.max(0.35, (nx * sx + Math.sqrt(Math.max(0.02, 1 - nx * nx - nz * nz)) * sy + nz * sz) / sy)), f = 1 / (1 + 0.35 * (sun - 1));
-    for (let k = 0; k < 3; k++) c[k] = Math.pow(Math.max(0, l + (c[k] - l) * v) * gain, gamma) * f * cfg.tint[k];
-    l = lum3(c);
+    r = raised((l + (r - l) * v) * gain) * f * tr; g = raised((l + (g - l) * v) * gain) * f * tg; b = raised((l + (b - l) * v) * gain) * f * tb;
+    l = r * 0.2126 + g * 0.7152 + b * 0.0722;
     // shadows are blue from the sky; the ground itself hardly ever is
     const e = Math.min(1, Math.max(0, (l - 0.05) / 0.11)), dim = 1 - e * e * (3 - 2 * e);
-    c[2] += (Math.min(c[2], 0.82 * Math.max(c[0], c[1])) - c[2]) * dim;
-    for (let k = 0; k < 3; k++) { const a = Math.min(1, c[k]); ground[o + k] = Math.round((a <= 0.0031308 ? a * 12.92 : 1.055 * Math.pow(a, 1 / 2.4) - 0.055) * 255); }
+    b += (Math.min(b, 0.82 * Math.max(r, g)) - b) * dim;
+    ground[o] = SCREEN[Math.min(4095, (r * 4095 + 0.5) | 0)]; ground[o + 1] = SCREEN[Math.min(4095, (g * 4095 + 0.5) | 0)]; ground[o + 2] = SCREEN[Math.min(4095, (b * 4095 + 0.5) | 0)];
   }
 }
+const power = new Float32Array(2049);
+let tableOf = -1;
+/** From linear light, in 4095 steps, to a colour value. */
+const SCREEN = Uint8Array.from({ length: 4096 }, (_, i) => { const a = i / 4095; return Math.round((a <= 0.0031308 ? a * 12.92 : 1.055 * Math.pow(a, 1 / 2.4) - 0.055) * 255); });
 const LINEAR = Float32Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
-const lum3 = (c: number[]) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
 
 // ------------------------------------------------------------------ messages
 

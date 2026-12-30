@@ -127,7 +127,8 @@ export class Rivals {
   }
 
   /** Place among the four, and what separates one from the pilot ahead, or from the next one behind. */
-  standing(mine: number): string {
+  standing(mine: number, dist: (m: number) => string): string {
+    const gap = (m: number) => dist(m < 1000 ? Math.max(10, Math.round(m / 10) * 10) : m);
     const ahead = this.left.map((d, i) => ({ d, i })).filter((r) => r.d < mine).sort((a, b) => b.d - a.d), place = ahead.length + 1;
     if (ahead.length) return `${['', '1st', '2nd', '3rd', '4th'][place]}, ${RIVALS[ahead[0].i].name} ${gap(mine - ahead[0].d)} ahead`;
     const next = [...this.left].sort((a, b) => a - b)[0];
@@ -141,5 +142,3 @@ export class Rivals {
     this.mesh.dispose();
   }
 }
-
-const gap = (m: number) => (m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1)} km`);

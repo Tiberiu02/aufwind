@@ -88,9 +88,11 @@ export class Crowd {
   private readonly casters: (() => void)[] = [];
   private readonly spots: Spot[] = [];
   private readonly found = [false, false];
-  private timer = 0;
+  /** When to look around for places again, s. */
+  timer = 0;
   private time = 0;
   private joy = 0;
+  private readonly e = new THREE.Euler();
 
   constructor(private readonly world: World) {
     models ??= { people: [...PEOPLE.map(([p, c]) => person(p, c)), ...PEOPLE.slice(ONLOOKER).map(([, c]) => person(4, c))], wing: laidOut() };
@@ -197,7 +199,8 @@ export class Crowd {
       if (Math.abs(off) > (s.turning ? 0.05 : 0.45)) { s.turning = true; s.heading += clamp(off, -1.5 * dt, 1.5 * dt); moving = true; } else s.turning = false;
     }
     const due = this.timer <= 0;
-    if (!due && !moving) return;
+    // close by nobody stands like a statue
+    if (!due && !moving && !this.spots.some((s) => Math.hypot(s.x - cam.x, s.z - cam.z) < 120)) return;
     const { world: w } = this, t = w.terrain;
     if (due) this.timer = 1.3;
     if (due) [w.launch, w.landing].forEach((p, i) => {
@@ -205,12 +208,20 @@ export class Crowd {
       this.found[i] = true;
       this.settle(i as 0 | 1);
     });
-    const n = this.meshes.map(() => 0), before = this.meshes.reduce((a, o) => a + o.count, 0), m = new THREE.Matrix4(), q = new THREE.Quaternion(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+    const n = this.meshes.map(() => 0), before = this.meshes.reduce((a, o) => a + o.count, 0), m = new THREE.Matrix4(), q = new THREE.Quaternion(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), size = new THREE.Vector3();
     for (const s of this.spots) {
       if (Math.hypot(s.x - cam.x, s.z - cam.z) > 700) continue;
       turn.setFromAxisAngle(up, -s.heading);
       q.copy(turn);
+      size.setScalar(1);
       let y = t.heightAt(s.x, s.z) - 0.02;
+      if (s.kind !== WING) {
+        // they shift their weight and look about; whoever turns does it in small steps
+        const c = this.time, f = s.x * 1.7 + s.z, tall = 0.97 + 0.05 * Math.sin(f * 9), step = s.turning ? 1 : 0;
+        q.setFromEuler(this.e.set(0.010 * Math.sin(c * 0.53 + f), -s.heading + 0.07 * Math.sin(c * 0.23 + f) * Math.sin(c * 0.61 + 2 * f), 0.012 * Math.sin(c * 0.37 + 2 * f) + 0.022 * step * Math.sin(c * 7), 'YXZ'));
+        y += 0.018 * step * Math.abs(Math.sin(c * 7));
+        size.setScalar(tall);
+      }
       const glad = this.joy > 0 && s.kind >= ONLOOKER && s.kind !== WING && Math.hypot(s.x - pilot.x, s.z - pilot.z) < 120, k = glad ? s.kind - ONLOOKER + WING + 1 : s.kind;
       if (glad) y += 0.2 * Math.max(0, Math.sin(this.time * (8 + (s.kind % 3)) + s.x)) * Math.min(1, this.joy);
       if (s.kind === WING) {
@@ -219,7 +230,7 @@ export class Crowd {
         y = t.heightAt(s.x - dx, s.z - dz) - (N.x * dx + N.z * dz) / N.y + s.lift;
         q.setFromUnitVectors(up, N).multiply(turn);
       }
-      m.compose(new THREE.Vector3(s.x, y, s.z), q, one);
+      m.compose(new THREE.Vector3(s.x, y, s.z), q, size);
       if (n[k] < 8) this.meshes[k].setMatrixAt(n[k]++, m);
     }
     this.meshes.forEach((o, i) => { o.count = n[i]; o.instanceMatrix.needsUpdate = true; });

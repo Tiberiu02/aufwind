@@ -11,7 +11,7 @@ export function coarser(h: Float32Array, from: Float32Array | null, N: number, q
     // cells are split along the diagonal from top right to bottom left: a point in between lies in the middle of a line in that direction
     const k = j * V + i, a = i & 1, b = j & 1;
     half[k] = (h[k + a - b * V] + h[k - a + b * V]) / 2 - h[k];
-    parent[k] = from ? (at(i + a, j - b) + at(i - a, j + b)) / 2 - h[k] : 0;
+    parent[k] = from ? (at(i + a, j - b) + at(i - a, j + b)) / 2 - h[k] : half[k]; // without one it will be put together every other point of this
     span = Math.max(span, Math.abs(half[k]), Math.abs(parent[k]));
   }
   return { parent, half, span };

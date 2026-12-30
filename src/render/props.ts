@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { DEG, clamp01, damp, noise3, rng } from '../core/math';
 import type { World } from '../game/world';
 import { solidMaterial } from './objects';
-import { ball, box, ellipsoid, limb, lin, merge, mesh, tint, union } from './sdf';
+import { ball, box, ellipsoid, limb, lin, merge, mesh, tint, union, type V3 } from './sdf';
 import { shared } from './shared';
 
 const RINGS = 7, SIDES = 12;
@@ -93,15 +93,19 @@ class Windsock {
 }
 
 const COWS = 46;
+const COATS = ['#ffffff', '#ead2bb', '#b59a86', '#f1dcc6', '#8d7a6c'].map(lin);
+interface Cow { /** On the pasture and drawn. */ out?: boolean; x: number; z: number; a: number; s: number; near: { x: number; z: number }; pose: 0 | 1 | 2; coat: V3 }
 
 export class Props {
   readonly group = new THREE.Group();
   private readonly socks: Windsock[];
   private readonly mat = solidMaterial({ side: THREE.DoubleSide });
-  private cows: THREE.InstancedMesh | null = null;
-  private cast: (() => void) | null = null;
-  private readonly spots: { x: number; z: number; a: number; s: number; near: { x: number; z: number } }[] = [];
-  private timer = 0;
+  /** Grazing, standing and lying cows. */
+  private readonly cows: THREE.InstancedMesh[] = [];
+  private readonly casts: (() => void)[] = [];
+  private readonly spots: Cow[] = [];
+  /** When to look around for places again, s. */
+  timer = 0;
   private time = 0;
 
   constructor(private readonly world: World) {
@@ -115,15 +119,17 @@ export class Props {
     for (const s of this.socks) this.group.add(s.group);
     shared.uPad.value.set(T.x, T.z, 10, 1);
     if (site.cows) {
-      const g = cowGeometry(), R = rng(site.id.length * 131 + 7), tints = new Float32Array(COWS * 4);
-      const coats = ['#ffffff', '#c9a184', '#8a6a55', '#f1dcc6', '#6d5a4d'].map(lin);
-      for (let i = 0; i < COWS; i++) tints.set([...coats[Math.floor(R() * coats.length)], 1], i * 4);
-      g.setAttribute('aTint', new THREE.InstancedBufferAttribute(tints, 4));
-      this.cows = new THREE.InstancedMesh(g, solidMaterial({ instanced: true }), COWS);
-      this.cows.count = 0;
-      this.cows.frustumCulled = false;
-      this.group.add(this.cows);
-      this.cast = world.shadows.cast(this.cows);
+      const mat = solidMaterial({ instanced: true });
+      for (const pose of [0, 1, 2] as const) {
+        const g = cowGeometry(pose);
+        g.setAttribute('aTint', new THREE.InstancedBufferAttribute(new Float32Array(COWS * 4).fill(1), 4));
+        const m = new THREE.InstancedMesh(g, mat, COWS);
+        m.count = 0;
+        m.frustumCulled = false;
+        this.cows.push(m);
+        this.group.add(m);
+        this.casts.push(world.shadows.cast(m));
+      }
     }
   }
 
@@ -142,56 +148,71 @@ export class Props {
           if (Math.hypot(x - c.x, z - c.z) < 38 || t.normalAt(x, z, 4).y < 0.87 || !t.colorAt(x, z, rgb)) continue;
           const [r, gg, b] = rgb;
           if (gg < r * 1.01 || gg < b * 1.18 || gg < 78 || gg > 205 || world.isWater(x, z) || world.obstacle(x, t.heightAt(x, z) + 1, z, 2)) continue;
-          this.spots.push({ x, z, a: face + (R() - 0.5) * 2, s: 0.92 + R() * 0.16, near: c });
+          if (this.spots.some((s) => Math.hypot(s.x - x, s.z - z) < 2.6)) continue;
+          // most of them graze, some look up, a few have lain down to chew
+          const u = R(), flat = t.normalAt(x, z, 4).y > 0.95;
+          this.spots.push({ x, z, a: face + (R() - 0.5) * 2, s: 0.92 + R() * 0.16, near: c, pose: u < 0.58 ? 0 : u < 0.82 || !flat ? 1 : 2, coat: COATS[Math.floor(R() * COATS.length)] });
           left--;
         }
       }
-      if (!this.spots.some((s) => s.near === c)) this.spots.push({ x: c.x, z: c.z, a: 0, s: 0, near: c });
+      if (!this.spots.some((s) => s.near === c)) this.spots.push({ x: c.x, z: c.z, a: 0, s: 0, near: c, pose: 0, coat: COATS[0] });
     }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), yaw = new THREE.Quaternion();
-    let n = 0;
+    const n = [0, 0, 0], before = this.cows.reduce((a, o) => a + o.count, 0);
     for (const s of this.spots) {
+      s.out = false;
       if (!s.s || Math.hypot(s.x - cam.x, s.z - cam.z) > 900) continue;
       if (world.season.bare > 0.5 || (world.season.amount > 0.3 && t.heightAt(s.x, s.z) > world.season.line - 250)) continue; // in the barn
-      const nrm = t.normalAt(s.x, s.z, 1.5);
+      s.out = true;
+      const nrm = t.normalAt(s.x, s.z, 1.5), o = this.cows[s.pose], k = n[s.pose]++;
       q.setFromUnitVectors(up, nrm).multiply(yaw.setFromAxisAngle(up, s.a));
       m.compose(new THREE.Vector3(s.x, t.heightAt(s.x, s.z) - 0.03, s.z), q, new THREE.Vector3(s.s, s.s, s.s));
-      this.cows!.setMatrixAt(n++, m);
+      o.setMatrixAt(k, m);
+      (o.geometry.attributes.aTint as THREE.InstancedBufferAttribute).setXYZ(k, ...s.coat);
     }
-    if (this.cows!.count !== n) world.shadows.touch();
-    this.cows!.count = n;
-    this.cows!.instanceMatrix.needsUpdate = true;
-    this.cast?.();
+    this.cows.forEach((o, i) => { o.count = n[i]; o.instanceMatrix.needsUpdate = o.geometry.attributes.aTint.needsUpdate = true; this.casts[i](); });
+    if (before !== n[0] + n[1] + n[2]) world.shadows.touch();
+  }
+
+  /** The six nearest cows on the pasture. */
+  grazing(x: number, z: number, reach: number) {
+    return this.spots.map((s, id) => ({ x: s.x, z: s.z, id, d: s.out ? Math.hypot(s.x - x, s.z - z) : Infinity })).filter((s) => s.d < reach).sort((a, b) => a.d - b.d).slice(0, 6);
   }
 
   update(dt: number, cam: THREE.Vector3) {
     this.time += dt;
     for (const s of this.socks) s.update(dt, this.time, cam);
     this.timer -= dt;
-    if (this.cows && this.timer <= 0) { this.timer = 1.7; this.herd(cam); }
+    if (this.cows.length && this.timer <= 0) { this.timer = 1.7; this.herd(cam); }
   }
 
   dispose() {
     for (const s of this.socks) s.dispose();
     this.mat.dispose();
-    if (this.cows) { this.cows.geometry.dispose(); (this.cows.material as THREE.Material).dispose(); this.cows.dispose(); }
+    for (const o of this.cows) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); o.dispose(); }
     shared.uPad.value.w = 0;
   }
 }
 
-/** One cow, head towards -z, about 1.45 m at the shoulder. */
-function cowGeometry() {
-  const legs = [[-0.21, -0.62], [0.21, -0.62], [-0.21, 0.62], [0.21, 0.62]] as const;
+/** One cow, head towards -z, about 1.45 m at the shoulder. pose 0: grazing, 1: looking up, 2: lying down. */
+function cowGeometry(pose: 0 | 1 | 2) {
+  const low = pose === 2 ? 0.62 : 0, legs = [[-0.21, -0.62], [0.21, -0.62], [-0.21, 0.62], [0.21, 0.62]] as const;
+  // neck, and the head from poll to muzzle
+  const poll: V3 = pose === 0 ? [0, 0.62, -1.5] : pose === 1 ? [0.05, 1.3, -1.3] : [-0.04, 1.36, -1.18], nose: V3 = pose === 0 ? [0.03, 0.14, -1.66] : pose === 1 ? [0.12, 1.08, -1.64] : [-0.16, 1.16, -1.5];
+  const ear = (s: number) => limb([poll[0] + s * 0.12, poll[1] + 0.06, poll[2]], [poll[0] + s * 0.27, poll[1] + 0.08, poll[2] + 0.04], 0.045, 0.03);
   const f = union(0.12,
-    ellipsoid([0, 1.02, -0.05], [0.35, 0.4, 0.95]), box([0, 1.1, 0.25], [0.27, 0.25, 0.62], 0.16), ellipsoid([0, 1.16, -0.75], [0.24, 0.34, 0.38]),
-    limb([0, 1.2, -0.85], [0, 1.02, -1.32], 0.2, 0.15), limb([0, 1.0, -1.34], [0, 0.72, -1.62], 0.14, 0.09),
-    limb([-0.12, 1.1, -1.36], [-0.27, 1.12, -1.32], 0.045, 0.03), limb([0.12, 1.1, -1.36], [0.27, 1.12, -1.32], 0.045, 0.03),
-    ball([0, 0.68, 0.52], 0.15), limb([0, 1.3, 0.88], [0.02, 0.62, 1.02], 0.035, 0.05));
-  const g = union(0.05, f, ...legs.map(([x, z]) => limb([x, 0.85, z], [x, 0.03, z - 0.02], 0.115, 0.055)));
-  return mesh(g, [-0.45, -0.04, -1.8], [0.45, 1.62, 1.16], 0.075, (x, y, z) => {
-    if (y < 0.1) return [0.06, 0.05, 0.05, 0.1];
-    if (z < -1.55 || (z > 0.3 && y < 0.62 && Math.abs(x) < 0.16)) return [0.75, 0.5, 0.42, 0.1];
-    const patch = noise3(x * 1.9 + 4, y * 2.2, z * 1.7 + 9);
-    return z < -1.2 || patch > 0.08 || y < 0.45 ? [0.86, 0.83, 0.78, 0.05] : [0.24, 0.11, 0.06, 0.08];
+    ellipsoid([0, 1.02, -0.05], [pose === 2 ? 0.42 : 0.35, 0.4, 0.95]), box([0, 1.1, 0.25], [0.27, 0.25, 0.62], 0.16), ellipsoid([0, 1.16, -0.75], [0.24, 0.34, 0.38]),
+    limb([0, 1.18, -0.85], poll, 0.2, 0.13), limb(poll, nose, 0.135, 0.085), ear(-1), ear(1),
+    ball([0, 0.68, 0.52], 0.15), limb([0, 1.3, 0.88], [0.02, pose === 2 ? 0.8 : 0.62, 1.02], 0.035, 0.05));
+  const g = pose === 2
+    ? union(0.06, f, limb([-0.24, 0.8, -0.72], [-0.3, 0.72, -1.12], 0.1, 0.06), limb([0.24, 0.8, -0.72], [0.34, 0.7, -0.98], 0.1, 0.06), limb([0.28, 0.82, 0.6], [0.5, 0.71, 0.16], 0.16, 0.07), limb([-0.28, 0.82, 0.6], [-0.42, 0.71, 0.3], 0.16, 0.07))
+    : union(0.05, f, ...legs.map(([x, z], i) => limb([x, 0.85, z], [x, 0.03, z - 0.02 + [0.1, -0.07, -0.06, 0.09][i] * (pose === 0 ? 1.4 : 0.6)], 0.115, 0.055)));
+  const o = mesh(g, [-0.6, -0.04 + low, -1.84], [0.6, 1.62, 1.16], 0.075, (x, y, z) => {
+    if (y < (low ? 0.66 : 0.1)) return [0.06, 0.05, 0.05, 0.1];
+    if (Math.hypot(x - nose[0], y - nose[1], z - nose[2]) < 0.13 || (z > 0.3 && z < 0.8 && y < 0.64 && Math.abs(x) < 0.16)) return [0.75, 0.5, 0.42, 0.1];
+    const patch = noise3(x * 1.9 + 4 + pose * 3.7, y * 2.2, z * 1.7 + 9 - pose * 5.1);
+    return z < -1.25 || patch > 0.08 || (y < 0.45 && !low) ? [0.86, 0.83, 0.78, 0.05] : [0.33, 0.165, 0.085, 0.08];
   });
+  o.translate(0, -low, 0);
+  return o;
 }

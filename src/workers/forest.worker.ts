@@ -10,6 +10,7 @@
 import { blobOf, download } from '../core/net';
 import { clamp, hash2, lerp, smoothstep } from '../core/math';
 import { fill } from '../world/sources';
+import { FLORA_SPECIES, FOREST_SPLIT } from './layout';
 import { HALF, LIDAR, SCALE, heights } from './lidar';
 import { unveil } from './veil';
 
@@ -55,17 +56,6 @@ export interface ForestReply {
   start: Uint32Array;
 }
 
-/** Chunks per side. */
-export const FOREST_SPLIT = 3;
-/** Order of species in the replies, per flora. */
-export const FLORA_SPECIES = {
-  alpine: ['spruce', 'larch', 'beech', 'maple', 'shrub'],
-  mixed: ['spruce', 'beech', 'maple', 'shrub'],
-  pine: ['pine', 'shrub'],
-  tropical: ['tropic', 'palm', 'shrub'],
-  shrub: ['shrub', 'pine'],
-} as const;
-
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 const N = 512;
 const MIX = 'https://wmts.geo.admin.ch/1.0.0/ch.bafu.landesforstinventar-waldmischungsgrad/default/current/3857/{z}/{x}/{y}.png';
@@ -110,8 +100,16 @@ async function picture(url: string, x: number, y: number, dz: number, size: numb
 function blur(a: Float32Array, n: number) {
   const t = new Float32Array(a.length);
   for (let p = 0; p < n; p++) {
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const o = y * N + x; t[o] = (a[x ? o - 1 : o] + 2 * a[o] + a[x < N - 1 ? o + 1 : o]) * 0.25; }
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const o = y * N + x; a[o] = (t[y ? o - N : o] + 2 * t[o] + t[y < N - 1 ? o + N : o]) * 0.25; }
+    for (let y = 0; y < N; y++) {
+      const from = y * N, to = from + N - 1;
+      let l = a[from], m = l;
+      for (let o = from; o < to; o++) { const r = a[o + 1]; t[o] = (l + 2 * m + r) * 0.25; l = m; m = r; }
+      t[to] = (l + 3 * m) * 0.25;
+    }
+    for (let y = 0; y < N; y++) {
+      const up = y ? -N : 0, down = y < N - 1 ? N : 0;
+      for (let o = y * N, to = o + N; o < to; o++) a[o] = (t[o + up] + 2 * t[o] + t[o + down]) * 0.25;
+    }
   }
 }
 
@@ -229,11 +227,11 @@ async function plant(m: ForestRequest): Promise<ForestReply> {
       return true;
     });
   }
-  if (!m.lidar && m.roads.length) {
-    // nothing grows on the roads
+  if (m.roads.length) {
+    // nothing grows on the roads; where trees were measured, only trunks that would stand in the way are left out
     const g = new OffscreenCanvas(N, N).getContext('2d', { willReadFrequently: true })!, R = m.roads;
     g.lineCap = 'round';
-    for (let k = 0; k < R.length; k += 5) { g.lineWidth = (2 * (R[k + 4] + (dryLand(m) ? 0.8 : 2))) / mpp; g.beginPath(); g.moveTo(R[k] / mpp, R[k + 1] / mpp); g.lineTo(R[k + 2] / mpp, R[k + 3] / mpp); g.stroke(); }
+    for (let k = 0; k < R.length; k += 5) { g.lineWidth = (2 * (R[k + 4] + (laser ? 0.4 : dryLand(m) ? 0.8 : 2))) / mpp; g.beginPath(); g.moveTo(R[k] / mpp, R[k + 1] / mpp); g.lineTo(R[k + 2] / mpp, R[k + 3] / mpp); g.stroke(); }
     const on = g.getImageData(0, 0, N, N).data;
     trees = trees.filter((t) => on[(t.y * N + t.x) * 4 + 3] < 128);
   }

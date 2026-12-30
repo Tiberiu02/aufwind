@@ -178,13 +178,15 @@ export class Falls {
     }
   }
 
+  /** Foot of the one last heard best. */
+  readonly loudest = { x: 0, z: 0 };
   /** How loud the falls are at a point, 0..1. */
   roar(x: number, y: number, z: number) {
     let v = 0;
     for (const f of this.feet.values()) for (let i = 0; i < f.length; i += 4) {
       // sound comes from the whole height of the fall
       const dy = Math.max(0, f[i + 1] - y, y - f[i + 1] - f[i + 3]), d = Math.hypot(f[i] - x, dy, f[i + 2] - z), reach = 60 + f[i + 3] * 1.4;
-      v = Math.max(v, 1 - d / reach);
+      if (1 - d / reach > v) { v = 1 - d / reach; this.loudest.x = f[i]; this.loudest.z = f[i + 2]; }
     }
     return v;
   }

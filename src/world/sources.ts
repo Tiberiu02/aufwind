@@ -86,7 +86,7 @@ export const VECTOR = {
 };
 let tiles: Promise<string> | null = null;
 /** Where the map tiles are at the moment: the address changes with every new edition of the map. */
-export const vectorUrl = (): Promise<string> => (tiles ??= download(VECTOR.tilejson, (r) => r.json() as Promise<{ tiles: string[] }>, undefined, 5).then((j) => {
+export const vectorUrl = (): Promise<string> => (tiles ??= download(VECTOR.tilejson, (r) => r.json() as Promise<{ tiles: string[] }>, undefined, 5, true).then((j) => {
   if (!j?.tiles?.[0]) throw new Error('no map');
   return j.tiles[0];
 }).catch((e) => { tiles = null; throw e; }));

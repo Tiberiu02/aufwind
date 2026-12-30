@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { clamp, smoothstep } from '../core/math';
 import type { Terrain } from '../world/terrain';
+import { painted } from './paint';
 import { shared } from './shared';
 
 const flat = (v: number[]) => {
@@ -29,10 +30,9 @@ let asked = false;
 export function makeWaves(anisotropy: number) {
   if (asked) return;
   asked = true;
-  const w = new Worker(new URL('../workers/material.worker.ts', import.meta.url), { type: 'module' }), N = 256;
-  w.onmessage = (e: MessageEvent<Uint8Array<ArrayBuffer>>) => {
-    w.terminate();
-    const t = new THREE.DataTexture(e.data, N, N);
+  const N = 256;
+  void painted({ waves: N }).then((d) => {
+    const t = new THREE.DataTexture(d, N, N);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.minFilter = THREE.LinearMipmapLinearFilter;
     t.magFilter = THREE.LinearFilter;
@@ -40,8 +40,7 @@ export function makeWaves(anisotropy: number) {
     t.anisotropy = Math.min(8, anisotropy);
     t.needsUpdate = true;
     water.uWaves.value = t;
-  };
-  w.postMessage({ waves: N });
+  });
 }
 
 const lin = (v: number) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
