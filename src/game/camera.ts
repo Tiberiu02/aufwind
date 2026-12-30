@@ -98,6 +98,11 @@ export class Room {
     return true;
   }
 
+  /** How far it has given way, 0..1. */
+  get given() {
+    return clamp01(this.out.at);
+  }
+
   /** How far it has to give way, 0..1. */
   need(c: THREE.Vector3, yaw: number, el: number, dist: number) {
     if (this.free(c, yaw, el, dist, 0)) return 0;
@@ -128,7 +133,7 @@ export class Room {
       out.rate = this.goal > out.at ? 4.5 : 1.6;
       out.to(this.goal, dt);
     }
-    this.spot(cam, c, yaw, el, dist, clamp01(out.at));
+    this.spot(cam, c, yaw, el, dist, this.given);
     cam.y = Math.max(cam.y, this.heightAt(cam.x, cam.z) + 0.6);
   }
 }
@@ -259,6 +264,9 @@ export class CameraRig {
           this.round = way(1) <= way(-1) + 0.1 ? 1 : -1;
         }
         this.room.place(cam.position, target, yaw, el, dist, this.subject.soon(0.9, this.v), Math.max(dt, flow), fresh);
+        // Above a steep slope the pilot stands lower in the picture, so that the horizon stays in it.
+        const e = this.room.given;
+        target.y += 9 * e * (1 - e);
         cam.lookAt(target);
         if (!this.calm) cam.rotateZ(-tilt.at * 0.12 * Math.cos(side.at));
       }
