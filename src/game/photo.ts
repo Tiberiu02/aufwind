@@ -59,7 +59,7 @@ export class PhotoMode {
       this.panel = h('div', { class: 'panel' },
         slider('Zoom', 8, 95, 1, Math.round(103 - this.fov), (v) => `${Math.round(18 / Math.tan(((103 - v) * DEG) / 2))} mm`, (v) => (this.want.fov = 103 - v)),
         slider('Tilt', -45, 45, 1, 0, (v) => `${v}°`, (v) => (this.roll = v * DEG)),
-        slider('Brightness', 0.5, 1.8, 0.02, 1, (v) => `${Math.round(v * 100)} %`, (v) => (stage.sky.gain = v)),
+        slider('Brightness', 0.5, 1.8, 0.02, 1, (v) => `${Math.round(v * 100)}%`, (v) => (stage.sky.gain = v)),
         slider('Time of day', ...hours(world.site.launch.lat, world.cond.dayOfYear), 0.1, this.time0, clock, (v) => { clearTimeout(timer); timer = window.setTimeout(() => world.relight(v), 40); }),
         h('div', { class: 'acts' }, h('button', { class: 'go', onclick: () => void this.save() }, 'Save picture'), h('button', { class: 'plain', onclick: () => this.root.classList.add('bare') }, 'Hide controls'), h('button', { class: 'plain', onclick: () => this.leave() }, 'Back to the flight')),
         this.status),

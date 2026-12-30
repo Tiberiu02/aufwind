@@ -278,7 +278,7 @@ export class Replay {
       return e;
     };
     this.root = h('div', { class: 'replay' }, h('div', { class: 'panel' }, this.play, this.bar, this.clock,
-      pick<number>('Speed', [[0.25, 'Slow motion'], [1, 'Normal speed'], [2, '2 × faster'], [4, '4 × faster'], [8, '8 × faster']], 1, (v) => { this.speed = v; this.film.cut(); }),
+      pick<number>('Speed', [[0.25, 'Slow motion'], [1, 'Normal speed'], [2, '2× faster'], [4, '4× faster'], [8, '8× faster']], 1, (v) => { this.speed = v; this.film.cut(); }),
       pick<ReplayView>('Camera', [['film', 'Film cameras'], ['chase', 'Follow'], ['pilot', 'Pilot'], ['orbit', 'Orbit']], 'film', (v) => { this.view = v; this.film.cut(); hooks.view(v); }),
       h('button', { class: 'plain', onclick: () => hooks.photo() }, 'Take a photo'), h('button', { class: 'go', onclick: () => hooks.done() }, 'Done')));
     parent.append(this.root);
