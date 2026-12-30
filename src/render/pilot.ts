@@ -143,7 +143,7 @@ export interface Footing {
 
 /** How one runs at a speed: strides a second, and the share of a stride that a foot is on the ground. */
 export function gait(speed: number) {
-  const rate = 0.75 + (0.9 * speed) / (speed + 2.2);
+  const rate = 0.75 + (1.15 * speed) / (speed + 2.2);
   return { rate, down: Math.min(0.62, (0.9 * rate) / Math.max(speed, 0.01)) };
 }
 
@@ -416,7 +416,7 @@ export class PilotView {
           if (F.step < 0) { F.from.copy(F.at); F.begun = step; }
           F.step = step;
           home.addScaledVector(f, (speed * (1 - F.step) * (1 - down)) / rate + reach / 2 + 0.25 * clamp(F.rise, -0.7, 0)); // downhill the foot lands closer
-          lift = 0.05 + 0.03 * Math.min(6, speed);
+          lift = 0.06 + 0.035 * Math.min(6, speed);
         }
       } else {
         // come to rest side by side, one foot after the other
@@ -427,7 +427,7 @@ export class PilotView {
       if (F.step >= 1) { F.at.copy(home); F.step = -1; this.steps++; }
       const way = clamp01((F.step - F.begun) / (1 - F.begun));
       if (F.step >= 0) F.at.lerpVectors(F.from, home, smoothstep(0, 1, way));
-      if (!hang) F.at.y = Math.max(on.ground(F.at.x, F.at.z), sole - below) + (F.step < 0 ? 0 : lift * Math.sin(Math.PI * Math.pow(way, 0.8)));
+      if (!hang) F.at.y = Math.max(on.ground(F.at.x, F.at.z), sole - below) + (F.step < 0 ? 0 : lift * Math.sin(Math.PI * Math.pow(way, 0.8)) ** 2);
       home.subVectors(F.at, c);
       if (!hang) F.speed.subVectors(home, F.off).divideScalar(Math.max(dt, 1e-3)).clampLength(0, this.fresh ? 0 : 9);
       F.off.copy(home);
