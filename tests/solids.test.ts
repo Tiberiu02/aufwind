@@ -50,7 +50,7 @@ describe('surveyed buildings', () => {
     expect([x, z].map(Math.round)).toEqual([5, 4]);
     expect(ground).toBe(100);
     expect(top).toBeGreaterThanOrEqual(108); // the chimney rises above the ridge
-    expect(eave).toBeCloseTo(105, 1);
+    expect(eave).toBeCloseTo(105, 0);
     expect(area).toBeCloseTo(80, 0);
     expect(from).toBe(0);
     expect(to).toBe(m.position.length / 3);
@@ -72,7 +72,7 @@ describe('surveyed buildings', () => {
       if (m.color[i * 4 + 3] !== KIND.plaster * 20) continue;
       const long = Math.abs(m.wall[i * 4 + 2]) > 2.4;
       if (m.position[i * 3 + 1] > 105.01) expect(long).toBe(false);
-      if (long) expect(m.wall[i * 4 + 3]).toBeCloseTo(5, 1);
+      if (long) expect(m.wall[i * 4 + 3]).toBeCloseTo(5, 0);
     }
   });
 

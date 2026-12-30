@@ -1,24 +1,26 @@
 /** Pictures of foliage: painted by a worker the first time, then kept for every place that needs them and for the next visit. */
 import * as THREE from 'three';
+import { cores } from '../../core/device';
 import { kept } from '../../core/kept';
 import address from '../../workers/leaves.worker?worker&url';
 import { LEAF_SIZE, type Level, type Species } from './leaves';
 
 type Bytes = Uint8Array<ArrayBuffer>;
-const known = new Map<string, Promise<Level[]>>(), waiting = new Map<string, (d: Bytes) => void>();
-let worker: Worker | null = null;
+const known = new Map<string, Promise<Level[]>>(), waiting = new Map<string, (d: Bytes) => void>(), painters: Worker[] = [];
+let turn = 0;
 
 function paint(sp: Species, bare: boolean) {
-  if (!worker) {
-    worker = new Worker(address, { type: 'module' });
-    worker.onmessage = (e: MessageEvent<{ sp: Species; bare: boolean; all: Bytes }>) => {
-      const k = `${e.data.sp}/${e.data.bare}`;
-      waiting.get(k)?.(e.data.all);
-      waiting.delete(k);
-      if (!waiting.size) { worker!.terminate(); worker = null; }
+  const k = turn++ % (cores >= 6 ? 2 : 1);
+  if (!painters[k]) {
+    const w = (painters[k] = new Worker(address, { type: 'module' }));
+    w.onmessage = (e: MessageEvent<{ sp: Species; bare: boolean; all: Bytes }>) => {
+      const key = `${e.data.sp}/${e.data.bare}`;
+      waiting.get(key)?.(e.data.all);
+      waiting.delete(key);
+      if (!waiting.size) { for (const p of painters) p?.terminate(); painters.length = 0; }
     };
   }
-  worker.postMessage({ sp, bare });
+  painters[k].postMessage({ sp, bare });
   return new Promise<Bytes>((r) => waiting.set(`${sp}/${bare}`, r));
 }
 

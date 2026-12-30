@@ -7,6 +7,7 @@ import { blobOf, download } from '../core/net';
 import { fill } from '../world/sources';
 import { EXT, LEVEL, paintMap, shapes, type Shapes } from './mapPaint';
 import { vegetation } from './lidar';
+import { unveil } from './veil';
 import type { FromWorker, GridRequest, InitMsg, NodeRequest, ToWorker } from './protocol';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -93,12 +94,19 @@ async function demLevel(z: number, x: number, y: number): Promise<number> {
 /**
  * A window of elevation pixels that may span several tiles. `x0`, `y0` are global pixel
  * coordinates at level z; missing tiles are filled by clamping.
+ * @param core first and last pixel that have to be exact, x, y, x, y. What lies in other tiles is only taken
+ * from them if they are there already: a tile weighs as much as ten photos.
  */
-async function window(z: number, x0: number, y0: number, w: number, h: number): Promise<Float32Array> {
+async function window(z: number, x0: number, y0: number, w: number, h: number, core?: [number, number, number, number]): Promise<Float32Array> {
   const out = new Float32Array(w * h);
   const tx0 = Math.floor(x0 / DEM), ty0 = Math.floor(y0 / DEM), tx1 = Math.floor((x0 + w - 1) / DEM), ty1 = Math.floor((y0 + h - 1) / DEM);
-  const jobs: Promise<Dem>[] = [];
-  for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) jobs.push(dem(z, tx, ty).catch(() => null));
+  const jobs: Promise<Dem>[] = [], A = core?.map((v, i) => (Math.floor(v / DEM) + +(i > 1)) * DEM - +(i > 1)); // first and last pixel of the tiles that are needed
+  let spared = false;
+  for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+    const spare = !!A && (tx * DEM < A[0] || ty * DEM < A[1] || tx * DEM > A[2] || ty * DEM > A[3]) && !demCache.has(`${z}/${tx}/${ty}`);
+    spared ||= spare;
+    jobs.push(spare ? Promise.resolve(null) : dem(z, tx, ty).catch(() => null));
+  }
   const tiles = await Promise.all(jobs);
   const nx = tx1 - tx0 + 1;
   let holes = false;
@@ -111,8 +119,30 @@ async function window(z: number, x0: number, y0: number, w: number, h: number): 
       else { out[j * w + i] = NaN; holes = true; }
     }
   }
-  if (holes) patch(out, w, h);
+  if (spared && holes) await extend(out, z, x0, y0, w, h, A!);
+  else if (holes) patch(out, w, h);
   return out;
+}
+
+/**
+ * Goes on beyond the tiles that are there, `A`, with the shape of the ground in the coarser tile that
+ * every piece needs anyway, or as if turned about the edge.
+ */
+async function extend(a: Float32Array, z: number, x0: number, y0: number, w: number, h: number, A: number[]) {
+  const k = DEM * 4, lx = Math.floor(A[0] / k), ly = Math.floor(A[1] / k), L = await demCache.get(`${z - 2}/${lx}/${ly}`)?.catch(() => null);
+  const low = (x: number, y: number) => {
+    if (!L || x < lx * k || y < ly * k || x >= (lx + 1) * k || y >= (ly + 1) * k) return NaN;
+    const u = Math.min(DEM - 1.001, Math.max(0, (x + 0.5) / 4 - 0.5 - lx * DEM)), v = Math.min(DEM - 1.001, Math.max(0, (y + 0.5) / 4 - 0.5 - ly * DEM)), i = u | 0, j = v | 0, f = u - i, g = v - j, o = j * DEM + i;
+    return (L[o] * (1 - f) + L[o + 1] * f) * (1 - g) + (L[o + DEM] * (1 - f) + L[o + DEM + 1] * f) * g;
+  };
+  const at = (x: number, y: number) => a[Math.min(h - 1, Math.max(0, y - y0)) * w + Math.min(w - 1, Math.max(0, x - x0))];
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const o = j * w + i;
+    if (a[o] === a[o]) continue;
+    const x = x0 + i, y = y0 + j, ex = Math.min(A[2], Math.max(A[0], x)), ey = Math.min(A[3], Math.max(A[1], y)), e = at(ex, ey), c = low(x, y) - low(ex, ey);
+    a[o] = c === c ? e + c : 2 * e - at(2 * ex - x, 2 * ey - y);
+  }
+  patch(a, w, h);
 }
 
 function patch(a: Float32Array, w: number, h: number) {
@@ -132,8 +162,8 @@ function patch(a: Float32Array, w: number, h: number) {
 
 // ------------------------------------------------------------------ node geometry
 
-/** Heights at the corners of an N x N grid over the node, with `pad` more on every side. */
-async function sample(m: NodeRequest, N: number, pad: number) {
+/** Heights at the corners of an N x N grid over the node, with `pad` more on every side, which may be `rough`. */
+async function sample(m: NodeRequest, N: number, pad: number, rough = false) {
   // Level at which one elevation pixel is one cell: 512 px tiles, N cells per node.
   const shift = Math.log2(DEM / N);
   const want = m.z - shift;
@@ -143,11 +173,12 @@ async function sample(m: NodeRequest, N: number, pad: number) {
   const M = N + 1 + 2 * pad;
   const H = new Float32Array(M * M);
   const gx = m.x * N * step, gy = m.y * N * step; // global pixel position of the node corner
+  const core: [number, number, number, number] | undefined = rough ? [Math.floor(gx), Math.floor(gy), Math.ceil(gx + N * step) - 1, Math.ceil(gy + N * step) - 1] : undefined;
 
   if (step >= 1) {
     // Vertices sit on pixel corners: average the four pixels around each.
     const W = M + 1;
-    const p = await window(l, gx - pad - 1, gy - pad - 1, W, W);
+    const p = await window(l, gx - pad - 1, gy - pad - 1, W, W, core);
     for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) {
       const k = j * W + i;
       H[j * M + i] = (p[k] + p[k + 1] + p[k + W] + p[k + W + 1]) * 0.25;
@@ -156,7 +187,7 @@ async function sample(m: NodeRequest, N: number, pad: number) {
     // Finer than the data: cubic interpolation keeps slopes smooth.
     const x0 = Math.floor(gx - pad * step - 0.5) - 1, y0 = Math.floor(gy - pad * step - 0.5) - 1;
     const W = Math.ceil((N + 2 * pad) * step) + 5;
-    const p = await window(l, x0, y0, W, W);
+    const p = await window(l, x0, y0, W, W, core);
     const tmp = new Float32Array(W * M);
     const wx = new Float32Array(4);
     for (let i = 0; i < M; i++) {
@@ -180,7 +211,7 @@ async function sample(m: NodeRequest, N: number, pad: number) {
 
 /** Relief picture: slopes for the light, cavities for the shade in gullies, both from the full elevation data. */
 async function buildRelief(m: NodeRequest) {
-  const N = cfg.relief, pad = 12, { H, M } = await sample(m, N, pad), out = new Uint8Array(N * N * 4), cell = m.size / N;
+  const N = cfg.relief, pad = 12, { H, M } = await sample(m, N, pad, true), out = new Uint8Array(N * N * 4), cell = m.size / N;
   // running sums give the mean height around every point
   const S = new Float64Array((M + 1) * (M + 1));
   for (let j = 0; j < M; j++) { let r = 0; for (let i = 0; i < M; i++) { r += H[j * M + i]; S[(j + 1) * (M + 1) + i + 1] = S[j * (M + 1) + i + 1] + r; } }
@@ -202,12 +233,11 @@ async function buildRelief(m: NodeRequest) {
 }
 
 async function buildHeights(m: NodeRequest) {
-  const N = cfg.cells, { H, M, step } = await sample(m, N, 1); // one extra ring for normals
+  const N = cfg.cells, { H, M, step } = await sample(m, N, 1); // one more all around tells what is level
 
   const V = N + 1;
   const heights = new Float32Array(V * V);
-  const surface = new Int8Array(V * V * 4);
-  const cell = m.size / N;
+  const surface = new Int8Array(V * V * 2);
   const eps = 0.004 + 0.02 * Math.max(0, 1 - step);
   let min = Infinity, max = -Infinity;
   for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
@@ -217,14 +247,10 @@ async function buildHeights(m: NodeRequest) {
     if (h < min) min = h;
     if (h > max) max = h;
     const l0 = H[k - 1], r0 = H[k + 1], u0 = H[k - M], d0 = H[k + M];
-    const nx = (l0 - r0) / (2 * cell), nz = (u0 - d0) / (2 * cell);
-    const q = 127 / Math.sqrt(nx * nx + 1 + nz * nz);
-    surface[o * 4] = Math.round(nx * q);
-    surface[o * 4 + 1] = Math.round(nz * q);
     // Lakes and the sea are perfectly level in the elevation data; land almost never is.
     const flat = Math.abs(l0 - h) < eps && Math.abs(r0 - h) < eps && Math.abs(u0 - h) < eps && Math.abs(d0 - h) < eps;
-    surface[o * 4 + 2] = flat || h < -0.4 ? 127 : 0;
-    surface[o * 4 + 3] = h < 0.35 ? 127 : 0; // the sea; none of the sites has land this low
+    surface[o * 2] = flat || h < -0.4 ? 127 : 0;
+    surface[o * 2 + 1] = h < 0.35 ? 127 : 0; // the sea; none of the sites has land this low
   }
   return { heights, surface, min, max };
 }
@@ -271,6 +297,7 @@ async function buildImage(m: NodeRequest, signal: AbortSignal, again = 0): Promi
   }
   if (!any) return { canvas: null, colors: null };
   if (cfg.paint) await paintMap(g, m.z, m.x, m.y, IMG, m.size);
+  if (cfg.veil) unveil(g, IMG, cfg.veil);
   if (!thumb) {
     thumb = new OffscreenCanvas(64, 64).getContext('2d', { willReadFrequently: true })!;
     thumb.imageSmoothingQuality = 'medium';
@@ -280,6 +307,14 @@ async function buildImage(m: NodeRequest, signal: AbortSignal, again = 0): Promi
   for (const b of used) b.close(); // everything is drawn now
   if (again < 3 && heightsInstead(colors)) return buildImage(m, signal, again + 1);
   return { canvas: cv, colors };
+}
+
+let dot: OffscreenCanvasRenderingContext2D | null = null;
+/** Nothing but white? */
+function white(b: ImageBitmap) {
+  dot ??= new OffscreenCanvas(2, 2).getContext('2d', { willReadFrequently: true })!;
+  dot.drawImage(b, 0, 0, 2, 2);
+  return dot.getImageData(0, 0, 2, 2).data.every((v) => v > 250);
 }
 
 /** Draws a map tile; if it does not exist, the matching part of the closest coarser one. */
@@ -304,6 +339,7 @@ async function drawTile(g: OffscreenCanvasRenderingContext2D, z: number, x: numb
     const decode = (b: Blob) => createImageBitmap(b, { colorSpaceConversion: 'none' }).catch(() => null), bmp = await decode(blob);
     if (!bmp) continue;
     used.push(bmp);
+    if (up < 5 && blob.size < 2600 && white(bmp)) continue; // beyond the border of the country; coarser pictures often go on there
     const W = bmp.width, s = W / f, sx = (x % f) * s, sy = (y % f) * s;
     if (!near.size) g.drawImage(bmp, sx, sy, s, s, dx, dy, ds, ds);
     else {
@@ -420,7 +456,7 @@ function clutter(px: Uint8ClampedArray, lum: Float32Array, obj: Uint8Array, geo:
   }
 }
 
-const GROUND = 128;
+const GROUND = 128, MEADOW = [112, 114, 80];
 let photoSmall: OffscreenCanvasRenderingContext2D | null = null;
 
 /**
@@ -472,13 +508,13 @@ function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, c
   }
   // ---- colour of the open ground, holes filled from further and further around
   // What little ground shows between trees often lies in their shade, and says nothing about its colour.
-  let trees = 0;
-  for (let o = 0; o < N2; o++) trees += obj[o];
-  const shade = !cfg.paint && fine && trees > N2 * 0.25;
+  const guess = !cfg.paint, one = new Float32Array(N2).fill(1), grove = guess && fine ? average(Float32Array.from(obj), one, n, Math.round(40 / mpp)).out : null;
   let W = n, c = new Float32Array(N2 * 4);
   // A satellite's pixels are too wide for single trees: there the picture itself is the ground, and nothing is guessed that the next tile would guess differently.
   if (cfg.paint) for (let o = 0; o < N2; o++) obj[o] = cov && fine && cov.b[o * 4] > 60 ? 1 : 0;
-  for (let o = 0; o < N2; o++) { const w = obj[o] ? 0.0005 : cov && cov.a[o * 4] > 60 ? 0.0002 : shade && lum[o] < 58 ? 0.01 : 1; for (let k = 0; k < 3; k++) c[o * 4 + k] = px[o * 4 + k] * w; c[o * 4 + 3] = w; }
+  // From far away woods, water and blue shade are left out by their colour.
+  const other = (o: number) => geo[o * 4 + 3] > 20 || (px[o * 4 + 2] > px[o * 4] * 1.15 && px[o * 4 + 2] > px[o * 4 + 1] * 0.92);
+  for (let o = 0; o < N2; o++) { const w = obj[o] ? 0.0005 : cov && cov.a[o * 4] > 60 ? 0.0002 : grove ? (lum[o] < 58 ? 1 - 0.99 * Math.min(1, Math.max(0, grove[o] * 5 - 0.75)) : 1) : guess && other(o) ? 0.01 : 1; for (let k = 0; k < 3; k++) c[o * 4 + k] = px[o * 4 + k] * w; c[o * 4 + 3] = w; }
   const pyr: { c: Float32Array; n: number }[] = [];
   while (W > 1) {
     const h = W >> 1, d = new Float32Array(h * h * 4);
@@ -486,16 +522,18 @@ function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, c
     c = d; W = h;
     pyr.push({ c, n: h });
   }
-  // with hardly any open ground in sight, the colour of an ordinary meadow has its say
-  if (shade) { const top = pyr[pyr.length - 1].c, w = N2 * 0.05; [112, 114, 80].forEach((v, k) => { top[k] += v * w; }); top[3] += w; }
+  // Without open ground within some 25 m it is an ordinary meadow. Looking further would lead every piece
+  // to another colour, and a straight line would show where two of them meet in a wood.
+  const far = guess ? Math.max(0, pyr.findIndex((p) => m.size / p.n > 18)) : pyr.length - 1;
   let up: Float32Array | null = null;
-  for (let l = pyr.length - 1; l >= 0; l--) {
+  for (let l = far; l >= 0; l--) {
     const { c: q, n: h } = pyr[l], r = new Float32Array(h * h * 3), full = (n / h) ** 2;
     for (let y = 0; y < h; y++) for (let x = 0; x < h; x++) {
       const o = y * h + x, w = q[o * 4 + 3], t = Math.min(1, (w / full) * 3);
       for (let k = 0; k < 3; k++) {
         let below = q[o * 4 + k] / w;
-        if (up) {
+        if (!up && guess) below = MEADOW[k];
+        else if (up) {
           // bilinear from the coarser level
           const H2 = h >> 1, u = Math.max(0, Math.min(H2 - 1.001, (x - 0.5) / 2)), v = Math.max(0, Math.min(H2 - 1.001, (y - 0.5) / 2)), i = u | 0, j = v | 0, fu = u - i, fv = v - j, a = (j * H2 + i) * 3 + k, i1 = Math.min(H2 - 1, i + 1) - i, j1 = (Math.min(H2 - 1, j + 1) - j) * H2;
           below = (up[a] * (1 - fu) + up[a + i1 * 3] * fu) * (1 - fv) + (up[a + j1 * 3] * (1 - fu) + up[a + (i1 + j1) * 3] * fu) * fv;

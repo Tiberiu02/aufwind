@@ -181,15 +181,16 @@ function palm(): TreeModel {
 
 /** `detail` 0.5..1 scales the number of cards for slower devices. */
 export function treeModel(sp: Species, detail = 1): TreeModel {
-  const n = (x: number) => Math.max(3, Math.round(x * detail));
+  // fewer branches are a little larger, so that no light falls through the crown
+  const n = (x: number) => Math.max(3, Math.round(x * detail)), k = detail ** -0.5, c = detail ** -0.25;
   switch (sp) {
-    case 'spruce': return conifer({ width: 0.165, base: 0.04, levels: n(27), arms: 10, droop: 0.4, lift: 0.7, card: 0.82, core: 0.3, power: 0.92, hang: 1, seed: 5 });
-    case 'larch': return conifer({ width: 0.17, base: 0.1, levels: n(21), arms: 8, droop: 0.28, lift: 0.75, card: 0.78, core: 0.16, power: 0.82, hang: 0.7, seed: 8 });
-    case 'pine': return crown({ width: 0.24, base: 0.42, lumps: n(13), cards: n(15), card: 0.075, trunk: 0.018, flat: 0.75, seed: 21, core: 0.5, bare: true });
-    case 'beech': return crown({ width: 0.34, base: 0.1, lumps: n(20), cards: n(23), card: 0.072, trunk: 0.022, flat: 0.95, seed: 3, core: 0.6 });
-    case 'maple': return crown({ width: 0.3, base: 0.14, lumps: n(17), cards: n(23), card: 0.075, trunk: 0.021, flat: 0.9, seed: 14, core: 0.6 });
-    case 'tropic': return crown({ width: 0.42, base: 0.26, lumps: n(17), cards: n(22), card: 0.082, trunk: 0.024, flat: 0.55, seed: 33, core: 0.58 });
-    case 'shrub': return crown({ width: 0.72, base: 0, lumps: n(8), cards: n(16), card: 0.2, trunk: 0, flat: 0.5, seed: 44, core: 0.6 });
+    case 'spruce': return conifer({ width: 0.165, base: 0.04, levels: n(27), arms: 10, droop: 0.4, lift: 0.7, card: 0.82 * k, core: 0.3, power: 0.92, hang: 1, seed: 5 });
+    case 'larch': return conifer({ width: 0.17, base: 0.1, levels: n(21), arms: 8, droop: 0.28, lift: 0.75, card: 0.78 * k, core: 0.16, power: 0.82, hang: 0.7, seed: 8 });
+    case 'pine': return crown({ width: 0.24, base: 0.42, lumps: n(13), cards: n(15), card: 0.075 * c, trunk: 0.018, flat: 0.75, seed: 21, core: 0.5, bare: true });
+    case 'beech': return crown({ width: 0.34, base: 0.1, lumps: n(20), cards: n(23), card: 0.072 * c, trunk: 0.022, flat: 0.95, seed: 3, core: 0.6 });
+    case 'maple': return crown({ width: 0.3, base: 0.14, lumps: n(17), cards: n(23), card: 0.075 * c, trunk: 0.021, flat: 0.9, seed: 14, core: 0.6 });
+    case 'tropic': return crown({ width: 0.42, base: 0.26, lumps: n(17), cards: n(22), card: 0.082 * c, trunk: 0.024, flat: 0.55, seed: 33, core: 0.58 });
+    case 'shrub': return crown({ width: 0.72, base: 0, lumps: n(8), cards: n(16), card: 0.2 * c, trunk: 0, flat: 0.5, seed: 44, core: 0.6 });
     default: return palm();
   }
 }

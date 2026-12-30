@@ -20,9 +20,10 @@ uniform float uLie;  // 1 when it is down on the ground
 uniform vec3 uDrape[9]; // how far the ground is above its plane, from the left to the right tip, at the leading edge, half way and at the trailing edge
 
 float inflAt(float s) {
-  float f = clamp((s * 0.5 + 0.5) * float(${STRIPS}) - 0.5, 0.0, float(${STRIPS - 1}));
-  int i = int(floor(f));
-  return mix(uInfl[i], uInfl[min(i + 1, ${STRIPS - 1})], fract(f));
+  // a smooth curve through the strips: cloth folds in bends, not in corners
+  float f = clamp((s * 0.5 + 0.5) * float(${STRIPS}), 0.0, float(${STRIPS}) - 1e-3), t = fract(f);
+  int i = int(f);
+  return uInfl[max(i - 1, 0)] * 0.5 * (1.0 - t) * (1.0 - t) + uInfl[i] * (0.5 + t - t * t) + uInfl[min(i + 1, ${STRIPS - 1})] * 0.5 * t * t;
 }
 float chordAt(float s) { return uGeo.w * sqrt(max(0.004, 1.0 - pow(0.955 * abs(s), 2.5))); }
 
@@ -31,8 +32,10 @@ vec3 canopy(float s, float c, float side, float bulge) {
   vec3 n0 = vec3(sin(phi), cos(phi), 0.0);
   float ch = chordAt(s);
   float yt = 0.86 * (0.2969 * sqrt(c) - 0.1260 * c - 0.3516 * c * c + 0.2843 * c * c * c - 0.1036 * c * c * c * c);
+  float a = abs(s), tip = max(0.0, a - 0.95) * 20.0;
+  yt *= sqrt(max(0.0, 1.0 - tip * tip)); // the last cell is sewn shut
   vec2 f = vec2(c, 0.12 * c * (1.0 - c) * (1.0 - 0.55 * c) + side * yt * (side > 0.0 ? 1.0 : 0.62));
-  float b = s < 0.0 ? uCtl.x : uCtl.y, a = abs(s);
+  float b = s < 0.0 ? uCtl.x : uCtl.y;
   float w = smoothstep(0.02, 0.32, a) * (1.0 - 0.3 * smoothstep(0.86, 1.0, a));
   float te = smoothstep(0.55, 1.0, c);
   f.y -= b * w * te * te * 0.27;
@@ -45,8 +48,9 @@ vec3 canopy(float s, float c, float side, float bulge) {
   vec3 p = n0 * (uGeo.x + q.y * ci - q.x * si) + vec3(0.0, uGeo.y, q.x * ci + q.y * si + 0.42 * s * s);
   float d = 1.0 - infl;
   if (d > 0.001) {
-    p -= n0 * d * ch * (0.62 - 0.25 * c);
-    p.z += d * ch * 0.4;
+    // no air inside: the nose tucks under and back, the cloth hangs in folds
+    p -= n0 * d * ch * (0.62 - 0.25 * c + 0.07 * sin(s * 43.0 + 4.0 * sin(c * 3.0 + s * 11.0) + uLife.x * 1.3) + 0.04 * sin(c * 11.0 - s * 29.0));
+    p.z += d * ch * (0.3 + 0.55 * (1.0 - c) * (1.0 - c));
     p.x -= sign(s) * d * a * 0.9;
     p += d * 0.13 * vec3(sin(uLife.x * 19.0 + s * 23.0 + c * 5.0), cos(uLife.x * 23.0 + s * 17.0 + c * 3.0), sin(uLife.x * 17.0 + c * 9.0 + s * 11.0));
   }
@@ -54,7 +58,8 @@ vec3 canopy(float s, float c, float side, float bulge) {
     // Laid out for take-off: on its back in a horseshoe, trailing edge towards the pilot, the openings at the far edge
     // a little raised. -z is up here.
     float fold = sin(s * 31.0 + 3.0 * sin(c * 4.0 + s * 9.0)) * sin(c * 7.0 + s * 13.0), wave = 0.5 + 0.5 * sin(s * 9.4 + 1.3), lip = exp(-c * c * 60.0);
-    float up = side < 0.0 ? 0.055 + 0.03 * fold + 0.045 * wave * (1.0 - c) + lip * (0.05 + 0.11 * wave) : 0.015 + lip * 0.03 * wave;
+    float up = 0.055 + 0.03 * fold + 0.045 * wave * (1.0 - c) + lip * (0.05 + 0.11 * wave);
+    if (side > 0.0) up = mix(0.015, up, exp(-c * c * 1200.0)); // the cloth below comes up round the nose
     up += 0.02 * uLife.y * sin(uLife.x * 5.0 + s * 8.0) * (1.0 - c);
     float dt = clamp(s, -1.0, 1.0) * 4.0 + 4.0, di = min(floor(dt), 7.0), df = dt - di;
     df = mix(df, df * df * (3.0 - 2.0 * df), 0.4);

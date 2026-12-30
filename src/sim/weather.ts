@@ -253,7 +253,7 @@ export class Weather {
     c.fields = r.fields;
     this.maps = r.maps;
     await land;
-    this.placeThermals();
+    await this.placeThermals();
     this.tickThermals(0);
     this.ready = true;
   }
@@ -272,7 +272,7 @@ export class Weather {
       c.fields = r.fields;
       this.coarse = c;
       this.maps = r.maps;
-      this.placeThermals(this.thermals.filter((t) => c.inside(t.x, t.z, 600)));
+      await this.placeThermals(this.thermals.filter((t) => c.inside(t.x, t.z, 600)));
       this.tickThermals(0);
       this.nearTimer = 0;
       return true;
@@ -305,15 +305,17 @@ export class Weather {
     }
   }
 
-  private placeThermals(keep: Thermal[] = []) {
-    const c = this.coarse!, n = c.n, s = this.s, k = this.cond.thermals;
-    this.thermals = [];
-    if (k <= 0.01) return;
+  /** Looks at every place in the country, a few milliseconds at a time, so that flying never stutters. */
+  private async placeThermals(keep: Thermal[] = []) {
+    const c = this.coarse!, n = c.n, s = this.s, k = this.cond.thermals, list: Thermal[] = [];
+    if (k <= 0.01) { this.thermals = list; return; }
+    let since = performance.now();
+    const rest = async () => { if (performance.now() - since > (this.ready ? 2.5 : 10)) { await new Promise((r) => setTimeout(r, 0)); since = performance.now(); } };
     const R = rng(s.seed + (keep.length ? Math.round(c.ox + c.oz * 3) : 0)), h = c.heights, cell = c.cell;
     const pot = new Float32Array(n * n);
     const rgb: [number, number, number] = [0, 0, 0];
     const tp = Math.max(2, Math.round(550 / cell));
-    for (let j = tp; j < n - tp; j++) for (let i = tp; i < n - tp; i++) {
+    for (let j = tp; j < n - tp; j++, await rest()) for (let i = tp; i < n - tp; i++) {
       const o = j * n + i;
       const gx = (h[o + 1] - h[o - 1]) / (2 * cell), gz = (h[o + n] - h[o - n]) / (2 * cell);
       const l = 1 / Math.sqrt(1 + gx * gx + gz * gz);
@@ -339,13 +341,13 @@ export class Weather {
     };
     let first = 0;
     if (keep.length) for (const v of pot) first = Math.max(first, v);
-    for (const t of keep) { this.thermals.push(t); suppress(t.x, t.z, 1250); }
+    for (const t of keep) { list.push(t); suppress(t.x, t.z, 1250); }
     const push = (x: number, z: number, q: number, hot: boolean) => {
       const ground = c.height(x, z);
       if (ground !== ground) return;
       const depth = Math.max(200, this.cond.base - ground);
       const period = lerp(14, 24, R()) * 60;
-      this.thermals.push({
+      list.push({
         x, z, ground,
         strength: k * lerp(4.3, 8, clamp01(q)) * clamp(Math.pow(depth / 1500, 0.4), 0.55, 1.25),
         radius: lerp(125, 205, R()) * clamp(Math.pow(depth / 1500, 0.35), 0.6, 1.3),
@@ -372,13 +374,13 @@ export class Weather {
     for (const hs of s.hotspots) {
       if (!c.inside(hs.x, hs.z)) continue;
       if (s.launch && !s.coastal && Math.hypot(s.launch.x - hs.x, s.launch.z - hs.z) < 900) continue;
-      if (!this.thermals.some((t) => Math.hypot(t.x - hs.x, t.z - hs.z) < 800)) push(hs.x, hs.z, hs.strength, true);
+      if (!list.some((t) => Math.hypot(t.x - hs.x, t.z - hs.z) < 800)) push(hs.x, hs.z, hs.strength, true);
     }
     // Summits and ridges have the best triggers, but the lower slopes work too: every third one
     // is looked for there, so that a pilot who has sunk below the ridges finds a way up again.
     const deep = depthMap(h, n, Math.max(1, Math.round(900 / cell)));
     peaks = [new Peaks(n, (o) => pot[o]), new Peaks(n, (o) => pot[o] * deep[o])];
-    for (let q = this.thermals.length; q < 112; q++) {
+    for (let q = list.length; q < 112; q++, await rest()) {
       const low = q % 3 === 2, best = peaks[low ? 1 : 0].best(), v = best < 0 ? 0 : pot[best];
       if (low && (best < 0 || v < first * 0.16)) continue;
       if (best < 0) break;
@@ -387,6 +389,7 @@ export class Weather {
       const i = best % n, j = (best / n) | 0;
       push(c.ox + (i + R() - 0.5) * cell, c.oz + (j + R() - 0.5) * cell, v / first, false);
     }
+    this.thermals = list;
   }
 
   // ------------------------------------------------------------------ time

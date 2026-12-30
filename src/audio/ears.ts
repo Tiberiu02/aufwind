@@ -73,10 +73,9 @@ export class Ears {
   private herd: { x: number; y: number; z: number; id: number }[] = [];
 
   /**
-   * @param how presence: overall level; vario: is it switched on; head: the listener looks where the pilot looks;
-   * steps: footfalls so far
+   * @param how presence: overall level; vario: is it switched on; steps: footfalls so far
    */
-  hear(dt: number, world: World, g: Session, cam: PerspectiveCamera, { presence, vario, head, steps }: { presence: number; vario: boolean; head: boolean; steps: number }): SoundScene {
+  hear(dt: number, world: World, g: Session, cam: PerspectiveCamera, { presence, vario, steps }: { presence: number; vario: boolean; steps: number }): SoundScene {
     const { s } = this, q = g.g, e = cam.matrixWorld.elements, x = e[12], y = e[13], z = e[14], flat = Math.hypot(e[0], e[2]) || 1, rx = e[0] / flat, rz = e[2] / flat;
     if (world !== this.world) { this.world = world; this.wet.fill(0); this.herd = []; this.timer = this.at = 0; this.look = 1; }
     /** Side on which something lies, and less so when it is above or below. */
@@ -91,8 +90,8 @@ export class Ears {
     s.flying = g.phase === 'fly';
     const ux = (s.flying ? q.vel[0] - q.windP[0] : Math.sin(g.heading) * g.runSpeed - g.wind[0]), uz = (s.flying ? q.vel[2] - q.windP[2] : -Math.cos(g.heading) * g.runSpeed - g.wind[2]), u = Math.hypot(ux, uz);
     s.airspeed = s.flying ? q.airspeed : u;
-    // in a turn the pilot looks into it, and the outer ear is in the wind
-    s.side = clamp((ux * rx + uz * rz) / (u + 1) + (head && s.flying ? Math.tanh(q.w[1] * 1.2) * 0.6 : 0), -1, 1);
+    // whoever looks into the turn has the outer ear in the wind
+    s.side = (ux * rx + uz * rz) / (u + 1);
     s.rough = g.rough;
     s.vario = vario && s.flying ? g.vario : null;
     const loose = (o: number) => { let v = 0; for (let i = o; i < o + STRIPS / 2; i++) v += 1 - q.infl[i]; return v / (STRIPS / 2); }, ears = q.ears * 0.35;

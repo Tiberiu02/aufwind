@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { DEG, TAU, clamp, clamp01, damp, lerp, noise3, smoothstep, wrapPi } from '../core/math';
 import { Spring, SpringTurn } from '../core/spring';
 import type { GliderView } from '../render/gliderView';
+import { gait } from '../render/pilot';
 import type { Session } from './session';
 
 export type CameraMode = 'chase' | 'pilot' | 'orbit' | 'spectator';
@@ -20,11 +21,15 @@ export class Subject {
   heading = 0;
   /** 0 on foot, 1 in flight. */
   air = 0;
-  private readonly axes = [new Spring(5.5, 1), new Spring(5.5, 1), new Spring(5.5, 1)];
+  /** 0 while the wing lies on the ground, 1 when it is overhead. */
+  tall = 0;
+  private readonly axes = [new Spring(4.5, 1), new Spring(4.5, 1), new Spring(4.5, 1)];
   private readonly last = [0, 0, 0];
   private way = 0;
+  private flew = false;
   private readonly course = new Spring(3.4, 0.55);
   private readonly lifted = new Spring(2.4);
+  private readonly raised = new Spring(3);
   /** Direction from the pilot to the wing: in a turn the middle of the glider lies to the side. */
   readonly up = new THREE.Vector3();
   private readonly stem = [new Spring(3.5, 0.5), new Spring(3.5, 0.5), new Spring(3.5, 0.5)];
@@ -41,9 +46,12 @@ export class Subject {
     }
     this.at.set(axes[0].at, axes[1].at, axes[2].at);
     this.air = fresh ? this.lifted.set(flying ? 1 : 0) : this.lifted.to(flying ? 1 : 0, dt);
+    const wing = flying ? 1 : smoothstep(1.2, 0.1, s.canopyPitch);
+    this.tall = fresh ? this.raised.set(wing) : this.raised.to(wing, dt);
     const way = lerpAngle(g.heading, Math.atan2(v[0], -v[2]), 0.35 * smoothstep(2, 6, Math.hypot(v[0], v[2]))), c = lerpAngle(s.heading, way, clamp01(this.air)), turned = wrapPi(c - this.way);
-    if (Math.abs(turned) > 0.01 + 2.5 * dt) this.course.shift(turned);
+    if (flying !== this.flew || Math.abs(turned) > 0.01 + 2.5 * dt) this.course.shift(turned);
     this.way = c;
+    this.flew = flying;
     if (fresh) {
       const [x, y, z, w] = g.q, [a, b, d] = g.w; // the upward part of the spin turns to the left
       this.heading = this.course.set(c, flying ? -2 * (x * y + w * z) * a - (1 - 2 * (x * x + z * z)) * b - 2 * (y * z - w * x) * d : 0);
@@ -90,6 +98,11 @@ export class Room {
     return true;
   }
 
+  /** How far it has given way, 0..1. */
+  get given() {
+    return clamp01(this.out.at);
+  }
+
   /** How far it has to give way, 0..1. */
   need(c: THREE.Vector3, yaw: number, el: number, dist: number) {
     if (this.free(c, yaw, el, dist, 0)) return 0;
@@ -106,7 +119,11 @@ export class Room {
   place(cam: THREE.Vector3, c: THREE.Vector3, yaw: number, el: number, dist: number, ahead: THREE.Vector3, dt: number, fresh: boolean) {
     const { out } = this, turn = fresh || dt <= 0 ? 0 : clamp((wrapPi(yaw - this.yaw) / dt) * 0.9, -1, 1);
     let n = this.need(c, yaw, el, dist);
-    if (!fresh) for (const k of [0.45, 1]) n = Math.max(n, this.need(this.b.copy(c).addScaledVector(ahead, k), yaw + turn * k, el, dist));
+    if (!fresh) for (const k of [0.45, 1]) {
+      const b = this.b.copy(c).addScaledVector(ahead, k);
+      b.y = Math.max(b.y, Math.min(c.y, this.heightAt(b.x, b.z) + 2.5)); // it will not go into the ground
+      n = Math.max(n, this.need(b, yaw + turn * k, el, dist));
+    }
     this.yaw = yaw;
     if (fresh) this.goal = out.set(n);
     else {
@@ -116,7 +133,7 @@ export class Room {
       out.rate = this.goal > out.at ? 4.5 : 1.6;
       out.to(this.goal, dt);
     }
-    this.spot(cam, c, yaw, el, dist, clamp01(out.at));
+    this.spot(cam, c, yaw, el, dist, this.given);
     cam.y = Math.max(cam.y, this.heightAt(cam.x, cam.z) + 0.6);
   }
 }
@@ -145,8 +162,8 @@ export class CameraRig {
   private readonly head = new SpringTurn(6.5, 0.4);
   private readonly neck = [new Spring(14, 1), new Spring(14, 1), new Spring(14, 1)];
   private shake = 0;
-  private bob = 0;
-  private stride = 0;
+  private foot = 0;
+  private sway = 0;
   // spectator
   private readonly spot = new THREE.Vector3();
   private spotAge = 0;
@@ -213,10 +230,10 @@ export class CameraRig {
     }
     side.rate = nod.rate = this.idle < 2.2 || mode === 'orbit' ? 20 : 7;
     const fresh = this.subject.update(flow, s, this.fresh);
-    if (this.fresh) { side.set(this.yaw); nod.set(this.pitch); near.set(Math.log(this.zoom)); tilt.set(mode === 'chase' && flying ? g.bank : 0); this.head.cut(); this.shake = this.stride = 0; this.north = this.subject.heading; }
+    if (this.fresh) { side.set(this.yaw); nod.set(this.pitch); near.set(Math.log(this.zoom)); tilt.set(mode === 'chase' && flying ? g.bank : 0); this.head.cut(); this.shake = this.sway = 0; this.north = this.subject.heading; }
     else { side.turn(this.yaw, dt); nod.to(this.pitch, dt); near.to(Math.log(this.zoom), dt); tilt.to(mode === 'chase' && flying ? g.bank : 0, flow); }
     this.fresh = false;
-    const { heading, air, at } = this.subject, zoom = Math.exp(near.at), size = g.flatSpan / 11.8;
+    const { heading, air, tall, at } = this.subject, zoom = Math.exp(near.at), size = g.flatSpan / 11.8;
     let fov = lens(mode === 'pilot' ? 70 : mode === 'spectator' ? 38 : 58, cam.aspect);
     view.setFirstPerson(mode === 'pilot');
     // the pilot looks to where the turn leads
@@ -230,10 +247,10 @@ export class CameraRig {
       if (mode === 'spectator') {
         target.addScaledVector(this.subject.up, 3);
         this.watch(dt, s, fresh);
-        fov = clamp((fov * 1.25 * clamp(60 / Math.max(20, cam.position.distanceTo(target)), 0.28, 1)) / zoom, 7, 60);
+        fov = clamp(fov * 1.25 * clamp(60 / Math.max(20, cam.position.distanceTo(target)), 0.28, 1) * zoom, 5, 75);
       } else {
         // the whole glider from afar, the pilot from near
-        target.addScaledVector(this.subject.up, lerp(lerp(1.2, 3, smoothstep(1.2, 0.1, s.canopyPitch)), 3.1 * size, air) * smoothstep(0.1, 1, zoom));
+        target.addScaledVector(this.subject.up, lerp(1.2, 3.1 * size, tall) * smoothstep(0.1, 1, zoom));
         // Once down, a slow walk round the pilot until the wing, the field and the mountains are in the picture.
         this.stroll = s.phase === 'landed' && mode === 'chase' && !this.calm ? this.stroll + flow : 0;
         const walk = smoothstep(0, 7.5, this.stroll), el = clamp(0.2 - nod.at + 0.06 * walk, -1.4, 1.35);
@@ -247,6 +264,9 @@ export class CameraRig {
           this.round = way(1) <= way(-1) + 0.1 ? 1 : -1;
         }
         this.room.place(cam.position, target, yaw, el, dist, this.subject.soon(0.9, this.v), Math.max(dt, flow), fresh);
+        // Above a steep slope the pilot stands lower in the picture, so that the horizon stays in it.
+        const e = this.room.given;
+        target.y += 9 * e * (1 - e);
         cam.lookAt(target);
         if (!this.calm) cam.rotateZ(-tilt.at * 0.12 * Math.cos(side.at));
       }
@@ -266,14 +286,14 @@ export class CameraRig {
     // The head stays more level than the body.
     q.setFromEuler(e.set(clamp(g.pitch * 0.25, -0.3, 0.3), -g.heading, -g.bank * 0.2));
     cam.quaternion.copy(this.head.to(this.q.slerp(view.quaternion, 0.45), flow));
-    // steps while running, one for each foot
-    const run = flying ? 0 : s.runSpeed;
-    this.bob = (this.bob + run * flow * 1.65) % TAU;
-    this.stride = damp(this.stride, this.calm ? 0 : Math.min(1, run / 3), 5, flow);
-    cam.position.y += 0.035 * this.stride * Math.cos(2 * this.bob);
+    // running shows: the head is lowest while a foot carries the body
+    const run = flying ? 0 : s.runSpeed, step = view.pilot.stride;
+    if (step >= 0) this.foot = (step - gait(run).down / 2) * TAU;
+    this.sway = damp(this.sway, this.calm || step < 0 ? 0 : Math.min(1, run / 3), 5, flow);
+    cam.position.y -= 0.035 * this.sway * Math.cos(2 * this.foot);
     this.shake = damp(this.shake, flying && !this.calm ? Math.min(1.5, s.rough) : 0, 2, flow);
     const t = s.time * 2.6, k = this.shake * 0.012;
-    cam.quaternion.multiply(q.setFromEuler(e.set(nod.at - 0.16 + k * noise3(t, 0.5, 7), side.at + into + k * 0.7 * noise3(t, 3.5, 2), 0.006 * this.stride * Math.sin(this.bob))));
+    cam.quaternion.multiply(q.setFromEuler(e.set(nod.at - 0.16 + k * noise3(t, 0.5, 7), side.at + into + k * 0.7 * noise3(t, 3.5, 2), 0.006 * this.sway * Math.sin(this.foot))));
     view.pilot.look(wrapPi(side.at), nod.at);
   }
 

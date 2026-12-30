@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 import { smoothstep } from '../core/math';
-import { box, ellipsoid, limb, lin, mesh, tint, union, type Sdf, type V3 } from './sdf';
+import { box, ellipsoid, facets, limb, lin, mesh, tint, union, type Sdf, type V3 } from './sdf';
 
 const V = THREE.Vector3;
 
@@ -128,7 +128,7 @@ export function strap(a: THREE.Vector3, b: THREE.Vector3, wide: number, thick: n
 /** Bent rod of metal along a closed path. */
 function ring(path: [number, number, number][], r: number, c: V3, gloss = 0.8): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(path.map((p) => new V(...p)), true, 'catmullrom', 0.5);
-  return tint(new THREE.TubeGeometry(curve, 36, r, 8, true), c[0], c[1], c[2], gloss);
+  return tint(new THREE.TubeGeometry(curve, facets(36), r, facets(8), true), c[0], c[1], c[2], gloss);
 }
 
 /** Top ends of the risers relative to the hang point; right side, mirrored for the left. */

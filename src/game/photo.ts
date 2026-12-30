@@ -48,6 +48,7 @@ export class PhotoMode {
     const slider = (label: string, min: number, max: number, step: number, value: number, text: (v: number) => string, put: (v: number) => void) => {
       const out = h('output', {}, text(value)), i = h('input', { type: 'range', min: String(min), max: String(max), step: String(step), 'aria-label': label });
       i.value = String(value);
+      i.addEventListener('pointerup', () => i.blur()); // so that the keys move the camera again
       i.addEventListener('input', () => { const v = Number(i.value); out.textContent = text(v); put(v); });
       return h('label', {}, h('span', {}, label), i, out);
     };
