@@ -43,6 +43,7 @@ uniform float uDepthOfMap;
 uniform vec2 uWrap;
 uniform float uSpace; // the pictures were taken from space, ten metres to a pixel
 uniform float uFirn; // above this height what is white in the photo is snow, not limestone
+uniform vec3 uTint; // colour balance of the land
 uniform float uDune; // everything that is not green is sand
 uniform vec2 uTrees;
 uniform float uReliefN;   // pixels a side of uGeo, as a power of two
@@ -111,6 +112,7 @@ void main() {
   // The photo brings its own sun along: take that out before ours goes on.
   float baked = clamp(dot(n, uPhotoSun) / uPhotoSun.y, 0.35, 1.7);
   photo /= mix(1.0, baked, 0.5);
+  photo *= mix(uTint, vec3(1.0), max(m.r, smoothstep(0.3, 0.9, max(vWater.x, vWater.y))));
 
   // ---- painted trees, houses and shadows give way to the bare ground where the real ones stand
 #ifdef FAR

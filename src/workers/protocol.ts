@@ -17,6 +17,8 @@ export interface InitMsg {
   /** Saturation, contrast and brightness for the photos, and where the sun stood when they were taken. */
   grade: [number, number, number];
   photoSun: [number, number, number];
+  /** Colour balance of the land. */
+  tint: [number, number, number];
 }
 
 export interface NodeRequest {

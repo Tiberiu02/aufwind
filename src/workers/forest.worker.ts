@@ -33,6 +33,8 @@ export interface ForestRequest {
   alt: [number, number, number, number];
   /** Share of trees kept, for slow devices. */
   density: number;
+  /** Colour balance of the photo, linear. */
+  tint: [number, number, number];
   /** Pieces of road: x, z, x, z from the north-west corner and half the width, m. */
   roads: Float32Array;
 }
@@ -193,11 +195,11 @@ async function plant(m: ForestRequest): Promise<ForestReply> {
     });
   } else {
     // ---- from the photo and the map
-    const wood = new Uint8Array(N * N), rel = new Float32Array(N * N), mean = lum.slice();
+    const wood = new Uint8Array(N * N), brush = new Uint8Array(N * N), rel = new Float32Array(N * N), mean = lum.slice();
     blur(mean, 24);
     const f = lum.slice();
     blur(f, 2);
-    const dry = dryLand(m), step = (0.6 * N) / m.coverN;
+    const [tr, tg, tb] = m.tint.map((v) => v ** 0.45), dry = dryLand(m), step = (0.6 * N) / m.coverN;
     // the map's cells are some fifteen metres wide, and a satellite picture does not show the shore in between
     const shore = (x: number, y: number) => m.coarse && (cover(Math.max(0, x - step), y) === WATER || cover(Math.min(N - 1, x + step), y) === WATER || cover(x, Math.max(0, y - step)) === WATER || cover(x, Math.min(N - 1, y + step)) === WATER);
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -209,18 +211,20 @@ async function plant(m: ForestRequest): Promise<ForestReply> {
         else if (photo && photo[o * 4 + 1] > photo[o * 4] * 1.05 && lum[o] < 62) rel[o] = 4 + hash2(x >> 2, y >> 2, seed);
         continue;
       }
-      const r = photo[o * 4], g = photo[o * 4 + 1], b = photo[o * 4 + 2], green = g > r * 0.99 && g > b * 1.04;
+      const r = photo[o * 4] * tr, g = photo[o * 4 + 1] * tg, b = photo[o * 4 + 2] * tb, green = g > r * 0.99 && g > b * 1.04;
       if (w) { if (lum[o] < 122 && (green || lum[o] < 78)) { wood[o] = 1; rel[o] = 10 + f[o] * 0.05; } }
+      else if (m.flora === 'tropical' && g > r * 0.98 && lum[o] < 110 && hash2(x >> 2, y >> 2, seed + 21) < 0.4) { rel[o] = 2 + hash2(x >> 1, y >> 1, seed) * 1.4; brush[o] = 1; }
       else if (dry) { if (lum[o] < 88 && g > b) rel[o] = 4 + (mean[o] - f[o]) * 0.05; }
       else if (green && f[o] < mean[o] * 0.8 && f[o] < 84) rel[o] = 5 + (mean[o] - f[o]) * 0.06;
     }
     for (let o = 0; o < rel.length; o++) if (rel[o]) rel[o] += hash2(o, seed) * 0.04;
     const alt = altitude(N / 2, N / 2), line = m.flora === 'alpine' ? smoothstep(2050, 1350, alt) : smoothstep(2300, 1500, alt);
     const tall = m.flora === 'tropical' ? 14 : dry ? 2 : m.flora === 'pine' ? 14 : lerp(7, 21, line);
-    trees = tops(rel, (o) => (wood[o] ? tall : dry ? 1.6 : tall * 0.62), (h) => (dry ? 1.9 : 1) * (1.3 + 0.085 * h) / mpp, 1);
+    trees = tops(rel, (o) => (brush[o] ? 2.1 : wood[o] ? tall : dry ? 1.6 : tall * 0.62), (h) => (dry ? 1.9 : 1) * (1.3 + 0.085 * h) / mpp, 1);
     trees = trees.filter((t) => {
       const w = !!wood[t.y * N + t.x], q = hash2(t.x, t.y, seed);
       if (dry && q > 0.75) return false;
+      if (brush[t.y * N + t.x] && q > 0.62) return false;
       t.wood = w;
       t.h *= 0.7 + 0.6 * hash2(t.y, t.x, seed + 1);
       // stands of different age, and single giants above the rest
@@ -254,7 +258,7 @@ async function plant(m: ForestRequest): Promise<ForestReply> {
       const o = clamp(t.y + j, 0, N - 1) * N + clamp(t.x + k, 0, N - 1), l = lum[o] * lum[o] * lum[o];
       r += photo[o * 4] * l; g += photo[o * 4 + 1] * l; b += photo[o * 4 + 2] * l; w += l;
     }
-    if (w > 0) { r /= w; g /= w; b /= w; } else {
+    if (w > 0) { r *= m.tint[0] ** 0.45 / w; g *= m.tint[1] ** 0.45 / w; b *= m.tint[2] ** 0.45 / w; } else {
       r = 74; g = 84; b = 56;
       if (m.coarse) {
         // a satellite does not see single crowns: stands lean to yellow or blue, and some trees flower, fruit or shed

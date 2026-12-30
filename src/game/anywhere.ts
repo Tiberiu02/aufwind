@@ -98,7 +98,7 @@ export const heights: Heights = (z, x0, y0, nx, ny) => {
   if (!worker) {
     worker = new Worker(new URL('../workers/terrain.worker.ts', import.meta.url), { type: 'module' });
     worker.onmessage = (e: MessageEvent<FromWorker>) => { const m = e.data, w = waits.get(m.id); waits.delete(m.id); if (m.type === 'grid') w?.ok(m.heights); else if (m.type === 'error') w?.no(new Error(m.message)); };
-    worker.postMessage({ type: 'init', imageryUrl: '', imageryMax: 0, paint: false, elevationUrl: ELEVATION.url, elevationMax: 14, cells: 64, relief: 64, lidar: false, grade: [1, 1, 1], photoSun: [0, 1, 0] } satisfies ToWorker);
+    worker.postMessage({ type: 'init', imageryUrl: '', imageryMax: 0, paint: false, elevationUrl: ELEVATION.url, elevationMax: 14, cells: 64, relief: 64, lidar: false, grade: [1, 1, 1], photoSun: [0, 1, 0], tint: [1, 1, 1] } satisfies ToWorker);
   }
   const id = nextId++;
   return new Promise((ok, no) => { waits.set(id, { ok, no }); worker!.postMessage({ type: 'grid', id, z, x0, y0, nx, ny } satisfies ToWorker); });

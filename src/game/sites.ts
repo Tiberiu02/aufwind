@@ -38,6 +38,8 @@ export interface Site {
   hotspots?: (LatLon & { strength: number })[];
   /** Share of larches near the tree line; high in the dry inner valleys. */
   larch?: number;
+  /** Balances the colour of a photo with a cast, on land; linear red, green and blue. */
+  tint?: [number, number, number];
   /** Trees that grow here. */
   flora: 'alpine' | 'mixed' | 'pine' | 'tropical' | 'shrub';
   cows?: boolean;
@@ -334,7 +336,7 @@ export const SITES: Site[] = [
     blurb: 'Trade wind against a green cliff, reef-blue water below and Rabbit Island offshore. Smooth, laminar ridge lift for miles.',
     tip: 'Lean into the band of lift in front of the edge. If the wind picks up, stay forward so you are never blown over the back.',
     conditions: { windDir: 60, windSpeed: 24, thermals: 0.1, base: 1200, time: 10, day: 150 },
-    coastal: true, look: 30, haze: 6, flora: 'tropical',
+    coastal: true, look: 30, haze: 6, flora: 'tropical', tint: [1.28, 1.02, 0.66],
     peaks: [{ name: 'Mānana (Rabbit Island)', lat: 21.3280, lon: -157.6560, ele: 110 }, { name: 'Koko Crater', lat: 21.2817, lon: -157.6868, ele: 368 }],
   },
   {

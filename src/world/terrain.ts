@@ -19,6 +19,7 @@ export interface TerrainOptions {
   geo: GeoFrame;
   imagery: ImagerySource;
   elevationMax: number;
+  tint: [number, number, number];
   /** Cells per node side: 128 for desktops, 64 for phones. */
   cells: number;
   workers: number;
@@ -126,6 +127,7 @@ export class Terrain {
     const paint = !!(imagery as ImagerySource).paint;
     this.maxZ = paint ? 17 : Math.min(18, Math.max(imagery.maxZoom - 1, Math.min(opt.elevationMax + Math.log2(512 / cells), imagery.maxZoom + 2)));
     this.grid = makeGrid(cells);
+    this.screenTint = opt.tint.map((v) => v ** (1 / 2.2));
     const photoSun: [number, number, number] = [0.27, 0.766, geo.origin.lat < 0 ? -0.58 : 0.58];
     this.source = { vertexShader: TERRAIN_VERT, fragmentShader: `#define MIRROR ${opt.mirror}\n#define GROW ${(170 ** (1 / Math.max(1, opt.mirror - 1))).toFixed(4)}\n` + TERRAIN_FRAG };
     this.uniforms = {
@@ -133,7 +135,7 @@ export class Terrain {
         uSkirt: { value: 10 },
         uMap: { value: null },
         uUv: { value: new THREE.Vector3(0, 0, 1) },
-        uGrade: { value: new THREE.Vector3(...imagery.grade) },
+        uGrade: { value: new THREE.Vector3(...imagery.grade) }, uTint: { value: new THREE.Vector3(...opt.tint) },
         uTexel: { value: 1 },
         uGeo: { value: null },
         uMask: { value: null },
@@ -161,7 +163,7 @@ export class Terrain {
     for (let i = 0; i < opt.workers; i++) {
       const w = new Worker(new URL('../workers/terrain.worker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
-      const init: ToWorker = { type: 'init', imageryUrl: imagery.url, imageryMax: imagery.maxZoom, paint, elevationUrl: ELEVATION.url, elevationMax: opt.elevationMax, cells, relief: opt.relief, lidar: opt.lidar, grade: imagery.grade, photoSun };
+      const init: ToWorker = { type: 'init', imageryUrl: imagery.url, imageryMax: imagery.maxZoom, paint, elevationUrl: ELEVATION.url, elevationMax: opt.elevationMax, cells, relief: opt.relief, lidar: opt.lidar, grade: imagery.grade, photoSun, tint: opt.tint };
       w.postMessage(init);
       this.workers.push(w);
     }
@@ -458,13 +460,15 @@ export class Terrain {
    * Average colour (sRGB 0..255) of the open ground near a point, without the trees and houses in
    * the photo; `raw` takes the photo as it is. False while nothing is loaded.
    */
+  private readonly screenTint: number[];
   colorAt(x: number, z: number, out: [number, number, number], raw = false): boolean {
     for (let n = this.find(x, z); n; n = n.parent) {
       const c = raw ? n.colors : n.bare;
       if (!c || !n.colors) continue;
       const i = clamp((((x - n.ox) / n.size) * 64) | 0, 0, 63), j = clamp((((z - n.oz) / n.size) * 64) | 0, 0, 63);
       const k = (j * 64 + i) * 4;
-      out[0] = c[k]; out[1] = c[k + 1]; out[2] = c[k + 2];
+      const t = this.screenTint;
+      out[0] = Math.min(255, c[k] * t[0]); out[1] = Math.min(255, c[k + 1] * t[1]); out[2] = Math.min(255, c[k + 2] * t[2]);
       return true;
     }
     return false;

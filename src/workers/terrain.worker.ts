@@ -503,7 +503,7 @@ function develop(ground: Uint8Array, geo: Uint8Array, n: number) {
     for (let j = 0; j < Math.max(1, q); j++) for (let i = 0; i < Math.max(1, q); i++) { const g = (Math.floor(y * q + j) * n + Math.floor(x * q + i)) * 4; nx += geo[g] / 127 - 1; nz += geo[g + 1] / 127 - 1; w++; }
     nx /= w; nz /= w;
     const sun = Math.min(1.7, Math.max(0.35, (nx * sx + Math.sqrt(Math.max(0.02, 1 - nx * nx - nz * nz)) * sy + nz * sz) / sy)), f = 1 / (1 + 0.35 * (sun - 1));
-    for (let k = 0; k < 3; k++) c[k] = Math.pow(Math.max(0, l + (c[k] - l) * v) * gain, gamma) * f;
+    for (let k = 0; k < 3; k++) c[k] = Math.pow(Math.max(0, l + (c[k] - l) * v) * gain, gamma) * f * cfg.tint[k];
     l = lum3(c);
     // shadows are blue from the sky; the ground itself hardly ever is
     const e = Math.min(1, Math.max(0, (l - 0.05) / 0.11)), dim = 1 - e * e * (3 - 2 * e);
