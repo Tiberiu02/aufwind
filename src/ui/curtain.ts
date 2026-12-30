@@ -34,12 +34,14 @@ export class Curtain {
     return !!this.img;
   }
 
-  /** Keeps the present picture on the screen. Call right after it has been drawn. */
-  freeze() {
+  /** Keeps the present picture on the screen, unless there is none. Call right after it has been drawn. */
+  freeze(picture = true) {
     this.since = performance.now();
     if (this.up) return;
-    const v = this.view, f = this.frozen, k = Math.min(1, 1600 / Math.max(v.width, v.height));
     clearTimeout(this.clearing);
+    this.root.style.visibility = '';
+    if (!picture) { this.view.classList.remove('lit'); this.up = true; return; }
+    const v = this.view, f = this.frozen, k = Math.min(1, 1600 / Math.max(v.width, v.height));
     f.width = Math.max(1, Math.round(v.width * k)); f.height = Math.max(1, Math.round(v.height * k));
     f.getContext('2d')!.drawImage(v, 0, 0, f.width, f.height);
     f.classList.add('on');
@@ -85,6 +87,6 @@ export class Curtain {
     if (!this.up) return;
     this.up = false;
     this.view.classList.add('lit');
-    this.clearing = window.setTimeout(() => { this.frozen.classList.remove('on'); this.frozen.width = this.frozen.height = 1; }, 1200);
+    this.clearing = window.setTimeout(() => { this.frozen.classList.remove('on'); this.frozen.width = this.frozen.height = 1; this.root.style.visibility = 'hidden'; }, 1200);
   }
 }

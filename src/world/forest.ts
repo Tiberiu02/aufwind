@@ -3,8 +3,9 @@ import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from '../core/math';
 import { Batch, type Part } from '../render/batch';
 import type { SunShadows } from '../render/shadows';
-import { COVER_N, FLORA_SPECIES, FOREST_SPLIT } from '../workers/cover';
+import { COVER_N } from '../workers/cover';
 import type { ForestReply, ForestRequest } from '../workers/forest.worker';
+import { FLORA_SPECIES, FOREST_SPLIT } from '../workers/layout';
 import { Flora } from './flora/flora';
 import type { Species } from './flora/leaves';
 import type { GeoFrame } from './geo';
@@ -16,6 +17,7 @@ const Z = 16;
 interface MapOf {
   coverOf(x: number, y: number): Uint8Array | null;
   roadsIn(x: number, y: number, ox: number, oz: number, size: number): Float32Array;
+  housesIn(x: number, y: number, ox: number, oz: number, size: number): Float32Array;
 }
 
 export interface ForestQuality {
@@ -62,6 +64,8 @@ interface Tile {
   buffers: WebGLBuffer[];
   /** How far the trees have come into view, 0..1. */
   shown: number;
+  /** Out of view when it was asked for. */
+  aside: boolean;
   used: number;
 }
 
@@ -120,14 +124,29 @@ export class Forest {
     });
     this.flora.farMaterial.uniforms.uReach.value.set(q.reach * 0.55, q.reach);
     const B = (this.batch = new Batch(renderer, this.flora.farMaterial, 1, (b, cam) => this.paint(b, cam)));
-    this.common = B.free(() => [B.buffer(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1])), B.buffer(new Uint16Array([0, 1, 2, 2, 1, 3]), true)]);
+    this.lend();
     this.group.add(B.mesh);
     this.caster = shadows ? new Batch(renderer, shadows.treeMaterial(this.flora.albedo.texture, this.flora.radii), 0, (b) => this.cast(b)) : null;
     if (this.caster) shadows!.scene.add(this.caster.mesh);
   }
   private readonly batch: Batch;
   private readonly caster: Batch | null;
-  private readonly common: WebGLBuffer[];
+  private common: WebGLBuffer[] = [];
+  /** The square that every picture of a tree is drawn on. */
+  private lend() {
+    const B = this.batch;
+    this.common = B.free(() => [B.buffer(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1])), B.buffer(new Uint16Array([0, 1, 2, 2, 1, 3]), true)]);
+  }
+
+  /** The graphics card has forgotten everything: the trees are planted again, and their pictures taken anew. */
+  renew() {
+    this.batch.renew(); this.caster?.renew();
+    this.lend();
+    this.flora.renew();
+    for (const t of this.tiles.values()) if (t.state === 'planted') { for (const c of t.chunks) this.trees -= c.n; t.chunks = []; t.buffers = []; t.state = 'arrived'; }
+    this.nearDirty = true;
+  }
+
   private readonly frustum = new THREE.Frustum();
   private readonly sphere = new THREE.Sphere();
   private readonly seen: Chunk[] = [];
@@ -179,19 +198,29 @@ export class Forest {
     if (!t) return;
     t.data = r;
     t.state = r.pos.length ? 'arrived' : 'empty';
+    this.due = true;
   }
+  /** A worker has nothing to do: look for the next tile right away. */
+  private due = true;
 
   /**
    * @param map cover of level 14 tiles, null while they are not there yet, and their roads
-   * @param seen the viewer can see the woods, so new trees come into view gently
+   * @param seen the viewer can see the woods, so new trees come into view gently; if not, more is done at once
    * @param view where the viewer looks, and half the angle of the picture from corner to corner
    */
   update(dt: number, cam: THREE.Vector3, map: MapOf, seen: boolean, view: { dir: THREE.Vector3; half: number }) {
     const f = this.frame++;
-    if (this.flora.update(this.renderer)) { this.shadows?.touch(); if (f % 10 === 0) this.choose(cam, map); return; }
-    if (f % 10 === 0) this.choose(cam, map);
-    // one tile per picture is planted, or a few patches are set on finer ground
-    let work: Tile | null = null, best = Infinity, turn = f;
+    if (f % 10 === 0 || this.due) this.choose(cam, map);
+    if (this.flora.update(this.renderer)) { this.shadows?.touch(); return; }
+    for (let k = seen ? 1 : 4; k > 0 && this.settle(cam, seen); k--);
+    for (const t of this.tiles.values()) if (t.shown < 1 && t.state === 'planted') { t.shown = seen ? Math.min(1, t.shown + dt / 1.4) : 1; if (this.distance(t, cam) < this.q.near * 1.2) this.nearDirty = true; }
+    if (f % 6 === 0) this.thin(cam);
+    this.closeUp(cam, view);
+  }
+
+  /** Plants the closest tile that waits for it, or sets a few patches on finer ground. False if there is nothing to do. */
+  private settle(cam: THREE.Vector3, seen: boolean) {
+    let work: Tile | null = null, best = Infinity, turn = this.frame;
     const rough: { c: Chunk; d: number; res: number }[] = [];
     for (const t of this.tiles.values()) {
       if (t.state !== 'arrived' && t.state !== 'planted') continue;
@@ -210,10 +239,11 @@ export class Forest {
       rough.sort((p, q) => p.d - q.d).slice(0, n).forEach((r) => this.seat(r.c, r.res));
       this.rough = Math.max(0, rough.length - n);
     }
-    if (work || rough.length) { this.version++; this.nearDirty = true; this.shadows?.touch(); }
-    for (const t of this.tiles.values()) if (t.shown < 1 && t.state === 'planted') { t.shown = seen ? Math.min(1, t.shown + dt / 1.4) : 1; if (this.distance(t, cam) < this.q.near * 1.2) this.nearDirty = true; }
-    if (f % 6 === 0) this.thin(cam);
-    this.closeUp(cam, view);
+    if (!work && !rough.length) return false;
+    this.version++;
+    this.nearDirty = true;
+    this.shadows?.touch();
+    return true;
   }
 
   /** Pieces around the eye that are still on their way. */
@@ -227,39 +257,47 @@ export class Forest {
     return Math.hypot(Math.max(t.ox - p.x, 0, p.x - t.ox - t.size), Math.max(t.oz - p.z, 0, p.z - t.oz - t.size));
   }
 
+  /** Where the viewer looks. */
+  readonly facing = new THREE.Vector3(0, 0, -1);
+
+  /** Woods in view come first, and the curtain does not wait for the others: they grow in gently anyway. */
   private choose(cam: THREE.Vector3, map: MapOf) {
-    const { geo, q } = this, size = geo.tileSize(Z);
+    const { geo, q, facing: v } = this, size = geo.tileSize(Z), flat = Math.hypot(v.x, v.z) || 1;
     const a = geo.tileAt(Z, cam.x - q.reach, cam.z - q.reach), b = geo.tileAt(Z, cam.x + q.reach, cam.z + q.reach);
-    const want: { x: number; y: number; d: number }[] = [];
+    const want: { x: number; y: number; d: number; aside: boolean }[] = [];
     let loading = this.byId.size;
     for (let y = Math.floor(a.y); y <= Math.floor(b.y); y++) for (let x = Math.floor(a.x); x <= Math.floor(b.x); x++) {
       const o = geo.tileOrigin(Z, x, y), d = Math.hypot(Math.max(o.x - cam.x, 0, cam.x - o.x - size), Math.max(o.z - cam.z, 0, cam.z - o.z - size));
       if (d > q.reach) continue;
       const t = this.tiles.get(`${x}/${y}`);
-      if (t) t.used = this.frame; else want.push({ x, y, d });
+      if (t) { t.used = this.frame; continue; }
+      const mx = o.x + size / 2 - cam.x, mz = o.z + size / 2 - cam.z, aside = d > 200 && (mx * v.x + mz * v.z) / flat < 0.35 * Math.hypot(mx, mz);
+      want.push({ x, y, d: aside ? d + q.reach : d, aside });
     }
     want.sort((p, r) => p.d - r.d);
-    this.busy = want.length + loading + this.flora.pending;
+    this.due = false;
+    this.busy = want.filter((w) => !w.aside).length + [...this.byId.values()].filter((t) => !t.aside).length + this.flora.pending;
     for (const w of want) {
-      if (loading >= this.workers.length * 2) break;
+      // two are drawn while others are still on the line
+      if (loading >= this.workers.length + 2) break;
       const big = map.coverOf(w.x >> 2, w.y >> 2);
-      if (!big) continue;
+      if (!big) { this.due = true; continue; }
       loading++;
-      this.load(w.x, w.y, big, map);
+      this.load(w.x, w.y, big, map, w.aside);
     }
     for (const [k, t] of this.tiles) if (t.state !== 'loading' && this.frame - t.used > 500) { this.drop(t); this.tiles.delete(k); }
   }
 
-  private load(x: number, y: number, big: Uint8Array, map: MapOf) {
+  private load(x: number, y: number, big: Uint8Array, map: MapOf, aside: boolean) {
     const { geo, terrain } = this, o = geo.tileOrigin(Z, x, y), size = geo.tileSize(Z), key = `${x}/${y}`;
-    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size, data: null, chunks: [], buffers: [], shown: 1, used: this.frame };
+    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size, data: null, chunks: [], buffers: [], shown: 1, aside, used: this.frame };
     this.tiles.set(key, t);
     const n = COVER_N / 4, cover = new Uint8Array(n * n), cx = (x & 3) * n, cy = (y & 3) * n;
     for (let j = 0; j < n; j++) cover.set(big.subarray((cy + j) * COVER_N + cx, (cy + j) * COVER_N + cx + n), j * n);
     const id = this.nextId++;
     this.byId.set(id, t);
     const m: ForestRequest = {
-      id, x, y, size, photoUrl: this.imagery.url, photoMax: this.imagery.maxZoom, lidar: this.swiss, coarse: !!this.imagery.paint, flora: this.kind, larch: this.larch, cover, coverN: n, density: this.q.density, tint: this.tint, roads: map.roadsIn(x >> 2, y >> 2, o.x, o.z, size),
+      id, x, y, size, photoUrl: this.imagery.url, photoMax: this.imagery.maxZoom, lidar: this.swiss, coarse: !!this.imagery.paint, flora: this.kind, larch: this.larch, cover, coverN: n, density: this.q.density, tint: this.tint, veil: this.imagery.veil, roads: map.roadsIn(x >> 2, y >> 2, o.x, o.z, size), houses: map.housesIn(x >> 2, y >> 2, o.x, o.z, size),
       alt: [terrain.heightAt(o.x, o.z), terrain.heightAt(o.x + size, o.z), terrain.heightAt(o.x, o.z + size), terrain.heightAt(o.x + size, o.z + size)],
     };
     this.workers[(x + y * 3) % this.workers.length].postMessage(m);

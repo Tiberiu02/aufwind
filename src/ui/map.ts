@@ -48,10 +48,11 @@ export class MapView {
     return i.complete && i.naturalWidth ? i : null;
   }
 
-  /** @param mpp metres per canvas pixel */
-  draw(g: CanvasRenderingContext2D, w: number, hgt: number, cx: number, cz: number, mpp: number, m: MapMarks, scale = 1) {
+  /** @param mpp metres per canvas pixel
+   *  @param fine zoom levels finer than the size of the picture asks for */
+  draw(g: CanvasRenderingContext2D, w: number, hgt: number, cx: number, cz: number, mpp: number, m: MapMarks, scale = 1, fine = 0) {
     const { geo } = this;
-    const z = clamp(Math.round(Math.log2(geo.tileSize(0) / (this.url ? 256 : 512) / mpp) - (this.url ? 0.25 : 0)), 6, 16);
+    const z = clamp(Math.round(Math.log2(geo.tileSize(0) / (this.url ? 256 : 512) / mpp) - (this.url ? 0.25 - fine : 0)), 6, 16);
     const size = geo.tileSize(z), px = size / mpp;
     g.fillStyle = '#d9ddd4';
     g.fillRect(0, 0, w, hgt);
@@ -93,10 +94,17 @@ export class MapView {
     g.lineTo(X(m.x), Y(m.z));
     if (t.length) g.stroke();
     g.lineWidth = 2.6 * scale;
+    // pieces of one colour go in one stroke, and none that lie outside: after a long flight there are thousands
+    let color = '';
     for (let i = step; i < t.length; i += step) {
-      g.strokeStyle = climbColor(t[i].climb);
-      g.beginPath(); g.moveTo(X(t[i - step].x), Y(t[i - step].z)); g.lineTo(X(t[i].x), Y(t[i].z)); g.stroke();
+      const ax = X(t[i - step].x), ay = Y(t[i - step].z), bx = X(t[i].x), by = Y(t[i].z), c = climbColor(t[i].climb);
+      const out = (ax < 0 && bx < 0) || (ay < 0 && by < 0) || (ax > w && bx > w) || (ay > hgt && by > hgt);
+      if (color && (out || c !== color)) { g.stroke(); color = ''; }
+      if (out) continue;
+      if (!color) { g.strokeStyle = color = c; g.beginPath(); g.moveTo(ax, ay); }
+      g.lineTo(bx, by);
     }
+    if (color) g.stroke();
     if (m.launch) this.dot(g, X(m.launch.x), Y(m.launch.z), 4 * scale, '#fff', '#000');
     if (m.target) {
       const x = X(m.target.x), y = Y(m.target.z);

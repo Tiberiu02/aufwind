@@ -7,7 +7,7 @@ import type { Session } from '../game/session';
 import type { Store, Units } from '../game/store';
 import type { World } from '../game/world';
 import { MEDALS, type Medal } from '../game/challenges';
-import { ICON, compass, duration, h, svg } from './dom';
+import { ICON, calm, compass, duration, h, press, svg } from './dom';
 import { MapView, type MapMarks } from './map';
 import { attribution } from '../world/sources';
 
@@ -49,6 +49,8 @@ export class Hud {
   private noticeUntil = 0;
   private quietUntil = 0;
   private sticky = '';
+  /** When the hint on show was last the right one. */
+  private wanted = 0;
   private bigScale = 1;
   /** What the navigation arrow points to instead of the landing field, with the distance left in the race. */
   goal: { x: number; z: number; name: string; left: number } | null = null;
@@ -61,10 +63,11 @@ export class Hud {
     this.deckTexture = new THREE.CanvasTexture(cv);
     this.deckTexture.colorSpace = THREE.NoColorSpace;
 
+    // a number, its unit, and below them what it is
     const field = (id: string, label: string, cls = '') => {
-      const b = h('b', {}, '0'), s = h('span', {}, label);
-      this.f[id] = b; this.f[id + 'L'] = s;
-      return h('div', { class: `f ${id} ${cls}` }, b, s);
+      const b = h('b', {}, '0'), unit = h('i'), s = h('span', {}, label);
+      this.f[id] = b; this.f[id + 'U'] = unit; this.f[id + 'L'] = s;
+      return h('div', { class: `f ${id} ${cls}` }, h('div', { class: 'v' }, b, unit), s);
     };
     this.bar = h('i');
     this.windArrow = h('div', { class: 'arrow' }, svg('<path d="M12 21V4M5.5 10.5L12 4l6.5 6.5"/>', 24, 'stroke-width="2.6"'));
@@ -73,36 +76,40 @@ export class Hud {
     wind.prepend(this.windArrow);
     const nav = field('nav', 'landing');
     nav.prepend(this.navArrow);
-    const lcd = h('div', { class: 'lcd', role: 'status', 'aria-label': 'Flight instrument' },
-      h('div', { class: 'vbar' }, this.bar), field('vario', 'm/s'), field('alt', 'altitude'), field('agl', 'above ground'),
-      field('speed', 'km/h'), field('glide', 'glide', 'wide'), wind, nav, field('time', 'airtime', 'wide'));
+    const lcd = h('div', { class: 'lcd', role: 'group', 'aria-label': 'Flight instrument' },
+      h('div', { class: 'vbar' }, this.bar), field('vario', 'climb'), field('alt', 'altitude'), field('agl', 'above ground'),
+      field('speed', 'speed'), wind, nav, field('glide', 'glide', 'wide'), field('time', 'airtime', 'wide'));
 
     this.noticeText = h('span');
-    this.notice = h('div', { class: 'notice', role: 'alert' }, this.noticeText);
-    this.mapCanvas = h('canvas', { class: 'minimap', width: 360, height: 360, title: 'Open the map (M)', onclick: () => this.toggleMap() });
+    this.notice = h('div', { class: 'notice', role: 'status' }, this.noticeText);
+    this.mapCanvas = h('canvas', { class: 'minimap', width: 360, height: 360, title: 'Open the map (M)' });
+    press(this.mapCanvas, () => this.toggleMap());
     this.bigCanvas = h('canvas');
     this.bigMap = h('div', { class: 'bigmap', hidden: true }, this.bigCanvas,
-      h('button', { class: 'tool close', 'aria-label': 'Close map', onclick: () => this.toggleMap() }, svg(ICON.close)));
+      press(h('button', { class: 'tool close', 'aria-label': 'Close map' }, svg(ICON.close)), () => this.toggleMap()));
+    this.pinchMap();
     this.bigCanvas.addEventListener('wheel', (e) => { e.preventDefault(); this.bigScale = clamp(this.bigScale * Math.exp(e.deltaY * 0.001), 0.2, 4); }, { passive: false });
 
-    this.soundBtn = h('button', { class: 'tool', 'aria-label': 'Sound on or off', title: 'Sound (N)', onclick: () => hooks.mute() }, svg(ICON.sound));
+    this.soundBtn = press(h('button', { class: 'tool', 'aria-label': 'Turn the sound off', title: 'Sound (N)' }, svg(ICON.sound)), () => hooks.mute());
     const tools = h('div', { class: 'tools' },
-      h('button', { class: 'tool', 'aria-label': 'Pause', title: 'Pause (Esc)', onclick: () => hooks.pause() }, svg(ICON.pause)),
-      h('button', { class: 'tool', 'aria-label': 'Change camera', title: 'Camera (C)', onclick: () => hooks.camera() }, svg(ICON.camera)),
-      h('button', { class: 'tool', 'aria-label': 'Map', title: 'Map (M)', onclick: () => this.toggleMap() }, svg(ICON.map)),
+      press(h('button', { class: 'tool', 'aria-label': 'Pause', title: 'Pause (Esc)' }, svg(ICON.pause)), () => hooks.pause()),
+      press(h('button', { class: 'tool', 'aria-label': 'Change camera', title: 'Camera (C)' }, svg(ICON.camera)), () => hooks.camera()),
+      press(h('button', { class: 'tool', 'aria-label': 'Map', title: 'Map (M)' }, svg(ICON.map)), () => this.toggleMap()),
       this.soundBtn);
 
     this.launchBtn = h('button', { class: 'run', 'aria-label': 'Hold to run' }, 'Hold to run');
-    this.launchBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); input.launchButton = true; this.launchBtn.classList.add('on'); });
+    let runner = -1;
+    this.launchBtn.addEventListener('touchstart', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false }); // holding it is no long press
+    this.launchBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); runner = e.pointerId; input.launchButton = true; this.launchBtn.classList.add('on'); });
     // In the air the speed bar takes this button's place, so lifting the thumb must not count as a tap on it.
-    for (const e of ['pointerup', 'pointercancel', 'blur']) addEventListener(e, () => {
-      if (!input.launchButton) return;
+    for (const n of ['pointerup', 'pointercancel', 'blur']) addEventListener(n, (e) => {
+      if (!input.launchButton || (e instanceof PointerEvent && e.pointerId !== runner)) return;
       input.launchButton = false;
       this.launchBtn.classList.remove('on');
       this.quietUntil = performance.now() + 1000;
     });
-    this.barBtn = h('button', { class: 'barbtn', 'aria-label': 'Speed bar', onclick: () => this.stepBar() }, svg(ICON.foot, 24), h('span', {}, 'Speed bar'));
-    this.earsBtn = h('button', { class: 'barbtn', 'aria-label': 'Big ears', onclick: () => hooks.ears() }, svg(ICON.ears, 24), h('span', {}, 'Big ears'));
+    this.barBtn = press(h('button', { class: 'barbtn', 'aria-label': 'Speed bar' }, svg(ICON.foot, 24), h('span', {}, 'Speed bar')), () => this.stepBar());
+    this.earsBtn = press(h('button', { class: 'barbtn', 'aria-label': 'Big ears' }, svg(ICON.ears, 24), h('span', {}, 'Big ears')), () => hooks.ears());
     const toggle = (side: 0 | 1) => h('div', { class: `brake b${side}` }, h('div', { class: 'cord' }), h('div', { class: 'grip' }, svg('<path d="M12 1.5L4.6 15.2h14.8z" stroke="#0c0f11" stroke-opacity=".45" stroke-width="3.4"/><path d="M12 1.5L4.6 15.2h14.8z" stroke-width="2.2"/><rect x="2.6" y="13.4" width="18.8" height="4.9" rx="2.4" fill="#15181a" stroke="#fff" stroke-opacity=".55" stroke-width=".5"/>', 62)));
     this.toggles = [toggle(0), toggle(1)];
     this.score = h('div', { class: 'score', hidden: true });
@@ -112,6 +119,19 @@ export class Hud {
     // A button that keeps the focus would react to the space bar, which is for running.
     this.root.addEventListener('click', () => (document.activeElement as HTMLElement | null)?.blur());
     parent.append(this.root);
+  }
+
+  /** Two fingers on the big map, like the wheel. */
+  private pinchMap() {
+    const c = this.bigCanvas, at = new Map<number, [number, number]>(), gap = () => { const [a, b] = [...at.values()]; return b ? Math.max(30, Math.hypot(a[0] - b[0], a[1] - b[1])) : 0; };
+    c.addEventListener('pointerdown', (e) => { at.set(e.pointerId, [e.clientX, e.clientY]); });
+    c.addEventListener('pointermove', (e) => {
+      if (!at.has(e.pointerId)) return;
+      const was = gap();
+      at.set(e.pointerId, [e.clientX, e.clientY]);
+      if (was) { this.bigScale = clamp((this.bigScale * was) / gap(), 0.2, 4); this.mapTimer = 0; }
+    });
+    for (const n of ['pointerup', 'pointercancel'] as const) c.addEventListener(n, (e) => at.delete(e.pointerId));
   }
 
   private stepBar() {
@@ -140,16 +160,28 @@ export class Hud {
   }
 
   medal(m: Medal, name: string, result: string) {
-    const e = h('div', { class: 'won' }, h('i', { class: `medal m${m}` }), h('p', {}, h('b', {}, `${MEDALS[m]} for ${name}`), h('span', {}, result)));
-    this.root.append(e);
-    setTimeout(() => e.remove(), 5200);
+    this.prize(`m${m}`, `${MEDALS[m]} for ${name.toLowerCase()}`, result);
   }
 
   /** A mountain flown over. */
   summit(name: string, text: string) {
-    const e = h('div', { class: 'won' }, h('i', { class: 'medal peak' }), h('p', {}, h('b', {}, name), h('span', {}, text)));
+    this.prize('peak', name, text);
+  }
+
+  private readonly prizes: HTMLElement[] = [];
+  private prizeTimer = 0;
+  /** What has been won is shown one after the other. */
+  private prize(medal: string, title: string, text: string) {
+    this.prizes.push(h('div', { class: 'won', role: 'status' }, h('i', { class: `medal ${medal}` }), h('p', {}, h('b', {}, title), h('span', {}, text))));
+    if (this.prizes.length === 1) this.award();
+  }
+  private award() {
+    const e = this.prizes[0];
+    if (!e) return;
+    const ms = this.prizes.length > 1 ? 2800 : 5000;
+    e.style.animationDuration = `${ms}ms`;
     this.root.append(e);
-    setTimeout(() => e.remove(), 4600);
+    this.prizeTimer = window.setTimeout(() => { e.remove(); this.prizes.shift(); this.award(); }, ms);
   }
 
   /** Everything for a new flight, not to be seen before `show`. */
@@ -158,7 +190,8 @@ export class Hud {
     this.timer = this.mapTimer = 0;
     this.setScore('');
     this.feats.replaceChildren();
-    for (const e of this.root.querySelectorAll('.won')) e.remove();
+    clearTimeout(this.prizeTimer);
+    this.prizes.splice(0)[0]?.remove();
     this.goal = null;
     this.map = new MapView(world.site, world.geo);
     this.attrib.textContent = attribution(world.site.imagery);
@@ -192,25 +225,34 @@ export class Hud {
     const now = performance.now();
     if (now - this.rectsAt > 400) {
       this.rectsAt = now;
-      this.rects = [...this.root.querySelectorAll<HTMLElement>('.lcd, .minimap, .tool, .notice.show')].filter((e) => !e.closest('.bigmap') && e.style.visibility !== 'hidden').map((e) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom] as [number, number, number, number]; }).filter((b) => b[2] - b[0] > 4);
+      this.rects = [...this.root.querySelectorAll<HTMLElement>('.lcd, .minimap, .tool, .notice.show, .score, .won, .attrib')].filter((e) => !e.closest('.bigmap') && e.style.visibility !== 'hidden').map((e) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom] as [number, number, number, number]; }).filter((b) => b[2] - b[0] > 4);
     }
     return this.rects;
   }
 
   setMuted(m: boolean) {
     this.soundBtn.replaceChildren(svg(m ? ICON.mute : ICON.sound));
+    this.soundBtn.ariaLabel = m ? 'Turn the sound on' : 'Turn the sound off';
   }
 
   /** Show a line of guidance; 0 seconds keeps it until replaced. */
   say(text: string, seconds = 4) {
-    this.noticeText.textContent = text;
     this.notice.classList.toggle('show', !!text);
+    this.notice.classList.toggle('hint', seconds === 0);
+    if (text && text !== this.noticeText.textContent) { // the old line stays while the sign goes away; a new one fades in
+      this.noticeText.textContent = text;
+      if (!calm()) this.noticeText.animate({ opacity: [0, 1] }, 160);
+    }
     this.noticeUntil = seconds > 0 ? performance.now() + seconds * 1000 : text ? Infinity : 0;
   }
 
   /** Guidance that stays while a situation lasts and never interrupts a timed message. */
   hint(text: string) {
-    if (text === this.sticky) return;
+    const now = performance.now();
+    if (text === this.sticky) { this.wanted = now; return; }
+    // a line that came and went with every gust could not be read; only the urgent ones do not wait
+    if (!/^(Now|Run)/.test(text) && now - this.wanted < (text ? 350 : 700)) return;
+    this.wanted = now;
     this.sticky = text;
     if (this.noticeUntil === Infinity || performance.now() > this.noticeUntil) this.say(text, 0);
   }
@@ -231,6 +273,7 @@ export class Hud {
     const { input } = this, touch = input.touchMode;
     this.root.classList.toggle('touch', touch);
     this.root.classList.toggle('afoot', s.phase !== 'fly');
+    input.free = s.phase === 'ready';
     this.root.classList.toggle('inside', this.rig.mode === 'pilot' && s.phase === 'fly');
     const ground = s.phase !== 'fly' && !s.over;
     const hide = (e: HTMLElement, v: boolean) => { if (e.hidden !== v) e.hidden = v; };
@@ -248,7 +291,7 @@ export class Hud {
       const p = pull.toFixed(2);
       if (e.dataset.pull !== p) { e.dataset.pull = p; e.style.setProperty('--pull', p); }
       if (t) {
-        const y = clamp(t.y, t.y0, t.y0 + input.touchTravel);
+        const y = clamp(t.y, t.y0, t.y0 + t.travel);
         e.style.transform = `translate(${t.x}px, ${y}px)`;
       } else e.style.transform = '';
     }
@@ -283,10 +326,13 @@ export class Hud {
         const w = Math.round(r.width * pr), hh = Math.round(r.height * pr);
         if (this.bigCanvas.width !== w || this.bigCanvas.height !== hh) { this.bigCanvas.width = w; this.bigCanvas.height = hh; }
         const span = Math.max(3500, Math.hypot(g.pos[0] - s.target.x, g.pos[2] - s.target.z) * 1.35);
-        this.map.draw(this.bigCanvas.getContext('2d')!, w, hh, (g.pos[0] + s.target.x) / 2, (g.pos[2] + s.target.z) / 2, (span / Math.min(w, hh)) * this.bigScale, m, pr);
+        this.map.draw(this.bigCanvas.getContext('2d')!, w, hh, (g.pos[0] + s.target.x) / 2, (g.pos[2] + s.target.z) / 2, (span / Math.min(w, hh)) * this.bigScale, m, pr, pr < 1.5 ? 1 : 0);
       }
     }
   }
+
+  /** What stands in the fields; reading it back from the page would be slower. */
+  private readonly written: Record<string, string> = {};
 
   private nav(s: Session, world: World) {
     const g = s.g, to = this.goal ?? s.target, dx = to.x - g.pos[0], dz = to.z - g.pos[2], d = Math.hypot(dx, dz);
@@ -296,22 +342,25 @@ export class Hud {
   }
 
   private fields(s: Session, world: World) {
-    const { f, units: u } = this, g = s.g;
-    const set = (k: string, v: string) => { if (f[k].textContent !== v) f[k].textContent = v; };
-    set('vario', u.vario(s.vario)); set('varioL', u.varioUnit);
+    const { f, units: u } = this, g = s.g, tight = innerWidth < 600 || innerHeight <= 520, tiny = innerWidth < 385; // asked before anything is written, or the page would lay itself out twice
+    const was = this.written, set = (k: string, v: string) => { if (was[k] !== v) f[k].textContent = was[k] = v; };
+    const v = u.vario(s.vario);
+    set('vario', /^\d/.test(v) ? `+${v}` : v); set('varioU', u.varioUnit);
     f.vario.className = s.vario > 0.1 ? 'climb' : s.vario < -2 ? 'sink' : '';
-    const tight = innerWidth < 480;
-    set('alt', String(u.alt(g.pos[1] - 1))); set('altL', tight ? 'altitude' : `${u.altUnit} altitude`);
-    set('agl', String(u.alt(s.agl))); set('aglL', tight ? 'over ground' : `${u.altUnit} above ground`);
-    set('speed', String(u.speed(s.groundSpeed))); set('speedL', u.speedUnit);
+    // where there is no room the unit takes the place of the words
+    if (tight) set('varioL', u.varioUnit); else set('varioL', /^\d/.test(v) ? 'climb' : s.vario > 0 ? 'climbing' : 'sinking');
+    set('alt', String(u.alt(g.pos[1] - 1))); set('altU', u.altUnit);
+    set('agl', String(u.alt(s.agl))); set('aglU', u.altUnit); set('aglL', tight ? 'over ground' : 'above ground');
+    set('speed', String(u.speed(s.groundSpeed))); set('speedU', u.speedUnit); set('speedL', tight ? u.speedUnit : 'speed');
     set('glide', Number.isFinite(s.glideRatio) && s.phase === 'fly' ? (s.glideRatio > 60 ? '60+' : s.glideRatio.toFixed(1)) : '–');
     const wx = s.wind[0], wz = s.wind[2], ws = Math.hypot(wx, wz), from = wrap360(Math.atan2(-wx, wz) / DEG);
     const facing = this.rig.mode === 'spectator' ? 0 : s.phase === 'fly' ? g.heading : s.heading;
     this.windArrow.style.transform = `rotate(${wrapPi((from + 180) * DEG - facing) / DEG}deg)`;
-    set('wind', String(u.speed(ws))); set('windL', tight ? `wind ${compass(from)}` : `${u.speedUnit} ${compass(from)}`);
+    set('wind', String(u.speed(ws))); set('windU', u.speedUnit); set('windL', tiny ? 'wind' : `wind ${compass(from)}`);
     const n = this.nav(s, world);
     this.navArrow.style.transform = `rotate(${wrapPi(n.bearing - facing) / DEG}deg)`;
-    set('nav', u.dist(n.d));
+    const [far, unit] = u.dist(n.d).split(' ');
+    set('nav', far); set('navU', unit);
     const arr = `${n.arrive >= 0 ? '+' : '−'}${Math.abs(u.alt(n.arrive))} ${u.altUnit}`;
     set('navL', this.goal ? `${this.goal.name.replace('turnpoint', 'point')}${this.goal.name === 'rising air' ? '' : `, ${arr}`}` : n.d < 60 ? 'landing field' : `arrive ${arr}`);
     f.navL.className = n.arrive < 0 ? 'low' : '';

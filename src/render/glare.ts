@@ -99,6 +99,12 @@ export class Glare {
     this.veil.visible = this.amount.value > 0.01 && z < 0.25;
   }
 
+  /** The graphics card has forgotten everything. */
+  renew() {
+    this.query = null;
+    this.asking = this.open = false;
+  }
+
   dispose() {
     if (this.query) this.gl.deleteQuery(this.query);
     this.disc.geometry.dispose();

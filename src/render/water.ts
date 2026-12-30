@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { clamp, smoothstep } from '../core/math';
 import type { Terrain } from '../world/terrain';
+import { painted } from './paint';
 import { shared } from './shared';
 
 const flat = (v: number[]) => {
@@ -29,10 +30,9 @@ let asked = false;
 export function makeWaves(anisotropy: number) {
   if (asked) return;
   asked = true;
-  const w = new Worker(new URL('../workers/material.worker.ts', import.meta.url), { type: 'module' }), N = 256;
-  w.onmessage = (e: MessageEvent<Uint8Array<ArrayBuffer>>) => {
-    w.terminate();
-    const t = new THREE.DataTexture(e.data, N, N);
+  const N = 256;
+  void painted({ waves: N }).then((d) => {
+    const t = new THREE.DataTexture(d, N, N);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.minFilter = THREE.LinearMipmapLinearFilter;
     t.magFilter = THREE.LinearFilter;
@@ -40,8 +40,7 @@ export function makeWaves(anisotropy: number) {
     t.anisotropy = Math.min(8, anisotropy);
     t.needsUpdate = true;
     water.uWaves.value = t;
-  };
-  w.postMessage({ waves: N });
+  });
 }
 
 const lin = (v: number) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
@@ -125,10 +124,15 @@ vec3 mirrored(vec3 p, vec3 r, float spread) {
   vec2 d = r.xz / len;
   vec3 up = normalize(vec3(r.x, max(r.y, 0.02), r.z)), sky = skyRadiance(up);
   if (uCloudRect.w > 0.0 && el > 0.05 && uSunDir.y > 0.1) {
-    vec2 c = p.xz + d * (uWind.w - p.y) / el;
-    float gnd = uReliefRect.w > 0.5 ? reliefAt(c) : p.y;
-    vec2 uv = (c - uSunDir.xz / uSunDir.y * (uWind.w - gnd) - uCloudRect.xy) * uCloudRect.z + 0.5;
-    if (all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) sky = mix(sky, uSunLight * 0.52 + uAmbient, 0.85 * textureLod(uCloudMap, uv, 0.0).r * smoothstep(0.05, 0.2, el));
+    float up_ = uWind.w - p.y, white = 0.0;
+    vec2 to = p.xz - uSunDir.xz / uSunDir.y * (uWind.w - uCloudAlt.x) - uCloudRect.xy;
+    // waves draw a cloud out into a long soft glimmer
+    for (int i = -1; i <= 1; i++) {
+      float e = max(el + float(i) * spread, 0.04);
+      vec2 uv = (to + d * up_ / e) * uCloudRect.z + 0.5, in_ = step(abs(uv - 0.5), vec2(0.5));
+      white += textureLod(uCloudMap, uv, log2(1.0 + up_ / e * spread * 2.0 * uCloudRect.z * 128.0)).r * in_.x * in_.y * smoothstep(0.05, 0.2, e);
+    }
+    sky = mix(sky, uSunLight * 0.52 + uAmbient, 0.28 * white);
   }
 #if MIRROR > 0
   if (uReliefRect.w > 0.5) {

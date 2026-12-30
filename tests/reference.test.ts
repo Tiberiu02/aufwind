@@ -48,6 +48,13 @@ describe('an EN B wing next to published figures', () => {
     expect(t).toBeLessThan(20);
   });
 
+  it('is turned more easily than a tandem, less easily than a mini wing', () => {
+    const circle = (id: string) => { const g = ready(id); fly(g, { brakeR: 0.3, shift: 1 }, 18); return (2 * Math.PI) / Math.hypot(g.w[0], g.w[1], g.w[2]); };
+    const b = circle('kite');
+    expect(circle('pelican')).toBeGreaterThan(b * 1.02);
+    expect(circle('falcon')).toBeLessThan(b * 0.9);
+  });
+
   it('swings back and forth in 5 to 7 seconds and calms down by itself', () => {
     const g = ready('kite'), level = g.pitch;
     fly(g, { brakeL: 0.3, brakeR: 0.3 }, 0.8);
@@ -70,6 +77,19 @@ describe('an EN B wing next to published figures', () => {
     expect(load).toBeLessThan(4.5);
     fly(g, {}, 12);
     expect(g.vel[1]).toBeGreaterThan(-2);
+  });
+
+  it('every wing goes down fast in a spiral, and comes out by itself', () => {
+    for (const id of ['stork', 'swift', 'falcon', 'pelican']) {
+      const g = ready(id);
+      let most = 0, load = 0;
+      fly(g, { brakeR: 0.7, shift: 1 }, 25, () => { most = Math.max(most, -g.vel[1]); load = Math.max(load, g.gLoad); });
+      expect(most, id).toBeGreaterThan(15);
+      expect(most, id).toBeLessThan(23);
+      expect(load, id).toBeLessThan(4.5);
+      fly(g, {}, 14);
+      expect(-g.vel[1], id).toBeLessThan(2.4);
+    }
   });
 
   it('comes down at 2 to 3 m/s with big ears', () => {

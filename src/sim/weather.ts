@@ -143,6 +143,33 @@ function depthMap(h: Float32Array, n: number, k: number): Float32Array {
   return out;
 }
 
+/** Keeps the highest cell of a map at hand while parts of it are lowered; the first one in reading order when several are equal. */
+class Peaks {
+  private readonly m: number;
+  private readonly at: Int32Array;
+  private readonly top: Float64Array;
+  constructor(private readonly n: number, private readonly value: (o: number) => number) {
+    this.m = Math.ceil(n / 16);
+    this.at = new Int32Array(this.m * this.m);
+    this.top = new Float64Array(this.m * this.m);
+    this.update(0, 0, n - 1, n - 1);
+  }
+  update(i0: number, j0: number, i1: number, j1: number) {
+    const { n, m, value } = this;
+    for (let bj = j0 >> 4; bj <= j1 >> 4; bj++) for (let bi = i0 >> 4; bi <= i1 >> 4; bi++) {
+      let w = 0, at = -1;
+      for (let j = bj * 16; j < Math.min(n, bj * 16 + 16); j++) for (let o = j * n + bi * 16, e = Math.min(j * n + n, o + 16); o < e; o++) { const v = value(o); if (v > w) { w = v; at = o; } }
+      this.top[bj * m + bi] = w; this.at[bj * m + bi] = at;
+    }
+  }
+  /** Index of the highest cell, -1 if nothing is above 0. */
+  best() {
+    let w = 0, at = -1;
+    for (let b = 0; b < this.at.length; b++) if (this.top[b] > w || (this.top[b] === w && w > 0 && this.at[b] < at)) { w = this.top[b]; at = this.at[b]; }
+    return at;
+  }
+}
+
 export class Weather {
   readonly cond: Conditions;
   t = 0;
@@ -157,14 +184,17 @@ export class Weather {
   /** Base wind right now, with slow gusts and shifts. */
   private ux = 0;
   private uz = 0;
+  /** How far the wind has carried the eddies along, m. */
+  private readonly drift = { x: 0, z: 0 };
   /** The same without gusts; thermals and their clouds lean with this. */
   private readonly mean: { x: number; z: number };
   /** Thermals close to the player. */
   private near: Thermal[] = [];
   private nearTimer = 0;
-  /** Shelter behind terrain at the player's position. */
+  /** Shelter behind terrain at the player's position, and what it is heading for: looked up four times a second, eased in between. */
   private shelter = 0;
   private rotor = 0;
+  private readonly lee = { shelter: 0, rotor: 0 };
   /** Level of roughness at the player, m/s, for the interface and sound. */
   roughness = 0;
   ready = false;
@@ -211,15 +241,19 @@ export class Weather {
     return new FlowField(n, cell, o.x + (x0 + 0.5) * cell, o.z + (y0 + 0.5) * cell, h);
   }
 
-  /** Load the terrain grids, solve the flow and place the thermals. */
-  async init() {
+  /**
+   * Load the terrain grids, solve the flow and place the thermals.
+   * @param land when the colours of the ground are known, which decide where thermals rise
+   */
+  async init(land?: Promise<void>) {
     const { centre } = this.s;
     const c = await this.loadField(100, 256, centre.x, centre.z);
     this.coarse = c;
     const r = await this.solve(c.heights, c.n, c.cell, true);
     c.fields = r.fields;
     this.maps = r.maps;
-    this.placeThermals();
+    await land;
+    await this.placeThermals();
     this.tickThermals(0);
     this.ready = true;
   }
@@ -238,7 +272,7 @@ export class Weather {
       c.fields = r.fields;
       this.coarse = c;
       this.maps = r.maps;
-      this.placeThermals(this.thermals.filter((t) => c.inside(t.x, t.z, 600)));
+      await this.placeThermals(this.thermals.filter((t) => c.inside(t.x, t.z, 600)));
       this.tickThermals(0);
       this.nearTimer = 0;
       return true;
@@ -271,15 +305,17 @@ export class Weather {
     }
   }
 
-  private placeThermals(keep: Thermal[] = []) {
-    const c = this.coarse!, n = c.n, s = this.s, k = this.cond.thermals;
-    this.thermals = [];
-    if (k <= 0.01) return;
+  /** Looks at every place in the country, a few milliseconds at a time, so that flying never stutters. */
+  private async placeThermals(keep: Thermal[] = []) {
+    const c = this.coarse!, n = c.n, s = this.s, k = this.cond.thermals, list: Thermal[] = [];
+    if (k <= 0.01) { this.thermals = list; return; }
+    let since = performance.now();
+    const rest = async () => { if (performance.now() - since > (this.ready ? 2.5 : 10)) { await new Promise((r) => setTimeout(r, 0)); since = performance.now(); } };
     const R = rng(s.seed + (keep.length ? Math.round(c.ox + c.oz * 3) : 0)), h = c.heights, cell = c.cell;
     const pot = new Float32Array(n * n);
     const rgb: [number, number, number] = [0, 0, 0];
     const tp = Math.max(2, Math.round(550 / cell));
-    for (let j = tp; j < n - tp; j++) for (let i = tp; i < n - tp; i++) {
+    for (let j = tp; j < n - tp; j++, await rest()) for (let i = tp; i < n - tp; i++) {
       const o = j * n + i;
       const gx = (h[o + 1] - h[o - 1]) / (2 * cell), gz = (h[o + n] - h[o - n]) / (2 * cell);
       const l = 1 / Math.sqrt(1 + gx * gx + gz * gz);
@@ -294,22 +330,24 @@ export class Weather {
       if (h[o] > this.cond.base - 250) cover *= 0.15;
       pot[o] = Math.pow(sun, 1.3) * cover * (0.55 + 0.75 * tpi + 0.35 * Math.min(1, Math.hypot(gx, gz)));
     }
+    let peaks: Peaks[] = [];
     const suppress = (x: number, z: number, metres: number) => {
-      const r = metres / cell, ci = (x - c.ox) / cell, cj = (z - c.oz) / cell;
-      for (let j = Math.max(0, Math.floor(cj - r)); j < Math.min(n, cj + r); j++) for (let i = Math.max(0, Math.floor(ci - r)); i < Math.min(n, ci + r); i++) {
+      const r = metres / cell, ci = (x - c.ox) / cell, cj = (z - c.oz) / cell, i0 = Math.max(0, Math.floor(ci - r)), j0 = Math.max(0, Math.floor(cj - r)), i1 = Math.min(n - 1, Math.floor(ci + r)), j1 = Math.min(n - 1, Math.floor(cj + r));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
         const d = Math.hypot(i - ci, j - cj) / r;
         if (d < 1) pot[j * n + i] *= d * d * d * 0.6;
       }
+      for (const p of peaks) p.update(i0, j0, i1, j1);
     };
     let first = 0;
     if (keep.length) for (const v of pot) first = Math.max(first, v);
-    for (const t of keep) { this.thermals.push(t); suppress(t.x, t.z, 1250); }
+    for (const t of keep) { list.push(t); suppress(t.x, t.z, 1250); }
     const push = (x: number, z: number, q: number, hot: boolean) => {
       const ground = c.height(x, z);
       if (ground !== ground) return;
       const depth = Math.max(200, this.cond.base - ground);
       const period = lerp(14, 24, R()) * 60;
-      this.thermals.push({
+      list.push({
         x, z, ground,
         strength: k * lerp(4.3, 8, clamp01(q)) * clamp(Math.pow(depth / 1500, 0.4), 0.55, 1.25),
         radius: lerp(125, 205, R()) * clamp(Math.pow(depth / 1500, 0.35), 0.6, 1.3),
@@ -336,15 +374,14 @@ export class Weather {
     for (const hs of s.hotspots) {
       if (!c.inside(hs.x, hs.z)) continue;
       if (s.launch && !s.coastal && Math.hypot(s.launch.x - hs.x, s.launch.z - hs.z) < 900) continue;
-      if (!this.thermals.some((t) => Math.hypot(t.x - hs.x, t.z - hs.z) < 800)) push(hs.x, hs.z, hs.strength, true);
+      if (!list.some((t) => Math.hypot(t.x - hs.x, t.z - hs.z) < 800)) push(hs.x, hs.z, hs.strength, true);
     }
     // Summits and ridges have the best triggers, but the lower slopes work too: every third one
     // is looked for there, so that a pilot who has sunk below the ridges finds a way up again.
     const deep = depthMap(h, n, Math.max(1, Math.round(900 / cell)));
-    for (let q = this.thermals.length; q < 112; q++) {
-      const low = q % 3 === 2;
-      let best = -1, v = 0, w = 0;
-      for (let o = 0; o < pot.length; o++) { const p = low ? pot[o] * deep[o] : pot[o]; if (p > w) { w = p; v = pot[o]; best = o; } }
+    peaks = [new Peaks(n, (o) => pot[o]), new Peaks(n, (o) => pot[o] * deep[o])];
+    for (let q = list.length; q < 112; q++, await rest()) {
+      const low = q % 3 === 2, best = peaks[low ? 1 : 0].best(), v = best < 0 ? 0 : pot[best];
       if (low && (best < 0 || v < first * 0.16)) continue;
       if (best < 0) break;
       if (!first) first = v;
@@ -352,6 +389,7 @@ export class Weather {
       const i = best % n, j = (best / n) | 0;
       push(c.ox + (i + R() - 0.5) * cell, c.oz + (j + R() - 0.5) * cell, v / first, false);
     }
+    this.thermals = list;
   }
 
   // ------------------------------------------------------------------ time
@@ -378,6 +416,8 @@ export class Weather {
   update(dt: number, px: number, py: number, pz: number) {
     this.t += dt;
     this.gust(this.t);
+    this.drift.x += this.ux * 0.8 * dt;
+    this.drift.z += this.uz * 0.8 * dt;
     this.nearTimer -= dt;
     if (this.nearTimer <= 0) {
       this.nearTimer = 0.25;
@@ -390,6 +430,8 @@ export class Weather {
       const f = this.fine;
       if (this.coarse?.fields && !this.solvingFine && (!f || !f.inside(px, pz, f.n * f.cell * 0.27))) void this.refine(px, pz);
     }
+    this.shelter = damp(this.shelter, this.lee.shelter, 2, dt);
+    this.rotor = damp(this.rotor, this.lee.rotor, 2, dt);
   }
 
   private ground(x: number, z: number) {
@@ -414,8 +456,8 @@ export class Weather {
         if (w > rot) rot = w;
       }
     }
-    this.shelter = sh;
-    this.rotor = smoothstep(0.03, 0.32, rot) * smoothstep(3.2, 9, u);
+    this.lee.shelter = sh;
+    this.lee.rotor = smoothstep(0.03, 0.32, rot) * smoothstep(3.2, 9, u);
   }
 
   // ------------------------------------------------------------------ sampling
@@ -443,19 +485,24 @@ export class Weather {
     const h = (y - q.ground) / span;
     this.core = 0;
     if (h > 1.04) return 0;
-    const l = this.lean(q, y);
+    const k = Math.max(0, Math.min(y, q.top) - q.ground) * this.slant(q), ax = q.x + this.mean.x * k, az = q.z + this.mean.z * k;
+    if ((x - ax) ** 2 + (z - az) ** 2 > 18 * q.radius * q.radius) return 0; // most are far away, further than the edge below can lie
     const wob = 0.14 * q.radius;
-    const cx = q.x + l.x + wob * noise3(this.t / 45, y / 220, q.seed), cz = q.z + l.z + wob * noise3(this.t / 45, y / 220, q.seed + 31.7);
+    const cx = ax + wob * noise3(this.t / 45, y / 220, q.seed), cz = az + wob * noise3(this.t / 45, y / 220, q.seed + 31.7);
     const hh = clamp(h, 0.02, 1);
-    const r = q.radius * (0.55 + 0.75 * Math.pow(hh, 0.45));
-    const d2 = ((x - cx) ** 2 + (z - cz) ** 2) / (r * r);
-    if (d2 > 9) return 0;
+    let r = q.radius * (0.55 + 0.75 * Math.pow(hh, 0.45));
+    let d2 = ((x - cx) ** 2 + (z - cz) ** 2) / (r * r);
+    if (d2 > 6) return 0;
+    // No thermal is a round column: the edge bulges in and out as bubbles rise past.
+    r *= 1 + 0.3 * noise3((x - ax + q.x) / 75, y / 110 - this.t * 0.02, (z - az + q.z) / 75 + q.seed);
+    d2 = ((x - cx) ** 2 + (z - cz) ** 2) / (r * r);
     // strongest in the lower middle, easing off below cloud base
     const prof = Math.pow(hh, 0.22) * (1.18 - 0.62 * hh) * (1 - smoothstep(0.97, 1.04, h));
     const w = q.strength * q.active * prof * smoothstep(0, 35, agl);
-    const e = Math.exp(-d2);
-    this.core = e * q.active * (1 - smoothstep(0.9, 1.04, h));
-    return w * e * (1 - 0.92 * d2);
+    this.core = Math.exp(-d2) * q.active * (1 - smoothstep(0.9, 1.04, h));
+    // An even core, an edge one flies through in a few seconds, and a ring of sinking air around it.
+    const d = Math.sqrt(d2);
+    return 0.93 * w * (1 - smoothstep(0.3, 1, d) - 0.13 * Math.exp(-(((d - 1.4) / 0.4) ** 2)));
   }
 
   /**
@@ -528,9 +575,9 @@ export class Weather {
       out[0] = lerp(out[0], this.mean.x * k, e);
       out[2] = lerp(out[2], this.mean.z * k, e);
     }
-    // What goes up comes down: gentle sink between the thermals.
+    // What goes up comes down: gentle sink between the thermals, with weak bubbles in it.
     const top = this.cond.base + 100;
-    lift -= 0.32 * this.cond.thermals * this.heating() * smoothstep(60, 400, agl) * (1 - smoothstep(top - 300, top, y));
+    if (heat > 0) lift += ((player ? 1.1 * noise3((x - this.drift.x) / 140, y / 190 + this.t / 150, (z - this.drift.z) / 140) : 0) - 0.32) * heat * smoothstep(60, 400, agl) * (1 - smoothstep(top - 300, top, y));
     out[1] += lift;
     return out;
   }
@@ -549,12 +596,12 @@ export class Weather {
 
   /** Fluctuation at a point, to be added to `windAt`. Smaller eddies reach only part of the wing. */
   turbulenceAt(x: number, y: number, z: number, sigma: number, out: Float64Array) {
-    const px = x - this.ux * this.t * 0.8, pz = z - this.uz * this.t * 0.8, t = this.t;
+    const px = x - this.drift.x, pz = z - this.drift.z, t = this.t;
     const a = 1 / 38, b = 1 / 11;
     const s1 = sigma * 1.5, s2 = sigma * 0.95;
-    out[0] = s1 * noise3(px * a, y * a, pz * a + t * 0.04) + s2 * noise3(px * b + 40, y * b, pz * b + t * 0.09);
-    out[1] = s1 * noise3(px * a + 17.3, y * a + t * 0.05, pz * a) + s2 * noise3(px * b, y * b + 60 + t * 0.1, pz * b);
-    out[2] = s1 * noise3(px * a, y * a + 31.1, pz * a - t * 0.04) + s2 * noise3(px * b, y * b, pz * b + 80 - t * 0.09);
+    out[0] = s1 * noise3(px * a, y * a, pz * a + t * 0.04) + s2 * noise3(px * b + 40.37, y * b, pz * b + t * 0.09);
+    out[1] = s1 * noise3(px * a + 17.3, y * a + t * 0.05, pz * a) + s2 * noise3(px * b, y * b + 60.71 + t * 0.1, pz * b);
+    out[2] = s1 * noise3(px * a, y * a + 31.1, pz * a - t * 0.04) + s2 * noise3(px * b, y * b + 0.43, pz * b + 80.53 - t * 0.09);
   }
 
   /** How rough the air is at the player, m/s (standard deviation of gusts). */

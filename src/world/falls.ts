@@ -3,7 +3,7 @@
  * the cliffs are, and where one runs over the other, water falls.
  */
 import * as THREE from 'three';
-import { hash2 } from '../core/math';
+import { hash2, smoothstep } from '../core/math';
 import { sharedMaterial } from '../render/shared';
 import type { Terrain } from './terrain';
 
@@ -134,7 +134,7 @@ export class Falls {
         while (e + 1 < n && calm < 3) { calm = h[e] - h[e + 1] < STEP * 0.75 ? calm + 1 : 0; e++; }
         e = Math.max(i + 3, e - calm);
         const drop = h[i] - h[e];
-        if (drop > 26 && drop / ((e - i) * STEP) > 1.25) this.fall(P, h, i, e, q.s.big[l] ? 2.2 : 1, q, pos, dir, side, more, idx);
+        if (drop > 26 && drop / ((e - i) * STEP) > 1.25) this.fall(P, h, i, e, q.s.big[l] ? 2.2 : 0.45 + 0.55 * smoothstep(25, 110, drop), q, pos, dir, side, more, idx);
         i = e;
       }
     }
@@ -178,13 +178,15 @@ export class Falls {
     }
   }
 
+  /** Foot of the one last heard best. */
+  readonly loudest = { x: 0, z: 0 };
   /** How loud the falls are at a point, 0..1. */
   roar(x: number, y: number, z: number) {
     let v = 0;
     for (const f of this.feet.values()) for (let i = 0; i < f.length; i += 4) {
       // sound comes from the whole height of the fall
       const dy = Math.max(0, f[i + 1] - y, y - f[i + 1] - f[i + 3]), d = Math.hypot(f[i] - x, dy, f[i + 2] - z), reach = 60 + f[i + 3] * 1.4;
-      v = Math.max(v, 1 - d / reach);
+      if (1 - d / reach > v) { v = 1 - d / reach; this.loudest.x = f[i]; this.loudest.z = f[i + 2]; }
     }
     return v;
   }

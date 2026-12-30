@@ -94,7 +94,7 @@ class Windsock {
 
 const COWS = 46;
 const COATS = ['#ffffff', '#ead2bb', '#b59a86', '#f1dcc6', '#8d7a6c'].map(lin);
-interface Cow { x: number; z: number; a: number; s: number; near: { x: number; z: number }; pose: 0 | 1 | 2; coat: V3 }
+interface Cow { /** On the pasture and drawn. */ out?: boolean; x: number; z: number; a: number; s: number; near: { x: number; z: number }; pose: 0 | 1 | 2; coat: V3 }
 
 export class Props {
   readonly group = new THREE.Group();
@@ -104,7 +104,8 @@ export class Props {
   private readonly cows: THREE.InstancedMesh[] = [];
   private readonly casts: (() => void)[] = [];
   private readonly spots: Cow[] = [];
-  private timer = 0;
+  /** When to look around for places again, s. */
+  timer = 0;
   private time = 0;
 
   constructor(private readonly world: World) {
@@ -159,8 +160,10 @@ export class Props {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), yaw = new THREE.Quaternion();
     const n = [0, 0, 0], before = this.cows.reduce((a, o) => a + o.count, 0);
     for (const s of this.spots) {
+      s.out = false;
       if (!s.s || Math.hypot(s.x - cam.x, s.z - cam.z) > 900) continue;
       if (world.season.bare > 0.5 || (world.season.amount > 0.3 && t.heightAt(s.x, s.z) > world.season.line - 250)) continue; // in the barn
+      s.out = true;
       const nrm = t.normalAt(s.x, s.z, 1.5), o = this.cows[s.pose], k = n[s.pose]++;
       q.setFromUnitVectors(up, nrm).multiply(yaw.setFromAxisAngle(up, s.a));
       m.compose(new THREE.Vector3(s.x, t.heightAt(s.x, s.z) - 0.03, s.z), q, new THREE.Vector3(s.s, s.s, s.s));
@@ -169,6 +172,11 @@ export class Props {
     }
     this.cows.forEach((o, i) => { o.count = n[i]; o.instanceMatrix.needsUpdate = o.geometry.attributes.aTint.needsUpdate = true; this.casts[i](); });
     if (before !== n[0] + n[1] + n[2]) world.shadows.touch();
+  }
+
+  /** The six nearest cows on the pasture. */
+  grazing(x: number, z: number, reach: number) {
+    return this.spots.map((s, id) => ({ x: s.x, z: s.z, id, d: s.out ? Math.hypot(s.x - x, s.z - z) : Infinity })).filter((s) => s.d < reach).sort((a, b) => a.d - b.d).slice(0, 6);
   }
 
   update(dt: number, cam: THREE.Vector3) {

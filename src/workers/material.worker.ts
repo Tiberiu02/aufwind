@@ -6,30 +6,25 @@
  * colour of the place.
  */
 import { clamp, hash2, lerp, rng, smoothstep } from '../core/math';
+import { LAYERS } from './layout';
 
-export const LAYERS = ['turf', 'meadow', 'litter', 'stones', 'rock', 'snow', 'sand', 'asphalt'] as const;
-/** One more than the surfaces: hummocks, laid under all of them. */
-export const DEPTH = LAYERS.length + 1;
-export interface MaterialReply {
-  size: number;
-  /** Relief x, relief z, light and dark relative to the average (square root / 2), openness; layer after layer. */
-  data: Uint8Array;
-}
+/** One close-up surface, `size` pixels a side; or the noise of the clouds; or waves. */
+export type MaterialRequest = { size: number; layer: number } | { noise: number } | { waves: number };
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
-ctx.onmessage = (e: MessageEvent<{ size?: number; noise?: number; waves?: number }>) => {
-  if (e.data.waves) { const d = waves(e.data.waves); ctx.postMessage(d, [d.buffer]); return; }
-  if (e.data.noise) { const d = billows(e.data.noise); ctx.postMessage(d, [d.buffer]); return; }
-  const S = e.data.size!, n = S * S * 4;
-  const data = new Uint8Array(n * DEPTH);
-  LAYERS.forEach((name, i) => {
-    const { c, h, bump } = make(name, S);
-    bake(c, h, bump, S, data.subarray(i * n, (i + 1) * n));
-  });
-  hummocks(S, data.subarray(LAYERS.length * n));
-  ctx.postMessage({ size: S, data } satisfies MaterialReply, [data.buffer]);
+ctx.onmessage = (e: MessageEvent<MaterialRequest>) => {
+  const d = 'waves' in e.data ? waves(e.data.waves) : 'noise' in e.data ? billows(e.data.noise) : surface(e.data.size, e.data.layer);
+  ctx.postMessage(d, [d.buffer]);
 };
+
+/** Relief x, relief z, light and dark relative to the average (square root / 2), openness. */
+function surface(S: number, layer: number): Uint8Array {
+  const out = new Uint8Array(S * S * 4), name = LAYERS[layer];
+  if (!name) hummocks(S, out);
+  else { const { c, h, bump } = make(name, S); bake(c, h, bump, S, out, name === 'rock' ? 0 : 0.9); }
+  return out;
+}
 
 /** Tileable waves running along x: slope along and across, the squares of both, height. Mean slope 1. */
 function waves(N: number): Uint8Array {
@@ -163,11 +158,20 @@ class Painter {
   }
 }
 
-/** Tileable value noise. */
+/** Tileable value noise. The corners between which it is drawn out are worked out once. */
 function noise(x: number, y: number, per: number, s: number) {
-  const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
-  const h = (a: number, b: number) => hash2(((a % per) + per) % per, ((b % per) + per) % per, s);
-  return lerp(lerp(h(xi, yi), h(xi + 1, yi), u), lerp(h(xi, yi + 1), h(xi + 1, yi + 1), u), v);
+  const l = (corners[s * 1024 + per] ??= lattice(per, s)), xf = Math.floor(x), yf = Math.floor(y), fx = x - xf, fy = y - yf, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  let i = xf % per, j = yf % per;
+  if (i < 0) i += per;
+  if (j < 0) j += per;
+  const k = i + 1 < per ? i + 1 : 0, a = j * per, b = j + 1 < per ? a + per : 0, p = l[a + i], q = l[b + i], t = p + (l[a + k] - p) * u;
+  return t + (q + (l[b + k] - q) * u - t) * v;
+}
+const corners: Float64Array[] = [];
+function lattice(per: number, s: number) {
+  const l = new Float64Array(per * per);
+  for (let y = 0; y < per; y++) for (let x = 0; x < per; x++) l[y * per + x] = hash2(x, y, s);
+  return l;
 }
 function fbm(x: number, y: number, per: number, oct: number, s: number, ridge = false) {
   let a = 0, w = 0.5, t = 0;
@@ -301,16 +305,23 @@ function hummocks(S: number, out: Uint8Array) {
   }
 }
 
-/** Light and dark, relief from the slopes of the height, and openness from what stands around. */
-function bake(c: Float32Array, h: Float32Array, bump: number, S: number, out: Uint8Array) {
-  const N = S * S, lum = (o: number) => c[o * 3] * 0.2126 + c[o * 3 + 1] * 0.7152 + c[o * 3 + 2] * 0.0722, w = (i: number) => ((i % S) + S) % S;
-  let mean = 0;
-  for (let o = 0; o < N; o++) mean += lum(o) / N;
-  const wide = h.slice(), t = new Float32Array(N), r = Math.max(2, Math.round(S / 100));
+/** Mean over a square of 2 r + 1 pixels around every pixel, twice; the picture goes on at its edges. */
+function soften(a: Float32Array, S: number, r: number) {
+  const t = new Float32Array(S * S), w = (i: number) => ((i % S) + S) % S;
   for (let pass = 0; pass < 2; pass++) {
-    for (let y = 0; y < S; y++) { let s = 0; for (let i = -r; i <= r; i++) s += wide[y * S + w(i)]; for (let x = 0; x < S; x++) { t[y * S + x] = s / (2 * r + 1); s += wide[y * S + w(x + r + 1)] - wide[y * S + w(x - r)]; } }
-    for (let x = 0; x < S; x++) { let s = 0; for (let i = -r; i <= r; i++) s += t[w(i) * S + x]; for (let y = 0; y < S; y++) { wide[y * S + x] = s / (2 * r + 1); s += t[w(y + r + 1) * S + x] - t[w(y - r) * S + x]; } }
+    for (let y = 0; y < S; y++) { let s = 0; for (let i = -r; i <= r; i++) s += a[y * S + w(i)]; for (let x = 0; x < S; x++) { t[y * S + x] = s / (2 * r + 1); s += a[y * S + w(x + r + 1)] - a[y * S + w(x - r)]; } }
+    for (let x = 0; x < S; x++) { let s = 0; for (let i = -r; i <= r; i++) s += t[w(i) * S + x]; for (let y = 0; y < S; y++) { a[y * S + x] = s / (2 * r + 1); s += t[w(y + r + 1) * S + x] - t[w(y - r) * S + x]; } }
   }
+  return a;
+}
+
+/** Light and dark, relief from the slopes of the height, and openness from what stands around. */
+function bake(c: Float32Array, h: Float32Array, bump: number, S: number, out: Uint8Array, even: number) {
+  const N = S * S, w = (i: number) => ((i % S) + S) % S, lum = new Float32Array(N);
+  let mean = 0;
+  for (let o = 0; o < N; o++) { lum[o] = c[o * 3] * 0.2126 + c[o * 3 + 1] * 0.7152 + c[o * 3 + 2] * 0.0722; mean += lum[o] / N; }
+  // a darker corner of the tile would show from the air as a pattern that repeats
+  const wide = soften(h.slice(), S, Math.max(2, Math.round(S / 100))), broad = soften(lum.slice(), S, Math.round(S / 26));
   const k = bump * (S / 512);
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
     const o = y * S + x, l = h[y * S + w(x - 1)], q = h[y * S + w(x + 1)], u = h[w(y - 1) * S + x], d = h[w(y + 1) * S + x];
@@ -318,7 +329,7 @@ function bake(c: Float32Array, h: Float32Array, bump: number, S: number, out: Ui
     out[o * 4] = Math.round((nx * m * 0.5 + 0.5) * 255);
     out[o * 4 + 1] = Math.round((nz * m * 0.5 + 0.5) * 255);
     // square root keeps precision in the dark; 0.5 squared times four is one
-    out[o * 4 + 2] = Math.round(clamp(Math.sqrt(lum(o) / mean) * 0.5, 0, 1) * 255);
+    out[o * 4 + 2] = Math.round(clamp(Math.sqrt(lum[o] / (mean + (broad[o] - mean) * even)) * 0.5, 0, 1) * 255);
     out[o * 4 + 3] = Math.round(clamp(0.78 + (h[o] - wide[o]) * 1.5, 0.2, 1) * 255);
   }
 }

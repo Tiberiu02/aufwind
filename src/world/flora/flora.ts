@@ -425,6 +425,11 @@ export class Flora {
     });
   }
 
+  /** The pictures are gone from the graphics card. */
+  renew() {
+    this.species.forEach((_, i) => this.want(i));
+  }
+
   /** Species still without a picture. */
   get pending() {
     return this.waiting + this.todo.length;

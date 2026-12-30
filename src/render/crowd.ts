@@ -84,16 +84,21 @@ interface Spot { x: number; z: number; heading: number; kind: number; lift: numb
 
 export class Crowd {
   readonly group = new THREE.Group();
-  private readonly meshes: THREE.InstancedMesh[];
+  private meshes: THREE.InstancedMesh[] = [];
   private readonly casters: (() => void)[] = [];
   private readonly spots: Spot[] = [];
   private readonly found = [false, false];
-  private timer = 0;
+  /** When to look around for places again, s. */
+  timer = 0;
   private time = 0;
   private joy = 0;
   private readonly e = new THREE.Euler();
 
-  constructor(private readonly world: World) {
+  constructor(private readonly world: World) {}
+
+  /** It takes a while to model the people, so that happens only when the ground they will stand on is on its way. */
+  private gather() {
+    const { world } = this;
     models ??= { people: [...PEOPLE.map(([p, c]) => person(p, c)), ...PEOPLE.slice(ONLOOKER).map(([, c]) => person(4, c))], wing: laidOut() };
     const mat = solidMaterial({ instanced: true, side: THREE.DoubleSide }), R = rng(world.site.id.length * 77 + 5), white = lin('#ffffff');
     this.meshes = [...models.people.slice(0, WING), models.wing, ...models.people.slice(WING)].map((g, i) => {
@@ -189,6 +194,7 @@ export class Crowd {
     if (this.group.visible !== show) { this.group.visible = show; this.timer = 0; if (!show) { for (const m of this.meshes) m.count = 0; for (const c of this.casters) c(); this.world.shadows.touch(); } }
     this.timer -= dt;
     if (!show) return;
+    if (!this.meshes.length) this.gather();
     let moving = this.joy > 0;
     for (const s of this.spots) {
       if (s.kind < ONLOOKER || s.kind === WING) continue;
@@ -239,6 +245,6 @@ export class Crowd {
 
   dispose() {
     for (const m of this.meshes) { m.geometry.dispose(); m.dispose(); }
-    (this.meshes[0].material as THREE.Material).dispose();
+    (this.meshes[0]?.material as THREE.Material | undefined)?.dispose();
   }
 }

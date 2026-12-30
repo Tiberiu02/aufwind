@@ -18,6 +18,7 @@ import type { Forest } from './forest';
 import type { Roads } from './roads';
 import { vectorUrl } from './sources';
 import type { Terrain } from './terrain';
+import { Surveyed, type Known } from './surveyed';
 import { chair, gondola, tram } from './vehicles';
 
 const Z = 14;
@@ -41,6 +42,12 @@ interface Tile {
   raised: number;
   look: number;
   used: number;
+  /** Where every house begins in the index, the index with all of them, and which make way for a surveyed one. */
+  from: Uint32Array | null;
+  whole: Uint32Array | null;
+  gone: Uint8Array | null;
+  /** Rectangle around every house: x and z from and to, m from the corner. */
+  rects: Float32Array | null;
 }
 
 interface Solid {
@@ -91,22 +98,31 @@ export class Scenery {
   private readonly labelTiles = new Set<string>();
   private readonly rgb: [number, number, number] = [0, 0, 0];
   private time = 0;
+  /** Something has arrived: ask for the next pieces right away. */
+  private due = true;
   loadedTiles = 0;
   private closed = false;
   forest: Forest | null = null;
   roads: Roads | null = null;
   falls: Falls | null = null;
+  private readonly real: Surveyed | null = null;
 
-  constructor(private readonly geo: GeoFrame, private readonly terrain: Terrain, private readonly q: Quality, private readonly alpineHouses: boolean, private readonly shadows: SunShadows, private readonly free: VectorRequest['free']) {
+  constructor(private readonly geo: GeoFrame, private readonly terrain: Terrain, private readonly q: Quality, private readonly alpineHouses: boolean, private readonly shadows: SunShadows, private readonly free: VectorRequest['free'], swiss = false) {
     this.worker = new Worker(new URL('../workers/vector.worker.ts', import.meta.url), { type: 'module' });
     this.worker.onmessage = (e: MessageEvent<VectorReply | RaiseReply>) => {
       const d = e.data;
       if ('position' in d) { this.raises.get(d.id)?.(d); this.raises.delete(d.id); return; }
       this.waits.get(d.id)?.(d);
       this.waits.delete(d.id);
+      this.due = true;
     };
+    if (swiss && q.survey) {
+      this.real = new Surveyed(geo, terrain, q.survey, this.houseMat, shadows, free, (x, z) => this.houseAt(x, z));
+      this.real.onChange = (x0, z0, x1, z1) => { for (const t of this.tiles.values()) if (t.houses && t.ox < x1 && t.oz < z1 && t.ox + t.size > x0 && t.oz + t.size > z0) this.makeWay(t); this.nearX = 1e9; };
+      this.group.add(this.real.group);
+    }
     this.group.add(this.cableGroup);
-    const ask = () => { if (!this.closed) vectorUrl().then((u) => { this.url = u; }, () => setTimeout(ask, 8000)); };
+    const ask = () => { if (!this.closed) vectorUrl().then((u) => { this.url = u; this.due = true; }, () => setTimeout(ask, 8000)); };
     ask();
   }
 
@@ -129,13 +145,17 @@ export class Scenery {
     }
   }
 
-  update(dt: number, cam: THREE.Vector3, focus: { x: number; y: number; z: number }) {
+  /** @param hidden nobody sees the picture yet, and everything waits for what is still missing */
+  update(dt: number, cam: THREE.Vector3, focus: { x: number; y: number; z: number }, hidden = false) {
     this.frame++;
     this.time += dt;
+    this.eye.copy(cam);
     if (!this.url) return;
-    if (this.frame % 60 === 1 || !this.labelTiles.size) this.loadLabels(focus.x, focus.z);
+    // names come last: half a megabyte that nothing waits for
+    if ((this.frame % 60 === 1 || !this.labelTiles.size) && !(hidden && this.todo)) this.loadLabels(focus.x, focus.z);
     const size = this.geo.tileSize(Z);
-    if (this.frame % 12 === 1) {
+    if (this.frame % (hidden ? 3 : 12) === 1 || this.due) {
+      this.due = false;
       // ---- which map tiles are needed
       const reach = Math.max(this.q.scenery * 1.1, this.q.forest.reach, 1200);
       const a = this.geo.tileAt(Z, cam.x - reach, cam.z - reach), b = this.geo.tileAt(Z, cam.x + reach, cam.z + reach);
@@ -156,19 +176,20 @@ export class Scenery {
       for (const [k, t] of this.tiles) if (t.state !== 'loading' && this.frame - t.used > 900) { this.dropTile(t); this.tiles.delete(k); }
       for (const t of this.tiles.values()) if (t.state === 'ready' && t.data) this.refreshHouses(t, cam);
     }
+    this.real?.update(dt, cam, hidden);
     this.moveCabins(cam);
   }
 
   /** Pieces that are still on their way. */
   get todo() {
-    let n = this.tiles.size ? 0 : 1;
-    for (const t of this.tiles.values()) if (t.state === 'loading' || t.raising) n++;
+    let n = (this.tiles.size ? 0 : 1) + (this.real?.todo ?? 0);
+    for (const t of this.tiles.values()) if (t.state === 'loading' || t.raising || (!t.ground && this.wanted(t))) n++;
     return n;
   }
 
   private loadTile(x: number, y: number) {
     const o = this.geo.tileOrigin(Z, x, y), key = `${x}/${y}`;
-    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size: this.geo.tileSize(Z), data: null, houses: null, caster: null, raising: false, ground: null, raised: 0, look: 0, used: this.frame };
+    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size: this.geo.tileSize(Z), data: null, houses: null, caster: null, raising: false, ground: null, raised: 0, look: 0, used: this.frame, from: null, whole: null, gone: null, rects: null };
     this.tiles.set(key, t);
     void this.ask(Z, x, y, false).then((r) => {
       t.state = r.ok ? 'ready' : 'failed';
@@ -179,10 +200,27 @@ export class Scenery {
       for (const l of r.lines) this.addCable(l.kind, l.pts);
       this.roads?.add(key, r.roads);
       this.falls?.add(key, x, y, t.ox, t.oz, t.size, r.streams);
+      if (this.real) {
+        const n = r.outlineAt.length - 1, mid = new Float32Array(n * 2), rects = (t.rects = new Float32Array(n * 4));
+        for (let i = 0; i < n; i++) {
+          let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+          for (let k = r.outlineAt[i]; k < r.outlineAt[i + 1]; k++) { const x = r.outline[k * 2], z = r.outline[k * 2 + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+          rects.set([x0, z0, x1, z1], i * 4);
+        }
+        for (let i = 0; i < n; i++) { mid[i * 2] = t.ox + r.outline[r.outlineAt[i] * 2]; mid[i * 2 + 1] = t.oz + r.outline[r.outlineAt[i] * 2 + 1]; }
+        this.real.expect(mid);
+      }
     });
   }
 
   // ------------------------------------------------------------------ houses
+
+  private readonly eye = new THREE.Vector3(1e9, 0, 0);
+  /** Do houses stand here, close enough to be drawn, on ground that is known well enough? */
+  private wanted(t: Tile) {
+    if (t.state !== 'ready' || !t.data || t.data.outlineAt.length < 2) return false;
+    return Math.hypot(Math.max(t.ox - this.eye.x, 0, this.eye.x - t.ox - t.size), Math.max(t.oz - this.eye.z, 0, this.eye.z - t.oz - t.size)) < this.q.scenery * 0.95 && this.terrain.resolutionAt(t.ox + t.size / 2, t.oz + t.size / 2) <= 9;
+  }
 
   private refreshHouses(t: Tile, cam: THREE.Vector3) {
     const d = Math.hypot(Math.max(t.ox - cam.x, 0, cam.x - t.ox - t.size), Math.max(t.oz - cam.z, 0, cam.z - t.oz - t.size)), R = this.q.scenery;
@@ -227,6 +265,38 @@ export class Scenery {
   private readonly seat: [number, number] = [0, 0];
   private readonly mid: [number, number] = [0, 0];
 
+  /** Hides the houses in whose place a surveyed one stands, and brings back the others. */
+  private makeWay(t: Tile) {
+    const d = t.data, index = t.houses?.geometry.index;
+    if (!this.real || !d || !index || !t.from || !t.whole || !t.gone) return;
+    let changed = false;
+    for (let i = 0; i < t.gone.length; i++) {
+      const gone = this.real.covers(d.outline, d.outlineAt[i], d.outlineAt[i + 1], t.ox, t.oz) ? 1 : 0;
+      if (gone === t.gone[i]) continue;
+      t.gone[i] = gone;
+      changed = true;
+      const a = t.from[i], b = t.from[i + 1], to = index.array as Uint32Array;
+      if (gone) to.fill(0, a, b); else to.set(t.whole.subarray(a, b), a);
+      index.addUpdateRange(a, b - a);
+    }
+    if (changed) { index.needsUpdate = true; this.shadows.touch(); }
+  }
+
+  /** The house of the map in this place. */
+  private houseAt(x: number, z: number): Known | null {
+    for (const t of this.tiles.values()) {
+      if (!t.data || x < t.ox - 40 || z < t.oz - 40 || x > t.ox + t.size + 40 || z > t.oz + t.size + 40) continue;
+      const { outline: o, outlineAt: at, look } = t.data, px = x - t.ox, pz = z - t.oz, b = t.rects!;
+      for (let i = 0; i + 1 < at.length; i++) {
+        if (px < b[i * 4] || pz < b[i * 4 + 1] || px > b[i * 4 + 2] || pz > b[i * 4 + 3]) continue;
+        let inside = false;
+        for (let k = at[i], j = at[i + 1] - 1; k < at[i + 1]; j = k++) if (o[k * 2 + 1] > pz !== o[j * 2 + 1] > pz && px < ((o[j * 2] - o[k * 2]) * (pz - o[k * 2 + 1])) / (o[j * 2 + 1] - o[k * 2 + 1]) + o[k * 2]) inside = !inside;
+        if (inside) return { seed: look[i * 3], colour: look[i * 3 + 1] };
+      }
+    }
+    return null;
+  }
+
   private putHouses(t: Tile, r: RaiseReply) {
     this.takeHouses(t);
     const g = new THREE.BufferGeometry();
@@ -240,6 +310,7 @@ export class Scenery {
     m.position.set(t.ox, 0, t.oz);
     this.group.add(m);
     t.houses = m;
+    if (this.real) { t.from = r.from; t.whole = r.index.slice(); t.gone = new Uint8Array(r.from.length - 1); this.makeWay(t); }
     t.caster = new THREE.Mesh(g, this.shadows.solid);
     t.caster.position.copy(m.position);
     t.caster.frustumCulled = false;
@@ -436,6 +507,7 @@ export class Scenery {
         this.near.push({ x: H[i], z: H[i + 1], y0: y - 2, y1: y + Math.max(3, H[i + 5]), r: 0, tree: false, hl: H[i + 2], hw: H[i + 3], a: H[i + 4] });
       }
     }
+    this.real?.each(x, z, R, (cx, cz, hl, hw, a, y0, y1) => this.near.push({ x: cx, z: cz, y0: y0 - 2, y1, r: 0, tree: false, hl, hw, a }));
   }
 
   obstacle(x: number, y: number, z: number, r: number): 'tree' | 'house' | 'line' | null {
@@ -506,9 +578,24 @@ export class Scenery {
     return new Float32Array(out);
   }
 
+  /** Outlines of the houses of a level 14 tile that touch a square: number of corners, then x, z of each, in metres from its corner. */
+  housesIn(x: number, y: number, ox: number, oz: number, size: number): Float32Array {
+    const t = this.tiles.get(`${x}/${y}`), out: number[] = [];
+    if (!t?.data) return new Float32Array(0);
+    const { outline: o, outlineAt: at } = t.data, dx = t.ox - ox, dz = t.oz - oz;
+    for (let i = 0; i + 1 < at.length; i++) {
+      const px = o[at[i] * 2] + dx, pz = o[at[i] * 2 + 1] + dz;
+      if (px < -60 || pz < -60 || px > size + 60 || pz > size + 60) continue;
+      out.push(at[i + 1] - at[i]);
+      for (let k = at[i]; k < at[i + 1]; k++) out.push(o[k * 2] + dx, o[k * 2 + 1] + dz);
+    }
+    return new Float32Array(out);
+  }
+
   dispose() {
     this.closed = true;
     this.worker.terminate();
+    this.real?.dispose();
     for (const t of this.tiles.values()) this.dropTile(t);
     this.cableGroup.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
     this.houseMat.dispose();
