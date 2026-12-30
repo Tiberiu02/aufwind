@@ -7,6 +7,7 @@ import { Smoke } from '../render/smoke';
 import { Stage, guessQuality, type QualityName } from '../render/stage';
 import type { Conditions } from '../sim/weather';
 import { wingById } from '../sim/wings';
+import { Curtain } from '../ui/curtain';
 import { duration, h } from '../ui/dom';
 import { Hud } from '../ui/hud';
 import { Labels } from '../ui/labels';
@@ -50,6 +51,7 @@ export class App {
   readonly hud: Hud;
   readonly menu: Menu;
   readonly labels: Labels;
+  readonly curtain: Curtain;
   private readonly white: HTMLElement;
   private readonly counter = h('p', { class: 'counter' });
   private counterTimer = 0;
@@ -108,6 +110,7 @@ export class App {
     this.labels = new Labels(ui, this.units);
     this.white = h('div', { class: 'white' });
     ui.append(this.white, this.counter);
+    this.curtain = new Curtain(ui, canvas, () => this.stop());
     this.counter.hidden = !s.counter;
     this.stage.pace.saver = s.rate === 'save';
     this.input = new Input(canvas);
@@ -184,6 +187,9 @@ export class App {
 
   /** Load a site and let a glider fly there behind the menu. */
   open(site: Site, cond: Conditions = this.menu.conditions) {
+    this.cover();
+    const usual = defaultConditions(site);
+    this.curtain.place(!site.own && !cond.fog && Math.abs(cond.time - usual.time) < 1.3 && Math.abs(cond.dayOfYear - usual.dayOfYear) < 40 ? site.id : null);
     this.dropFlight();
     if (this.world) this.world.dispose();
     this.store.settings.site = site.id;
@@ -214,7 +220,48 @@ export class App {
     this.mode = 'menu';
     this.dropFlight();
     this.menu.setStatus('');
+    this.curtain.announce(null);
+    this.menu.show(true);
   }
+
+  /** The player does not want to wait for the flight. */
+  private stop() {
+    if (this.mode !== 'loading') return;
+    this.recall();
+    if (this.world.ready) this.demo();
+  }
+
+  /** The present picture stays on the screen while the scene behind it is rebuilt. */
+  private cover() {
+    this.calm = this.readyAt = 0;
+    if (!this.curtain.up) this.stage.render(this.time);
+    this.curtain.freeze();
+    this.stage.covered = true;
+    this.labels.enabled = false;
+  }
+  /** Pictures in a row for which nothing was missing any more. */
+  private calm = 0;
+  private hidden = 0;
+  private most = 1;
+
+  /** Everything is there: show it. */
+  private uncover() {
+    this.stage.covered = false;
+    this.stage.pace.reset();
+    this.curtain.lift();
+    this.labels.enabled = this.store.settings.labels;
+  }
+
+  /** While the view is hidden: is the country around the eye complete, or complete enough after a long wait? */
+  private look() {
+    const w = this.world, waited = (performance.now() - this.curtain.since) / 1000;
+    if (!w.ready) { this.calm = 0; this.readyAt = waited; return false; }
+    this.most = Math.max(this.most, w.missing);
+    this.calm = w.missing ? 0 : this.calm + 1;
+    return this.calm > 13;
+  }
+  /** Seconds it took until the base was there. */
+  private readyAt = 0;
 
   private newFlight(airborne: boolean) {
     this.dropFlight();
@@ -286,10 +333,16 @@ export class App {
     this.ringMode = rings;
     this.climbMode = climb;
     this.sound.start();
+    this.hud.hide();
     this.lessonMode = lesson || climb;
     this.failure = false;
-    this.menu.setStatus('Laying out the wing');
+    this.cover();
+    this.menu.show(false);
+    this.most = 1;
+    this.curtain.announce(null);
+    this.curtain.announce(this.world.site.name, this.world.ready ? 'Laying out the wing' : 'Loading the terrain');
     this.mode = 'loading';
+    this.laid = 0;
     this.loadingSince = performance.now();
     this.warp = 1;
     const day = this.world.cond;
@@ -303,12 +356,21 @@ export class App {
     if (this.input.touchMode) void document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
   }
 
+  private laid = 0;
+  /** Instruments and map get ready while the flight is still being prepared. */
+  private ready() {
+    if (this.laid++) return;
+    this.hud.begin(this.world);
+  }
+
   private begin() {
     this.mode = 'flying';
-    this.menu.setStatus('');
+    this.curtain.announce(null);
+    this.uncover();
     this.menu.show(false);
     if (this.race && !this.task) { this.task = new Task(this.world); this.stage.scene.add(this.task.group); }
-    this.hud.begin(this.world);
+    this.ready();
+    this.hud.show();
     this.judge = new Judge();
     this.hinted = false;
     this.summits = new Summits(this.world.scenery.peaks, this.overGround, this.world.geo, this.store);
@@ -339,7 +401,9 @@ export class App {
     this.lesson = new Lesson(this.lessonMode && !this.climbMode, !this.store.settings.taught, !!this.world.site.coastal, () => this.input.touchMode, (v) => `${this.units.speed(v)} ${this.units.speedUnit}`);
     this.reportDelay = 0;
     if (this.climbMode) this.startClimb();
-    this.stage.camera.clearViewOffset();
+    this.menuOffset.x = 0;
+    this.menuOffset.y = this.bar / 2;
+    this.hud.update(0.2, this.session!, this.world); // no empty instruments, not even for one picture
     const day = this.menu.day;
     if (day && !this.lessonMode) { const c = this.challenges.find((x) => x.id === day.challenge.id)!; this.hud.say(`Flight of the day: ${c.name.toLowerCase()}. Gold ${c.less ? 'within' : 'from'} ${resultText(c, c.levels[2], this.units)}`, 6); }
   }
@@ -404,6 +468,7 @@ export class App {
   }
 
   leave() {
+    this.cover();
     this.mode = 'menu';
     this.input.enabled = false;
     this.hud.hide();
@@ -599,6 +664,7 @@ export class App {
     this.view = new GliderView(s.g, this.hud.deckTexture, this.stage.quality.name !== 'low');
     this.stage.scene.add(this.view.group);
     this.rig.set(this.store.settings.camera);
+    this.laid = 0;
     this.begin();
   }
 
@@ -619,7 +685,7 @@ export class App {
     const s = this.store.settings;
     if (k === 'volume') this.sound.volume = s.volume;
     else if (k === 'vario') this.sound.varioOn = s.vario;
-    else if (k === 'labels') this.labels.enabled = s.labels;
+    else if (k === 'labels') this.labels.enabled = s.labels && !this.curtain.up;
     else if (k === 'traffic') this.world.showTraffic = s.traffic;
     else if (k === 'counter') this.counter.hidden = !s.counter;
     else if (k === 'rate') { this.stage.pace.saver = s.rate === 'save'; this.stage.pace.reset(); }
@@ -635,12 +701,13 @@ export class App {
       if (top?.querySelector('.settings, .credits, .logbook')) { top.remove(); return; }
     }
     if (a === 'mute') { this.sound.muted = !this.sound.muted; this.hud.setMuted(this.sound.muted); return; }
-    if (a === 'labels') { s.labels = !s.labels; this.labels.enabled = s.labels; this.store.save(); return; }
+    if (a === 'labels') { s.labels = !s.labels; this.labels.enabled = s.labels && !this.curtain.up; this.store.save(); return; }
     if (this.mode === 'photo') { if (a === 'photo' || a === 'pause') this.endPhoto(); return; }
     if (this.mode === 'replay') { if (a === 'pause') this.endReplay(); else if (a === 'photo') this.startPhoto(); return; }
     if (a === 'photo' && (this.mode === 'flying' || this.mode === 'paused')) { this.startPhoto(); return; }
     if (this.mode === 'paused' && a === 'pause') { this.dialog?.close(); this.resume(); return; }
     if (a === 'smoke' && (this.mode === 'flying' || this.mode === 'paused')) { s.smoke = !s.smoke; this.store.save(); this.hud.say(s.smoke ? 'Smoke on' : 'Smoke off', 1.4); return; }
+    if (this.mode === 'loading' && a === 'pause') { this.stop(); return; }
     if (this.mode !== 'flying') return;
     if (a === 'pause' || a === 'help') { if (this.hud.mapOpen) this.hud.toggleMap(); else this.pause(); }
     else if (a === 'camera') { this.rig.next(); this.hud.cameraName(); if (this.rig.mode !== 'spectator' && this.rig.mode !== 'orbit') { s.camera = this.rig.mode; this.store.save(); } }
@@ -711,11 +778,14 @@ export class App {
 
     if (!world.ready && (mode === 'menu' || mode === 'loading')) {
       this.waiting += dt;
-      if (this.waiting > 1.5 && !this.seeking && !this.failure) this.menu.setStatus(this.waiting > 9 && world.terrain.failures > 3 ? 'The map servers do not answer. Check the connection and reload the page.' : 'Loading the terrain');
+      if (this.waiting > 1.5 && !this.seeking && !this.failure) this.menu.setStatus(this.trouble ?? 'Loading the terrain');
     } else if (this.waiting > 0) { this.waiting = 0; if (mode === 'menu' && !this.seeking && !this.failure) this.menu.setStatus(''); }
     if (mode === 'menu') {
       if (!s && world.ready) { this.demo(); s = this.session; }
-      if (s && this.auto) {
+      if (this.curtain.up) { const done = this.look(); if (s && (done || (performance.now() - this.curtain.since) / 1000 - this.readyAt > (this.curtain.picture ? 11 : 6))) this.uncover(); }
+      // Behind the still everything waits in the place where the still was taken.
+      if (s && this.auto && this.curtain.up && this.menuTime > 1.5) { /* wait */ }
+      else if (s && this.auto) {
         s.update(dt, this.auto.update(dt));
         if (s.over || s.phase !== 'fly' || s.agl < 25) this.demo();
         this.menuTime += dt;
@@ -723,11 +793,13 @@ export class App {
         this.rig.pitch = 0.05 + 0.04 * Math.sin(this.menuTime * 0.11);
       }
       this.profileTimer -= dt;
-      if (this.profileTimer <= 0 && world.terrain.rootsReady) { this.menu.drawProfile(world); this.profileTimer = 1.5; }
+      if (this.profileTimer <= 0 && world.terrain.rootsReady && (world.terrain.resolutionAt(world.launch.x, world.launch.z) < 30 || performance.now() - this.curtain.since > 8000)) { this.menu.drawProfile(world); this.profileTimer = 1.5; }
     } else if (mode === 'loading' && s) {
       s.settle();
-      const res = world.terrain.resolutionAt(world.launch.x, world.launch.z), wait = performance.now() - this.loadingSince;
-      if (world.ready && (!this.rings || this.rings.ready || this.rings.failed) && (res < 0.9 || (wait > 5000 && res < 4) || wait > 12000)) this.begin();
+      if (world.ready) { this.ready(); s.update(dt, this.idle); this.hud.update(dt, s, world); }
+      const res = world.terrain.resolutionAt(world.launch.x, world.launch.z), wait = performance.now() - this.loadingSince, done = this.look();
+      this.curtain.announce(world.site.name, world.ready ? 'Laying out the wing' : this.trouble ?? 'Loading the terrain', world.ready ? 0.25 + 0.75 * (1 - world.missing / this.most) : 0.2 * (1 - Math.exp(-wait / 4000)));
+      if (world.ready && (!this.rings || this.rings.ready || this.rings.failed) && ((done && res < 0.9 && this.laid > 40) || (wait > 7000 && res < 1.5) || (wait > 10000 && res < 4) || wait > 15000)) { this.begin(); }
     } else if (mode === 'flying' && s) {
       s.settle();
       const steps = s.phase === 'fly' && s.agl > 60 ? this.warp : 1;
@@ -763,7 +835,7 @@ export class App {
       if (!still) v.update(this.time, dt, pose, s.runSpeed, s.rough, s.canopyPitch, s.inflation, s.footY, undefined, s.canopyPitch > 0.7 ? s.layRoll : 0, this.overGround);
       const film = mode === 'replay' && this.replay?.view === 'film' ? this.replay : null;
       if (this.photo) this.photo.apply(dt); else if (film) film.film.update(dt, film.t, film.speed, s, stage.camera); else this.rig.update(still ? 0 : dt, s, v);
-      if (mode === 'menu') this.shiftView(dt);
+      if (!this.photo) this.shiftView(dt);
       stage.camera.updateMatrixWorld();
       const here = { x: g.pos[0], y: g.pos[1], z: g.pos[2] };
       world.showLift = (this.store.settings.lift || !!this.climb?.show) && mode !== 'menu';
@@ -776,25 +848,36 @@ export class App {
         coastal: !!world.site.coastal, falls: world.falls.roar(g.pos[0], g.pos[1], g.pos[2]), cows: !!world.site.cows && world.season.bare < 0.5 && world.season.line > world.site.launch.altitude + 150, forest: world.site.flora !== 'shrub', village: world.village(g.pos[0], g.pos[2], s.agl), collapsed: g.collapsed, brake: Math.min(g.brakeL, g.brakeR),
       });
     } else {
-      if (mode === 'menu') this.shiftView(dt);
+      this.shiftView(dt);
       stage.camera.updateMatrixWorld();
       const c = stage.camera.position;
       world.update(dt, { x: c.x, y: c.y, z: c.z });
     }
-    stage.render(this.time);
+    // what nobody sees is drawn only now and then, to get everything onto the graphics card
+    if (!this.curtain.up || this.calm > 6 || this.hidden++ % 3 === 0) stage.render(this.time);
     const p = s?.g.pos;
     const edge = mode !== 'menu' ? { left: 0, right: 0 } : innerWidth < 760 ? { left: innerWidth, right: 0 } : this.menu.covered();
-    this.labels.update(dt, stage.camera, p && this.rig.mode !== 'pilot' ? s!.phase === 'fly' ? { x: p[0], y: p[1] + 2.6, z: p[2], r: 5.4 } : { x: p[0], y: p[1], z: p[2], r: 1.6 } : undefined, edge.left, edge.right, mode === 'menu' ? [] : this.hud.covers());
-    if (this.frames === 3) stage.canvas.classList.add('lit');
+    this.labels.update(dt, stage.camera, stage.width, stage.height, p && this.rig.mode !== 'pilot' ? s!.phase === 'fly' ? { x: p[0], y: p[1] + 2.6, z: p[2], r: 5.4 } : { x: p[0], y: p[1], z: p[2], r: 1.6 } : undefined, edge.left, edge.right, mode === 'menu' ? [] : this.hud.covers());
   }
 
-  /** Centre the picture on the part of the window the menu leaves free. */
+  /** Height of the browser's own bars that lie over the lower end of the picture, on phones. */
+  private get bar() {
+    return Math.max(0, this.stage.height - innerHeight);
+  }
+
+  /** Centre the picture on what can be seen of it: the part the menu leaves free, above the browser's bar. */
   private shiftView(dt: number) {
-    const c = this.menu.covered(), W = innerWidth, H = innerHeight, cam = this.stage.camera;
-    const tx = (c.right - c.left) / 2, ty = innerWidth < 760 ? H * 0.16 : 0;
-    this.menuOffset.x = damp(this.menuOffset.x, tx, 4, dt);
-    this.menuOffset.y = damp(this.menuOffset.y, ty, 4, dt);
-    cam.setViewOffset(W, H, this.menuOffset.x, this.menuOffset.y, W, H);
+    const { width: W, height: H, camera: cam } = this.stage, o = this.menuOffset, menu = this.mode === 'menu', c = menu ? this.menu.covered() : { left: 0, right: 0 };
+    const tx = (c.right - c.left) / 2, ty = (menu && innerWidth < 760 ? H * 0.16 : 0) + this.bar / 2, k = this.curtain.up ? 60 : 4;
+    o.x = damp(o.x, tx, k, dt);
+    o.y = damp(o.y, ty, k, dt);
+    if (menu && this.curtain.up) this.curtain.align(o.x, o.y);
+    if (Math.abs(o.x) + Math.abs(o.y) > 0.3 || tx || ty) cam.setViewOffset(W, H, o.x, o.y, W, H); else cam.clearViewOffset();
+  }
+
+  /** What the player should know when the map servers stay silent. */
+  private get trouble() {
+    return this.waiting > 9 && this.world.terrain.failures > 3 ? 'The map servers do not answer. Check the connection and reload the page.' : null;
   }
 
   /** Numbers for tests and bug reports. */

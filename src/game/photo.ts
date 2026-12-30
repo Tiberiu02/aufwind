@@ -90,7 +90,7 @@ export class PhotoMode {
 
   /** Move sideways and up by pixels of the view. */
   private shift(x: number, y: number) {
-    const k = (2 * this.dist * Math.tan((this.fov * DEG) / 2)) / innerHeight, c = Math.cos(this.yaw), s = Math.sin(this.yaw);
+    const k = (2 * this.dist * Math.tan((this.fov * DEG) / 2)) / this.stage.height, c = Math.cos(this.yaw), s = Math.sin(this.yaw);
     this.pan.x += c * x * k; this.pan.z -= s * x * k; this.pan.y += y * k;
     this.pan.clampLength(0, 3000);
   }
@@ -116,8 +116,8 @@ export class PhotoMode {
     cam.fov = this.fov; cam.near = 0.2;
     // the subject stays in the middle of what the controls leave free
     const cover = this.busy || this.root.classList.contains('bare') ? 0 : this.panel.offsetHeight + 18;
-    this.lift = this.busy ? 0 : damp(this.lift, cover > innerHeight * 0.24 ? cover / 2 : 0, 8, dt);
-    if (this.lift > 0.5) cam.setViewOffset(innerWidth, innerHeight, 0, this.lift, innerWidth, innerHeight); else cam.clearViewOffset();
+    this.lift = this.busy ? 0 : damp(this.lift, cover > this.stage.height * 0.24 ? cover / 2 : 0, 8, dt);
+    if (this.lift > 0.5) cam.setViewOffset(this.stage.width, this.stage.height, 0, this.lift, this.stage.width, this.stage.height); else cam.clearViewOffset();
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
   }
@@ -131,8 +131,8 @@ export class PhotoMode {
     const auto = stage.pace.auto;
     stage.pace.auto = false;
     try {
-      r.setPixelRatio(long / Math.max(innerWidth, innerHeight));
-      r.setSize(innerWidth, innerHeight, false);
+      r.setPixelRatio(long / Math.max(stage.width, stage.height));
+      r.setSize(stage.width, stage.height, false);
       // clouds and finer ground settle over a few pictures
       for (let i = 0; i < 26; i++) { this.frame(); await new Promise((f) => setTimeout(f, 12)); }
       this.frame();

@@ -293,7 +293,7 @@ export class Grass {
     this.breeze.value.z = flowers;
     this.rings.push(new Ring({ n, cell, ceiling: 26, height: (h) => h, geometry: tuft(blades), material: sharedMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, uniforms: { uReach: { value: reach }, uGrade, uBreeze: this.breeze } }) }, terrain, mown, wet, lawn));
     const outer: [number, number, number, number][] = quality === 'low' ? [] : quality === 'medium' ? [[92, 1.0, 40, 0.18]] : quality === 'high' ? [[150, 1.0, 60, 0.18], [130, 3.0, 110, 0.3]] : [[190, 1.0, 75, 0.18], [160, 3.0, 130, 0.32]];
-    if (outer.length) void leafTexture('grass').then((t) => { if (this.gone) t.dispose(); else { this.leaf.value.dispose(); this.leaf.value = t; } });
+    if (outer.length) void leafTexture('grass').then((t) => { if (this.gone) t.dispose(); else { this.leaf.value.dispose(); this.leaf.value = t; this.leafy = true; } }); else this.leafy = true;
     let from = reach * 0.6;
     for (const [on, oc, ceiling, extra] of outer) {
       const to = (on * oc) / 2, uSpan = { value: new THREE.Vector4(from * 0.8, from * 1.25, to * 0.72, to * 0.98) };
@@ -304,6 +304,12 @@ export class Grass {
   }
 
   /** @param wind horizontal wind near the ground, m/s */
+  private leafy = false;
+  /** Rings that are still growing, and the picture of a tuft. */
+  get todo() {
+    return (this.leafy ? 0 : 1) + this.rings.filter((r) => !r.settled).length;
+  }
+
   update(dt: number, cam: THREE.Vector3, wind: { x: number; z: number }) {
     const up = cam.y - this.terrain.heightAt(cam.x, cam.z), res = this.terrain.resolutionAt(cam.x, cam.z);
     // Once everything has grown the rings take turns: their edges are far enough away.

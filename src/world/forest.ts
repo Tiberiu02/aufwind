@@ -78,7 +78,7 @@ export class Forest {
   /** Counts up whenever trees appear, move or go. */
   version = 0;
   /** Tiles still on their way, for the loading screen. */
-  busy = 0;
+  busy = 1;
   trees = 0;
   /** Strips without trees: take-off and landing. */
   readonly clear: { ax: number; az: number; bx: number; bz: number; r: number }[];
@@ -177,7 +177,7 @@ export class Forest {
   /** @param map cover of level 14 tiles, null while they are not there yet, and their roads */
   update(cam: THREE.Vector3, map: MapOf) {
     const f = this.frame++;
-    if (this.flora.update(this.renderer)) { this.shadows?.touch(); return; }
+    if (this.flora.update(this.renderer)) { this.shadows?.touch(); if (f % 10 === 0) this.choose(cam, map); return; }
     if (f % 10 === 0) this.choose(cam, map);
     // one tile per picture is planted or set on finer ground
     let work: Tile | null = null, best = Infinity;
@@ -196,6 +196,13 @@ export class Forest {
     }
     if (f % 6 === 0) this.thin(cam);
     this.closeUp(cam);
+  }
+
+  /** Pieces around the eye that are still on their way. */
+  todo(cam: THREE.Vector3) {
+    let n = this.busy;
+    for (const t of this.tiles.values()) if (t.state === 'arrived' && this.distance(t, cam) < this.q.reach) n++;
+    return n;
   }
 
   private distance(t: Tile, p: THREE.Vector3) {

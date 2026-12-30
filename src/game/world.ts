@@ -18,6 +18,7 @@ import { Scenery } from '../world/scenery';
 import { hours, seasonAt, seasonal, type Season } from '../world/season';
 import { Terrain } from '../world/terrain';
 import { Grass } from '../render/grass';
+import { groundPainted } from '../render/ground';
 import { Mirror, water } from '../render/water';
 import { LiftView } from '../render/lift';
 import { Crowd } from '../render/crowd';
@@ -61,6 +62,8 @@ export class World implements Ground {
   private sunny = 1;
   private weatherReady: Promise<void> | null = null;
   private disposed = false;
+  /** Clouds and mountain shadows are there. */
+  private dressed = false;
   private followTimer = 3;
   private readonly rgb: [number, number, number] = [0, 0, 0];
 
@@ -126,6 +129,7 @@ export class World implements Ground {
     this.weather.dispose();
     this.weather = this.makeWeather();
     this.weatherReady = null;
+    this.dressed = false;
     return this.startWeather();
   }
 
@@ -214,6 +218,7 @@ export class World implements Ground {
     }
     const shade = await w.shade([...this.sun]);
     if (this.disposed || w !== this.weather || f !== w.coarseField) return;
+    this.dressed = true;
     this.shadeTex?.dispose();
     const t = new THREE.DataTexture(shade, f.n, f.n, THREE.RedFormat, THREE.UnsignedByteType);
     t.magFilter = t.minFilter = THREE.LinearFilter;
@@ -245,6 +250,14 @@ export class World implements Ground {
     return this.terrain.rootsReady && this.weather.ready;
   }
 
+  /** The count of `todo` after the last update, while the view is hidden. */
+  missing = 99;
+  /** Pieces of the country around the eye that are still on their way. At 0 nothing more will pop up. */
+  get todo() {
+    const v = this.stage.volume;
+    return (this.ready ? 0 : 8) + (this.dressed ? 0 : 1) + (this.grass?.todo ?? 0) + this.terrain.pending + this.scenery.todo + this.forest.todo(this.stage.camera.position) + (groundPainted() ? 0 : 3) + (v && !v.ready ? 1 : 0);
+  }
+
   /** @param player position of the player's glider, if there is one that others should avoid */
   update(dt: number, focus: { x: number; y: number; z: number }, player: { x: number; y: number; z: number } | null = null) {
     const { stage } = this;
@@ -253,7 +266,7 @@ export class World implements Ground {
     shared.uFog.value.set(top, top - FOG_DEPTH, top ? 0.03 : 0, deep);
     stage.sky.under = deep;
     // at high frame rates one new piece per picture is plenty, and two would be felt
-    this.terrain.update(stage.camera, stage.pixels, dt > 0.03 || stage.pace.target < 11 ? 1 : 2);
+    this.terrain.update(stage.camera, stage.pixels, stage.covered ? 6 : dt > 0.03 || stage.pace.target < 11 ? 1 : 2);
     this.scenery.update(dt, stage.camera.position, focus);
     const eye = stage.camera.position, under = this.terrain.heightAt(eye.x, eye.z), above = Math.max(0, eye.y - under);
     this.forest.update(eye, this.scenery);
@@ -269,7 +282,7 @@ export class World implements Ground {
     this.clouds?.update(dt, stage.camera.position);
     stage.glare.clear = (this.clouds ? this.clouds.sunThrough(eye) : 1) * (1 - deep);
     stage.glare.update(dt, stage.camera);
-    stage.volume?.render(this.clouds, stage.camera, { x: this.breeze[0], z: this.breeze[2] }, dt, stage.renderer.domElement.width, stage.pixels, stage.pace.target < 11);
+    if (!stage.covered || this.missing < 3) stage.volume?.render(this.clouds, stage.camera, { x: this.breeze[0], z: this.breeze[2] }, dt, stage.renderer.domElement.width, stage.pixels, stage.pace.target < 11);
     if (this.terrain.rootsReady) { this.props.update(dt, stage.camera.position); this.crowd.update(dt, stage.camera.position, this.showTraffic, player ?? eye); }
     if (this.terrain.rootsReady && this.weather.ready) {
       this.weather.windAt(eye.x, eye.y, eye.z, this.breeze, false);
@@ -289,6 +302,7 @@ export class World implements Ground {
       this.lift.update(dt, this.weather, focus);
     } else if (this.lift) this.lift.mesh.visible = false;
     if (!this.weatherReady && this.terrain.rootsReady) void this.startWeather();
+    if (stage.covered) this.missing = this.todo;
     this.followTimer -= dt;
     if (player && this.followTimer <= 0) { this.followTimer = 3; void this.follow(player); }
   }

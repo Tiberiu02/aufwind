@@ -72,8 +72,12 @@ export class Stage {
   /** Measurements still on their way that belong to another resolution. */
   private stale = 0;
   private fresh = true;
+  /** Size on the page. On phones that is the whole screen, the part under the browser's bar too. */
   width = 1;
   height = 1;
+  /** Something lies over the picture while the country is being built: loading comes before smooth motion. */
+  covered = true;
+  private stretched = true;
   onContextLost: () => void = () => {};
 
   constructor(readonly canvas: HTMLCanvasElement, q: QualityName) {
@@ -91,8 +95,9 @@ export class Stage {
     this.scene.add(this.glare.group);
     this.makeVolume();
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.onContextLost(); });
-    addEventListener('resize', () => { this.pace.reset(); this.resize(); });
-    this.resize();
+    new ResizeObserver(() => this.fit()).observe(canvas);
+    addEventListener('resize', () => this.fit()); // the pixel ratio may change without the size
+    this.apply();
   }
 
   private makeVolume() {
@@ -113,9 +118,22 @@ export class Stage {
     return this.renderer.capabilities.getMaxAnisotropy();
   }
 
+  private dpr = 0;
+  private fit() {
+    if (this.canvas.clientWidth === this.width && this.canvas.clientHeight === this.height && devicePixelRatio === this.dpr) return;
+    this.pace.reset();
+    this.resize();
+  }
+
+  /** Takes effect with the next picture. A new size wipes the canvas, so doing it any earlier would show an empty one. */
   resize() {
-    const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
-    this.width = w; this.height = h;
+    this.stretched = true;
+  }
+
+  private apply() {
+    this.stretched = false;
+    const w = Math.max(1, this.canvas.clientWidth), h = Math.max(1, this.canvas.clientHeight);
+    this.width = w; this.height = h; this.dpr = devicePixelRatio;
     const pr = Math.min(devicePixelRatio || 1, this.quality.maxPixelRatio) * this.pace.scale;
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h, false);
@@ -136,7 +154,7 @@ export class Stage {
 
   /** After every picture: time since the last one, and the processor's part of it. */
   adapt(ms: number, cpu: number) {
-    if (document.hidden || !this.pace.drawn(ms, cpu, this.gpuAvg)) return;
+    if (document.hidden || this.covered || !this.pace.drawn(ms, cpu, this.gpuAvg)) return;
     this.stale = this.queries.length + (this.running ? 1 : 0);
     this.fresh = true;
     this.resize();
@@ -144,6 +162,7 @@ export class Stage {
 
   /** Start of a picture: from here on the GPU's time counts. */
   begin() {
+    if (this.stretched) this.apply();
     const gl = this.renderer.getContext() as WebGL2RenderingContext, x = this.timer;
     if (!x || this.running || this.queries.length >= 3 || ++this.tick % 6 !== 0) return;
     this.running = gl.createQuery();

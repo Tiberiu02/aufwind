@@ -159,6 +159,13 @@ export class Scenery {
     this.moveCabins(cam);
   }
 
+  /** Pieces that are still on their way. */
+  get todo() {
+    let n = this.tiles.size ? 0 : 1;
+    for (const t of this.tiles.values()) if (t.state === 'loading' || t.raising) n++;
+    return n;
+  }
+
   private loadTile(x: number, y: number) {
     const o = this.geo.tileOrigin(Z, x, y), key = `${x}/${y}`;
     const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size: this.geo.tileSize(Z), data: null, houses: null, caster: null, raising: false, ground: null, raised: 0, look: 0, used: this.frame };

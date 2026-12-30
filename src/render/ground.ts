@@ -15,6 +15,9 @@ export const groundMaterials = {
   uMatN: { value: 0 },
 };
 
+/** Have the surfaces been painted? */
+export const groundPainted = () => groundMaterials.uMat.value !== blank;
+
 let asked = 0;
 export function paintGround(size: number, ready?: () => void) {
   if (asked >= size) { ready?.(); return; }

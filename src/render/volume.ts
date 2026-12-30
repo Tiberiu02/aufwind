@@ -269,7 +269,9 @@ export class VolumeClouds {
   private readonly alt = { value: new THREE.Vector3(0, 1, 1) };
   private readonly rects = [{ value: new THREE.Vector4() }, { value: new THREE.Vector4() }];
   private readonly drift = { value: new THREE.Vector3() };
-  private ready = false;
+  ready = false;
+  /** Last picture in the size before. */
+  private worn: THREE.WebGLRenderTarget | null = null;
   private count = 0;
 
   static supported(r: THREE.WebGLRenderer) {
@@ -380,11 +382,14 @@ export class VolumeClouds {
     }
     const w = Math.max(8, Math.round(width * this.q.share)), h = Math.max(8, Math.round(height * this.q.share));
     if (!this.now || this.now.width !== w || this.now.height !== h) {
+      // What has settled so far stays, only its size changes.
+      const kept = this.worn ?? this.hist[this.frame % 2 ? 1 : 0];
       this.now?.dispose();
-      for (const t of this.hist) t.dispose();
       this.now = target(w, h);
-      this.hist = [target(w, h), target(w, h)];
-      this.fresh = true;
+      const next = [target(w, h), target(w, h)];
+      for (const t of this.hist) if (t !== kept) t.dispose();
+      this.worn = kept ?? null;
+      this.hist = next;
     }
     if (this.count) {
       this.frame++;
@@ -399,11 +404,13 @@ export class VolumeClouds {
       const pass = (m: THREE.RawShaderMaterial, t: THREE.WebGLRenderTarget) => { this.quad.material = m; r.setRenderTarget(t); r.render(this.scene, camera); };
       pass(this.march, this.now);
       const [from, to] = this.frame % 2 ? this.hist : [this.hist[1], this.hist[0]], b = this.blend.uniforms;
-      b.uNow.value = this.now.textures[0]; b.uNowDepth.value = this.now.textures[1]; b.uOld.value = from.textures[0];
+      b.uNow.value = this.now.textures[0]; b.uNowDepth.value = this.now.textures[1]; b.uOld.value = (this.worn ?? from).textures[0];
       b.uOldView.value.copy(this.lastView);
       b.uMoved.value.set(cam.x - this.lastCam.x, cam.y - this.lastCam.y, cam.z - this.lastCam.z);
       b.uKeep.value = this.fresh ? 0 : 0.88;
       pass(this.blend, to);
+      this.worn?.dispose();
+      this.worn = null;
       this.fresh = false;
       this.lastCam.copy(cam);
       this.lastView.copy(camera.matrixWorldInverse).setPosition(0, 0, 0).premultiply(camera.projectionMatrix);
@@ -428,6 +435,7 @@ export class VolumeClouds {
 
   dispose() {
     this.now?.dispose();
+    this.worn?.dispose();
     for (const t of [...this.hist, ...this.maps]) t.dispose();
     this.noise.value.dispose();
     this.lobes.dispose();

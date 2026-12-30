@@ -103,7 +103,7 @@ export class Hud {
     });
     this.barBtn = h('button', { class: 'barbtn', 'aria-label': 'Speed bar', onclick: () => this.stepBar() }, svg(ICON.foot, 24), h('span', {}, 'Speed bar'));
     this.earsBtn = h('button', { class: 'barbtn', 'aria-label': 'Big ears', onclick: () => hooks.ears() }, svg(ICON.ears, 24), h('span', {}, 'Big ears'));
-    const toggle = (side: 0 | 1) => h('div', { class: `brake b${side}` }, h('div', { class: 'cord' }), h('div', { class: 'grip' }, svg('<path d="M12 2v5"/><path d="M7 7h10l2 4v7a3 3 0 01-3 3H8a3 3 0 01-3-3v-7z" fill="currentColor" fill-opacity=".95"/><path d="M9 12h6v4a1 1 0 01-1 1h-4a1 1 0 01-1-1z" fill="#000" stroke="none"/>', 54, 'stroke-width="1.6"')));
+    const toggle = (side: 0 | 1) => h('div', { class: `brake b${side}` }, h('div', { class: 'cord' }), h('div', { class: 'grip' }, svg('<path d="M12 1.5L4.6 15.2h14.8z" stroke="#0c0f11" stroke-opacity=".45" stroke-width="3.4"/><path d="M12 1.5L4.6 15.2h14.8z" stroke-width="2.2"/><rect x="2.6" y="13.4" width="18.8" height="4.9" rx="2.4" fill="#15181a" stroke="#fff" stroke-opacity=".55" stroke-width=".5"/>', 62)));
     this.toggles = [toggle(0), toggle(1)];
     this.score = h('div', { class: 'score', hidden: true });
     this.feats = h('div', { class: 'feats', role: 'status' });
@@ -152,7 +152,10 @@ export class Hud {
     setTimeout(() => e.remove(), 4600);
   }
 
+  /** Everything for a new flight, not to be seen before `show`. */
   begin(world: World) {
+    this.root.style.visibility = 'hidden';
+    this.timer = this.mapTimer = 0;
     this.setScore('');
     this.feats.replaceChildren();
     for (const e of this.root.querySelectorAll('.won')) e.remove();
@@ -168,6 +171,13 @@ export class Hud {
     this.bigMap.hidden = true;
     this.bigScale = 1;
     this.root.hidden = false;
+  }
+
+  show() {
+    this.root.style.visibility = '';
+    this.root.style.animation = 'none'; // start it anew
+    void this.root.offsetWidth;
+    this.root.style.animation = '';
   }
 
   hide() {
@@ -220,6 +230,7 @@ export class Hud {
     if (this.noticeUntil && performance.now() > this.noticeUntil) this.say(this.sticky, 0);
     const { input } = this, touch = input.touchMode;
     this.root.classList.toggle('touch', touch);
+    this.root.classList.toggle('afoot', s.phase !== 'fly');
     this.root.classList.toggle('inside', this.rig.mode === 'pilot' && s.phase === 'fly');
     const ground = s.phase !== 'fly' && !s.over;
     const hide = (e: HTMLElement, v: boolean) => { if (e.hidden !== v) e.hidden = v; };

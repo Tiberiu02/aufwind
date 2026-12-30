@@ -22,11 +22,30 @@
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preload" href="/node_modules/@fontsource/istok-web/files/istok-web-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/node_modules/@fontsource/istok-web/files/istok-web-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preconnect" href="https://wmts.geo.admin.ch" crossorigin />
     <link rel="preconnect" href="https://tiles.mapterhorn.com" crossorigin />
     <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
   </head>
   <body>
+    <div id="still" aria-hidden="true"></div>
+    <script>
+      // A still of the place is there before the program has even arrived.
+      (() => {
+        const q = new URLSearchParams(location.search);
+        if (q.has('day') || q.has('at') || location.hash) return;
+        let site = q.get('site');
+        try { site ??= JSON.parse(localStorage.getItem('aufwind.settings') || '{}').site; } catch {}
+        site ??= 'interlaken';
+        if (!/^[a-z-]+$/.test(site)) return;
+        const i = new Image();
+        i.alt = ''; i.draggable = false; i.dataset.site = site;
+        i.onerror = () => i.remove();
+        i.src = `./stills/${site}.webp`;
+        document.getElementById('still').append(i);
+      })();
+    </script>
     <canvas id="view"></canvas>
     <div id="ui"></div>
     <noscript>Aufwind needs JavaScript to run.</noscript>

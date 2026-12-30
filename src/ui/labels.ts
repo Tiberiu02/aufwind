@@ -52,13 +52,14 @@ export class Labels {
   }
 
   /**
+   * @param W size of the picture on the page
    * @param clear world position and radius in metres that names must not cover (the glider)
    * @param covered parts of the window where names must not go: left, top, right, bottom
    * @param left pixels at the left edge that are covered by panels, `right` likewise
    */
-  update(dt: number, cam: THREE.PerspectiveCamera, clear?: { x: number; y: number; z: number; r: number }, left = 0, right = 0, covered: [number, number, number, number][] = []) {
+  update(dt: number, cam: THREE.PerspectiveCamera, W: number, H: number, clear?: { x: number; y: number; z: number; r: number }, left = 0, right = 0, covered: [number, number, number, number][] = []) {
     const { canvas: c, g, world } = this;
-    const pr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
+    const pr = Math.min(2, devicePixelRatio || 1);
     if (c.width !== Math.round(W * pr) || c.height !== Math.round(H * pr)) { c.width = Math.round(W * pr); c.height = Math.round(H * pr); }
     g.setTransform(pr, 0, 0, pr, 0, 0);
     g.clearRect(0, 0, W, H);
