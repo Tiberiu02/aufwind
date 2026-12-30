@@ -16,7 +16,6 @@ const air = (speed: number, up = 0) => ({
 }) as unknown as Weather;
 const ground = (h: (d: number) => number): Ground => ({ heightAt: (_x, z) => h(-z), isWater: () => false, obstacle: () => null });
 const slope = (deg: number) => ground((d) => 1500 - Math.max(-60, d) * Math.tan(deg * DEG));
-/** Where the soles are below the hang point, over ground at 500 m: the legs give, but do not grow. */
 const hands: PilotInput = { brakeL: 0, brakeR: 0, shift: 0, bar: 0, launch: false };
 
 function launch(g: Ground, wind: number, wing = WINGS[1], up = 0) {
