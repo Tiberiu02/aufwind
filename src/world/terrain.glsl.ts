@@ -144,7 +144,10 @@ void main() {
   float gr = bare.g / max(bare.r, 0.003), rb = bare.r / max(bare.b, 0.003);
   float green = smoothstep(1.22, 1.7, gr * rb) * smoothstep(0.66, 0.82, gr) * mix(1.0, smoothstep(0.86, 0.98, gr), smoothstep(0.2, 0.4, L));
   float snow = smoothstep(0.40, 0.60, L) * (1.0 - smoothstep(1.05, 1.32, rb)) * smoothstep(1100.0, 1900.0, world.y);
-  float sand = smoothstep(1.35, 1.65, rb) * smoothstep(0.26, 0.42, L) * (1.0 - snow) * (1.0 - green);
+  // away from the coast the yellow ground is not sand but grass at the end of a dry summer
+  float inland = (1.0 - uDune) * smoothstep(40.0, 90.0, world.y);
+  green = max(green, 0.9 * inland * smoothstep(1.30, 1.50, rb) * smoothstep(0.72, 0.80, gr) * smoothstep(0.14, 0.24, L) * (1.0 - snow));
+  float sand = smoothstep(1.35, 1.65, rb) * smoothstep(0.26, 0.42, L) * (1.0 - snow) * (1.0 - green) * (1.0 - inland);
   sand = max(sand, uDune * (1.0 - green) * smoothstep(0.10, 0.22, L));
   float wall = (1.0 - uDune) * smoothstep(0.80, 0.60, n.y) * (1.0 - 0.7 * green * smoothstep(0.56, 0.68, n.y)) * (1.0 - 0.6 * snow);
   float paved = m.g, path = m.b * (1.0 - m.g);
