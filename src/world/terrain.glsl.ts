@@ -3,7 +3,8 @@ import { WATER_GLSL } from '../render/water';
 export const TERRAIN_VERT = /* glsl */ `
 layout(location = 0) in vec3 position;
 layout(location = 1) in float aH;
-layout(location = 2) in vec4 aS;
+layout(location = 2) in vec4 aS; // way to the coarser piece, way to half the grid, level, sea
+uniform vec4 uLike; // how much it looks like the coarser piece, like half the grid, m of the ways, bias of the photo
 uniform vec4 uRel; // node corner x, z relative to the camera, size, -camera height
 uniform float uSkirt;
 out vec2 vUv;
@@ -13,7 +14,8 @@ out vec3 vExt;
 out vec3 vIns;
 void main() {
   vUv = position.xz;
-  vec3 rel = vec3(uRel.x + position.x * uRel.z, aH + uRel.w - position.y * uSkirt, uRel.y + position.z * uRel.z);
+  float h = aH + uLike.z * mix(aS.y * uLike.y, aS.x, uLike.x);
+  vec3 rel = vec3(uRel.x + position.x * uRel.z, h + uRel.w - position.y * uSkirt, uRel.y + position.z * uRel.z);
   vWater = aS.zw;
   vRel = rel;
   gl_Position = project(rel);
@@ -29,6 +31,7 @@ in vec2 vWater;
 in vec3 vExt;
 in vec3 vIns;
 uniform vec4 uRel;
+uniform vec4 uLike;
 uniform sampler2D uMap;    // the aerial photo
 uniform sampler2D uGeo;    // normal x, normal z, cavity, vegetation height
 uniform sampler2D uMask;   // water, paved, gravel path, things painted on the ground
@@ -93,8 +96,8 @@ vec4 face(vec2 p, float close, float far) {
 
 void main() {
   vec2 uv = uUv.xy + vUv * uUv.z;
-  vec3 raw = texture(uMap, uv).rgb, photo = grade(raw);
-  vec4 g = texture(uGeo, vUv), m = texture(uMask, vUv);
+  vec3 raw = texture(uMap, uv, uLike.w).rgb, photo = grade(raw); // blurred a little while it takes the place of a coarser one
+  vec4 g = texture(uGeo, vUv, uLike.x), m = texture(uMask, vUv, uLike.x);
   vec3 n = vec3(g.x * 2.00787 - 1.0, 0.0, g.y * 2.00787 - 1.0);
   n.y = sqrt(max(0.02, 1.0 - dot(n.xz, n.xz)));
   float lake = m.r * step(12.5, uDepthOfMap) * smoothstep(0.90, 0.975, n.y); // water does not climb the banks

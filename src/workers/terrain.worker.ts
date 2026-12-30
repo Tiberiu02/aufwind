@@ -201,12 +201,11 @@ async function buildRelief(m: NodeRequest) {
 }
 
 async function buildHeights(m: NodeRequest) {
-  const N = cfg.cells, { H, M, step } = await sample(m, N, 1); // one extra ring for normals
+  const N = cfg.cells, { H, M, step } = await sample(m, N, 1); // one more all around tells what is level
 
   const V = N + 1;
   const heights = new Float32Array(V * V);
-  const surface = new Int8Array(V * V * 4);
-  const cell = m.size / N;
+  const surface = new Int8Array(V * V * 2);
   const eps = 0.004 + 0.02 * Math.max(0, 1 - step);
   let min = Infinity, max = -Infinity;
   for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
@@ -216,14 +215,10 @@ async function buildHeights(m: NodeRequest) {
     if (h < min) min = h;
     if (h > max) max = h;
     const l0 = H[k - 1], r0 = H[k + 1], u0 = H[k - M], d0 = H[k + M];
-    const nx = (l0 - r0) / (2 * cell), nz = (u0 - d0) / (2 * cell);
-    const q = 127 / Math.sqrt(nx * nx + 1 + nz * nz);
-    surface[o * 4] = Math.round(nx * q);
-    surface[o * 4 + 1] = Math.round(nz * q);
     // Lakes and the sea are perfectly level in the elevation data; land almost never is.
     const flat = Math.abs(l0 - h) < eps && Math.abs(r0 - h) < eps && Math.abs(u0 - h) < eps && Math.abs(d0 - h) < eps;
-    surface[o * 4 + 2] = flat || h < -0.4 ? 127 : 0;
-    surface[o * 4 + 3] = h < 0.35 ? 127 : 0; // the sea; none of the sites has land this low
+    surface[o * 2] = flat || h < -0.4 ? 127 : 0;
+    surface[o * 2 + 1] = h < 0.35 ? 127 : 0; // the sea; none of the sites has land this low
   }
   return { heights, surface, min, max };
 }
@@ -313,6 +308,7 @@ async function drawTile(g: OffscreenCanvasRenderingContext2D, z: number, x: numb
         const n = await decode(b), [i, j] = k.split('/').map(Number);
         if (n) { used.push(n); q.drawImage(n, i * W - sx + M, j * W - sy + M); }
       }
+    if (up < 5 && blob.size < 2600 && white(bmp)) continue; // beyond the border of the country; coarser pictures often go on there
       g.drawImage(t, M, M, s, s, dx, dy, ds, ds);
     }
     return true;

@@ -266,7 +266,7 @@ export class World implements Ground {
     shared.uFog.value.set(top, top - FOG_DEPTH, top ? 0.03 : 0, deep);
     stage.sky.under = deep;
     // at high frame rates one new piece per picture is plenty, and two would be felt
-    this.terrain.update(stage.camera, stage.pixels, stage.covered ? 6 : dt > 0.03 || stage.pace.target < 11 ? 1 : 2);
+    this.terrain.update(stage.camera, stage.pixels, stage.covered ? 6 : dt > 0.03 || stage.pace.target < 11 ? 1 : 2, stage.covered);
     this.scenery.update(dt, stage.camera.position, focus);
     const eye = stage.camera.position, under = this.terrain.heightAt(eye.x, eye.z), above = Math.max(0, eye.y - under);
     this.forest.update(eye, this.scenery);
