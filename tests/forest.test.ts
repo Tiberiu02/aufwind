@@ -57,11 +57,11 @@ describe('the woods', () => {
   it('stand on the ground everywhere once finer ground has arrived in any corner', () => {
     let fine = false;
     const corner = (x: number, z: number) => fine && x < 0 && z < 0, ground = { height: (x: number, z: number) => (corner(x, z) ? 507 : 500), res: (x: number, z: number) => (corner(x, z) ? 0.5 : 2) };
-    const { f, trees, mid } = wood({ height: (x, z) => ground.height(x - mid0.x + 100, z - mid0.z + 100), res: (x, z) => ground.res(x - mid0.x + 100, z - mid0.z + 100) }), cam = new THREE.Vector3(mid.x, 540, mid.z), view = { dir: new THREE.Vector3(0, 0, -1), half: 0.7 };
+    const { f, trees, mid } = wood({ height: (x, z) => ground.height(x - mid0.x + 170, z - mid0.z + 170), res: (x, z) => ground.res(x - mid0.x + 170, z - mid0.z + 170) }), cam = new THREE.Vector3(mid.x, 540, mid.z), view = { dir: new THREE.Vector3(0, 0, -1), half: 0.7 };
     for (let k = 0; k < 5; k++) f.update(0.03, cam, null as never, true, view);
     fine = true;
     for (let k = 0; k < 200; k++) f.update(0.03, cam, null as never, true, view);
-    const off = trees.filter((t) => Math.abs(t.y() - ground.height(t.x - mid.x + 100, t.z - mid.z + 100) + 0.15) > 0.01);
+    const off = trees.filter((t) => Math.abs(t.y() - ground.height(t.x - mid.x + 170, t.z - mid.z + 170) + 0.15) > 0.01);
     expect(off.length).toBe(0);
   });
 });
