@@ -13,6 +13,7 @@ import { IMAGERY } from '../world/sources';
 import { Boats } from '../world/boats';
 import { Falls } from '../world/falls';
 import { Forest } from '../world/forest';
+import { sway } from '../world/flora/flora';
 import { Roads } from '../world/roads';
 import { Scenery } from '../world/scenery';
 import { hours, seasonAt, seasonal, type Season } from '../world/season';
@@ -269,7 +270,7 @@ export class World implements Ground {
     this.terrain.update(stage.camera, stage.pixels, stage.covered ? 6 : dt > 0.03 || stage.pace.target < 11 ? 1 : 2);
     this.scenery.update(dt, stage.camera.position, focus);
     const eye = stage.camera.position, under = this.terrain.heightAt(eye.x, eye.z), above = Math.max(0, eye.y - under);
-    this.forest.update(eye, this.scenery);
+    this.forest.update(dt, eye, this.scenery, !stage.covered);
     // Shadows matter most where the view meets the ground.
     stage.camera.getWorldDirection(this.ahead);
     const lead = Math.min(q0(above) * 0.55, above * 1.2), flat = Math.hypot(this.ahead.x, this.ahead.z) || 1;
@@ -287,11 +288,12 @@ export class World implements Ground {
     if (this.terrain.rootsReady && this.weather.ready) {
       this.weather.windAt(eye.x, eye.y, eye.z, this.breeze, false);
       this.weather.windAt(this.ground.x, this.ground.y + 12, this.ground.z, this.draught, false);
+      sway(dt, this.draught[0], this.draught[2]);
       water.uWind.value.z = damp(water.uWind.value.z, clamp(Math.hypot(this.draught[0], this.draught[2]), 1, 14), 0.4, dt);
     }
     if (this.grass && this.terrain.rootsReady && this.weather.ready) {
       const c = stage.camera.position;
-      this.grass.update(dt, c, { x: this.breeze[0], z: this.breeze[2] });
+      this.grass.update(dt, c, { x: this.breeze[0], z: this.breeze[2] }, !stage.covered);
     }
     if (this.terrain.rootsReady) { this.roads.update(dt, eye); this.boats.update(dt, eye); }
     this.traffic.group.visible = this.showTraffic;

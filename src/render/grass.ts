@@ -3,18 +3,19 @@
  * passes. Tufts sit on a grid that wraps around the camera, so moving only refreshes the edge.
  */
 import * as THREE from 'three';
-import { clamp, hash2, smoothstep } from '../core/math';
+import { clamp, damp, hash2, smoothstep } from '../core/math';
 import type { Terrain } from '../world/terrain';
 import { leafTexture, noLeaf } from '../world/flora/leafpics';
-import { CUTOUT, sharedMaterial } from './shared';
+import { CUTOUT, shared, sharedMaterial } from './shared';
 
 const VERT = /* glsl */ `
 in vec4 position;   // x, y 0..1, z, kind: 0 blade, 1 flower
-in vec2 aBlade;     // lean direction
+in vec4 aBlade;     // lean direction, half the width of the blade
 in vec4 aP;         // root relative to the mesh, height in metres
 in vec4 aT;         // ground colour, random
 uniform mat4 modelViewMatrix;
 uniform float uReach;
+uniform float uGrown;
 uniform vec3 uGrade;
 uniform vec3 uBreeze; // x, z direction times strength, flowers
 out vec3 vC;
@@ -31,12 +32,13 @@ void main() {
   float r1 = aT.a, r2 = fract(aT.a * 37.31), r3 = fract(aT.a * 91.7);
   float s = sin(r1 * 6.283), c = cos(r1 * 6.283);
   vec3 root = (modelViewMatrix * vec4(aP.xyz, 1.0)).xyz * mat3(viewMatrix);
-  float d = length(root), size = aP.w * smoothstep(uReach, uReach * 0.62, d);
+  float d = length(root), size = aP.w * uGrown * smoothstep(uReach, uReach * 0.62, d);
   if (uSnow.y > 0.0) size *= 1.0 - smoothstep(0.25, 0.6, snowOn(root + uCam, vec3(0.0, 1.0, 0.0)));
   bool flower = position.w > 0.5;
   if (flower && r2 > uBreeze.z * (1.0 - max(uFall.x, uFall.y))) size = 0.0;
   float y = position.y;
-  vec2 xz = position.xz * (0.55 + 0.45 * aP.w) + aBlade * y * y * size * (0.35 + 0.5 * r3);
+  // blades are thin; further off each stands for several
+  vec2 xz = position.xz * (0.55 + 0.45 * aP.w) + aBlade.zw * mix(0.45, 1.1, smoothstep(1.5, 9.0, d)) + aBlade.xy * y * y * size * (0.35 + 0.5 * r3);
   xz = mat2(c, s, -s, c) * xz;
   vec3 w = root + uCam;
   float gust = sin(uTime * 1.9 + dot(w.xz, vec2(0.31, 0.23))) * 0.5 + 0.5, flick = sin(uTime * 7.0 + r1 * 40.0 + w.x * 1.7) * 0.18;
@@ -84,19 +86,19 @@ function tuft(blades: number): THREE.InstancedBufferGeometry {
     const a = (k / blades) * 6.283 + hash2(k, 1) * 0.9, r = 0.02 + 0.2 * Math.sqrt(hash2(k, 2)), h = 0.5 + 0.5 * hash2(k, 3), w = 0.01 + 0.008 * hash2(k, 4);
     const x = Math.cos(a) * r, z = Math.sin(a) * r, sx = -Math.sin(a) * w, sz = Math.cos(a) * w, o = p.length / 4;
     const lx = Math.cos(a + (hash2(k, 5) - 0.5) * 1.6), lz = Math.sin(a + (hash2(k, 5) - 0.5) * 1.6);
-    p.push(x - sx, 0, z - sz, 0, x + sx, 0, z + sz, 0, x - sx * 0.75, 0.5 * h, z - sz * 0.75, 0, x + sx * 0.75, 0.5 * h, z + sz * 0.75, 0, x, h, z, 0);
-    for (let i = 0; i < 5; i++) b.push(lx, lz);
+    for (const y of [0, 0, 0.5 * h, 0.5 * h, h]) p.push(x, y, z, 0);
+    for (const k of [-1, 1, -0.75, 0.75, 0]) b.push(lx, lz, sx * k, sz * k);
     idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2, o + 2, o + 3, o + 4);
   }
   // one flower head per tuft, shown for a few: a shallow five-petalled cup
   const o = p.length / 4, f = 0.017;
   p.push(0, 1.0, 0, 1);
   for (let i = 0; i < 5; i++) p.push(Math.cos(i * 1.2566) * f, 1.045 + 0.02 * (i % 2), Math.sin(i * 1.2566) * f, 1);
-  for (let i = 0; i < 6; i++) b.push(0.2, 0.1);
+  for (let i = 0; i < 6; i++) b.push(0.2, 0.1, 0, 0);
   for (let i = 0; i < 5; i++) idx.push(o, o + 1 + i, o + 1 + ((i + 1) % 5));
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p), 4));
-  g.setAttribute('aBlade', new THREE.BufferAttribute(new Float32Array(b), 2));
+  g.setAttribute('aBlade', new THREE.BufferAttribute(new Float32Array(b), 4));
   g.setIndex(idx);
   return g;
 }
@@ -110,6 +112,7 @@ in vec4 aP;
 in vec4 aT;
 uniform mat4 modelViewMatrix;
 uniform vec4 uSpan; // fade in from x to y, out from z to w
+uniform float uGrown;
 uniform vec3 uGrade;
 uniform vec3 uBreeze;
 out vec2 vUv;
@@ -127,7 +130,7 @@ vec3 grade(vec3 c) {
 void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   vec3 root = (modelViewMatrix * vec4(aP.xyz, 1.0)).xyz * mat3(viewMatrix);
-  float d = length(root), size = aP.w * smoothstep(uSpan.x, uSpan.y, d) * (1.0 - smoothstep(uSpan.z, uSpan.w, d));
+  float d = length(root), size = aP.w * uGrown * smoothstep(uSpan.x, uSpan.y, d) * (1.0 - smoothstep(uSpan.z, uSpan.w, d));
   if (uSnow.y > 0.0) size *= 1.0 - smoothstep(0.25, 0.6, snowOn(root + uCam, vec3(0.0, 1.0, 0.0)));
   if (size < 0.02) return;
   float r1 = aT.a, s = sin(r1 * 6.283), c = cos(r1 * 6.283), r2 = fract(r1 * 37.31);
@@ -196,6 +199,8 @@ class Ring {
   private stale = 0;
   private row = -1;
   private full = false;
+  /** Nobody is looking yet. */
+  hurry = true;
   private readonly rgb: [number, number, number] = [0, 0, 0];
 
   constructor(private readonly s: RingSpec, private readonly terrain: Terrain, private readonly mown: { x: number; z: number }, private readonly wet: (x: number, z: number) => boolean | undefined, private readonly lawn?: (x: number, z: number) => boolean) {
@@ -226,11 +231,19 @@ class Ring {
       const short = smoothstep(60, 130, Math.hypot(x - this.mown.x, z - this.mown.z));
       size = green > 0.2 ? clamp(green, 0, 1) * (0.11 + (0.12 + 0.3 * h3 * h3) * short) : 0;
       if (size && this.wet(x, z)) size = 0; // green lakes are not meadows
-      if (size) size = height(size);
-      aT[o] = r; aT[o + 1] = g; aT[o + 2] = bl;
+      let y = 0, lit = 1;
+      if (size) {
+        size = height(size);
+        y = T.heightAt(x, z);
+        // on a slope it stands in the light that falls on the slope
+        const s = shared.uSunDir.value, a = (y - T.heightAt(x + 3, z)) / 3, b = (y - T.heightAt(x, z + 3)) / 3;
+        lit = clamp((s.y + a * s.x + b * s.z) / (Math.max(0.12, s.y) * Math.sqrt(1 + a * a + b * b)), 0.45, 1.6) ** 0.36;
+      }
+      aT[o] = Math.min(255, r * lit); aT[o + 1] = Math.min(255, g * lit); aT[o + 2] = Math.min(255, bl * lit);
+      aP[o + 1] = y - m.y - 0.02 - cell * 0.02;
     }
     aT[o + 3] = Math.floor(hash2(i, j, 4) * 255);
-    aP[o] = x - m.x; aP[o + 1] = size ? T.heightAt(x, z) - m.y - 0.02 - cell * 0.02 : 0; aP[o + 2] = z - m.z; aP[o + 3] = size;
+    aP[o] = x - m.x; aP[o + 2] = z - m.z; aP[o + 3] = size;
   }
 
   private ci = 0;
@@ -238,20 +251,24 @@ class Ring {
 
   update(dt: number, cam: THREE.Vector3, up: number, res: number) {
     const { at, aP } = this, { n, cell, ceiling } = this.s;
-    this.mesh.visible = up < ceiling && res < 2.4;
-    if (!this.mesh.visible) return;
+    const near = up < ceiling && res < 2.4, grown = this.s.material.uniforms.uGrown;
+    // it comes up out of the ground on the way down, and only once all of it is there
+    if (!near || !this.full) grown.value = 0; else grown.value = damp(grown.value, 1 - smoothstep(ceiling * 0.7, ceiling, up), this.hurry ? 60 : 1.6, dt);
+    this.mesh.visible = near;
+    if (!near) return;
     const m = this.mesh.position;
+    let changed = false;
     if (Math.hypot(m.x - cam.x, m.z - cam.z) > 300) {
+      // numbers stay small near the camera; what grows here stays where it is
+      const x = m.x, y = m.y, z = m.z;
       m.set(Math.round(cam.x), Math.round(cam.y), Math.round(cam.z));
-      at.fill(2 ** 30);
-      aP.fill(0);
-      this.full = false;
+      for (let o = 0; o < aP.length; o += 4) { aP[o] += x - m.x; aP[o + 1] += y - m.y; aP[o + 2] += z - m.z; }
+      changed = true;
     }
     const ci = Math.floor(cam.x / cell), cj = Math.floor(cam.z / cell), half = n >> 1, di = ci - this.ci, dj = cj - this.cj;
     const mod = (v: number) => ((v % n) + n) % n;
     // the grid cell with these remainders that is closest to the camera
     const iOf = (a: number) => ci - half + mod(a - ci + half), jOf = (b: number) => cj - half + mod(b - cj + half);
-    let changed = false;
     // Finer terrain may arrive under grass that is already there.
     this.stale += dt;
     const row = Math.floor(this.stale * (this.full ? 20 : 240)) % n;
@@ -291,30 +308,30 @@ export class Grass {
     const [n, cell, blades] = quality === 'low' ? [46, 0.48, 8] : quality === 'medium' ? [70, 0.42, 10] : quality === 'high' ? [96, 0.38, 13] : [124, 0.36, 14];
     const uGrade = { value: new THREE.Vector3(...grade) }, reach = (n * cell) / 2;
     this.breeze.value.z = flowers;
-    this.rings.push(new Ring({ n, cell, ceiling: 26, height: (h) => h, geometry: tuft(blades), material: sharedMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, uniforms: { uReach: { value: reach }, uGrade, uBreeze: this.breeze } }) }, terrain, mown, wet, lawn));
+    this.rings.push(new Ring({ n, cell, ceiling: 26, height: (h) => h, geometry: tuft(blades), material: sharedMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, uniforms: { uReach: { value: reach }, uGrown: { value: 0 }, uGrade, uBreeze: this.breeze } }) }, terrain, mown, wet, lawn));
     const outer: [number, number, number, number][] = quality === 'low' ? [] : quality === 'medium' ? [[92, 1.0, 40, 0.18]] : quality === 'high' ? [[150, 1.0, 60, 0.18], [130, 3.0, 110, 0.3]] : [[190, 1.0, 75, 0.18], [160, 3.0, 130, 0.32]];
     if (outer.length) void leafTexture('grass').then((t) => { if (this.gone) t.dispose(); else { this.leaf.value.dispose(); this.leaf.value = t; this.leafy = true; } }); else this.leafy = true;
     let from = reach * 0.6;
     for (const [on, oc, ceiling, extra] of outer) {
       const to = (on * oc) / 2, uSpan = { value: new THREE.Vector4(from * 0.8, from * 1.25, to * 0.72, to * 0.98) };
-      this.rings.push(new Ring({ n: on, cell: oc, ceiling, height: (h) => h * 0.75 + extra, geometry: cards(), material: sharedMaterial({ vertexShader: CARD_VERT, fragmentShader: CARD_FRAG, side: THREE.DoubleSide, alphaToCoverage: true, ...CUTOUT, uniforms: { uLeaf: this.leaf, uSpan, uGrade, uBreeze: this.breeze } }) }, terrain, mown, wet, lawn));
+      this.rings.push(new Ring({ n: on, cell: oc, ceiling, height: (h) => h * 0.75 + extra, geometry: cards(), material: sharedMaterial({ vertexShader: CARD_VERT, fragmentShader: CARD_FRAG, side: THREE.DoubleSide, alphaToCoverage: true, ...CUTOUT, uniforms: { uLeaf: this.leaf, uSpan, uGrown: { value: 0 }, uGrade, uBreeze: this.breeze } }) }, terrain, mown, wet, lawn));
       from = to * 0.8;
     }
     for (const r of this.rings) this.group.add(r.mesh);
   }
 
-  /** @param wind horizontal wind near the ground, m/s */
   private leafy = false;
   /** Rings that are still growing, and the picture of a tuft. */
   get todo() {
     return (this.leafy ? 0 : 1) + this.rings.filter((r) => !r.settled).length;
   }
 
-  update(dt: number, cam: THREE.Vector3, wind: { x: number; z: number }) {
+  /** @param wind horizontal wind near the ground, m/s */
+  update(dt: number, cam: THREE.Vector3, wind: { x: number; z: number }, seen: boolean) {
     const up = cam.y - this.terrain.heightAt(cam.x, cam.z), res = this.terrain.resolutionAt(cam.x, cam.z);
     // Once everything has grown the rings take turns: their edges are far enough away.
     this.turn++;
-    this.rings.forEach((r, k) => { if (!r.settled || (this.turn + k) % 3 === 0) r.update(r.settled ? dt * 3 : dt, cam, up, res); });
+    this.rings.forEach((r, k) => { r.hurry = !seen; if (!r.settled || (this.turn + k) % 3 === 0) r.update(r.settled ? dt * 3 : dt, cam, up, res); });
     const u = this.breeze.value, s = Math.hypot(wind.x, wind.z), f = Math.min(0.75, s * 0.12) / Math.max(0.1, s);
     u.x = wind.x * f; u.y = wind.z * f;
   }

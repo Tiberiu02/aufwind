@@ -4,7 +4,7 @@
  * where nobody is looking closely.
  */
 import * as THREE from 'three';
-import { clamp, damp, wrapPi } from '../core/math';
+import { clamp, damp, smoothstep, wrapPi } from '../core/math';
 import { solidMaterial } from '../render/objects';
 import { sharedMaterial } from '../render/shared';
 import { HALF_WIDTH, Way, type RoadSet } from '../workers/roads';
@@ -26,12 +26,19 @@ interface Mover {
   trail: number[] | null;
   cars: number;
   gone: boolean;
+  /** Where to go at the end of the line, chosen while it is still some way off; null: back again. */
+  plan?: Turn | null;
+  /** Speed that keeps a distance to the car in front. */
+  room: number;
 }
+interface Turn { line: Line; dir: 1 | -1; s: number; turn: number }
 
 const SPEED = [30, 23, 18.5, 16.5, 13.5, 7.5, 4.5, 15];
 /** Metres of road per vehicle. */
 const ROOM = [55, 90, 170, 260, 480, 1500, 1e9, 0];
 const PAINTS: [number, number, number][] = [[0.80, 0.80, 0.80], [0.74, 0.75, 0.76], [0.40, 0.42, 0.44], [0.16, 0.17, 0.18], [0.035, 0.037, 0.04], [0.02, 0.02, 0.022], [0.03, 0.09, 0.26], [0.42, 0.02, 0.02], [0.05, 0.16, 0.12], [0.45, 0.36, 0.22]];
+/** The parked cars are chosen again after this many metres. */
+const STEP = 45;
 const CAR = 0, VAN = 1, BUS = 2, WAGON = 3, GAP = 0.9;
 
 const SHADE_VERT = /* glsl */ `
@@ -85,6 +92,10 @@ export class Roads {
   private readonly stillAt = new THREE.Vector3(1e9, 0, 0);
   private dirty = false;
   private stillAge = 0;
+  /** Parked cars: mesh, place in it, place among the shadows (-1: none), x, z; how far they are seen, and from where they were last sized. */
+  private readonly rows: number[] = [];
+  private seen = 0;
+  private readonly sizedAt = new THREE.Vector3(1e9, 0, 0);
   private think = 0;
   private first = true;
   private readonly rgb: [number, number, number] = [0, 0, 0];
@@ -152,7 +163,7 @@ export class Roads {
       if (q?.length) this.nodes.set(k, q); else this.nodes.delete(k);
     }
     if (t.bridges) { this.group.remove(t.bridges); t.bridges.geometry.dispose(); }
-    for (const m of this.movers) if (m.line.tile === key) m.gone = true;
+    for (const m of this.movers) if (m.line.tile === key) m.gone = true; else if (m.plan?.line.tile === key) m.plan = undefined;
     this.dirty = true;
   }
 
@@ -181,11 +192,11 @@ export class Roads {
   private readonly q2 = { x: 0, z: 0, a: 0 };
 
   /** Straight on, or a random turn, at the end of a line. */
-  private next(m: Mover): boolean {
+  private next(m: Mover): Turn | null {
     const l = m.line, e = m.dir > 0 ? l.n - 1 : 0, x = l.p[e * 2], z = l.p[e * 2 + 1];
     this.at(l, m.dir > 0 ? l.s[l.n - 1] : 0, this.q);
     const a = this.q.a + (m.dir > 0 ? 0 : Math.PI), rail = l.kind === 7;
-    let best: { line: Line; dir: 1 | -1; s: number } | null = null, score = Infinity;
+    let best: Turn | null = null, score = Infinity;
     for (const c of this.nodes.get(Roads.node(x, z, rail)) ?? []) {
       if (c.line === l) continue;
       for (const dir of [1, -1] as const) {
@@ -194,12 +205,10 @@ export class Roads {
         const j = c.i + dir, b = Math.atan2(c.line.p[j * 2] - c.line.p[c.i * 2], -(c.line.p[j * 2 + 1] - c.line.p[c.i * 2 + 1])), turn = Math.abs(wrapPi(b - a));
         if (turn > (rail ? 0.6 : 2.2)) continue;
         const w = turn + (rail ? 0 : Math.abs(c.line.kind - l.kind) * 0.35 + Math.random() * 1.1);
-        if (w < score) { score = w; best = { line: c.line, dir, s: c.line.s[c.i] }; }
+        if (w < score) { score = w; best = { line: c.line, dir, s: c.line.s[c.i], turn }; }
       }
     }
-    if (!best) return false;
-    m.line = best.line; m.dir = best.dir; m.s = best.s;
-    return true;
+    return best;
   }
 
   private spawn(cam: THREE.Vector3, near: number) {
@@ -225,7 +234,8 @@ export class Roads {
       const u = Math.random(), shape = this.o.postbus && u < 0.025 && l.kind > 1 && l.kind < 6 ? BUS : u < 0.16 ? VAN : CAR;
       if (this.movers.filter((m) => m.shape === shape).length >= this.shapes[shape].instanceMatrix.count) continue;
       const dir = l.flags & Way.OneWay || Math.random() < 0.5 ? 1 : -1;
-      this.movers.push({ line: l, dir, s, v: SPEED[l.kind] * 0.8, pace: 0.88 + 0.24 * Math.random(), shape, tint: shape === BUS ? [0.85, 0.58, 0.0] : shape === VAN && Math.random() < 0.6 ? [0.8, 0.8, 0.8] : PAINTS[(Math.random() * PAINTS.length) | 0], heading: this.q.a + (dir > 0 ? 0 : Math.PI), pitch: 0, trail: null, cars: 1, gone: false });
+      if (this.movers.some((m) => m.line === l && Math.abs(m.s - s) < 14)) continue;
+      this.movers.push({ line: l, dir, s, v: SPEED[l.kind] * 0.8, room: Infinity, pace: 0.88 + 0.24 * Math.random(), shape, tint: shape === BUS ? [0.85, 0.58, 0.0] : shape === VAN && Math.random() < 0.6 ? [0.8, 0.8, 0.8] : PAINTS[(Math.random() * PAINTS.length) | 0], heading: this.q.a + (dir > 0 ? 0 : Math.PI), pitch: 0, trail: null, cars: 1, gone: false });
       k++;
     }
     // ---- trains: a few, on lines long enough
@@ -238,7 +248,7 @@ export class Roads {
       const d = Math.hypot(this.q.x - cam.x, this.q.z - cam.z);
       if (d > R * 1.4 || d < near) continue;
       if (this.movers.some((m) => m.trail && Math.hypot(m.trail[0] - this.q.x, m.trail[2] - this.q.z) < 900)) continue;
-      const m: Mover = { line: l, dir: Math.random() < 0.5 ? 1 : -1, s: l.s[l.n - 1] / 2, v: SPEED[7], pace: 0.8 + 0.3 * Math.random(), shape: WAGON, tint: this.o.train, heading: 0, pitch: 0, trail: [], cars: 3 + ((Math.random() * 3) | 0), gone: false };
+      const m: Mover = { line: l, dir: Math.random() < 0.5 ? 1 : -1, s: l.s[l.n - 1] / 2, v: SPEED[7], pace: 0.8 + 0.3 * Math.random(), shape: WAGON, tint: this.o.train, heading: 0, pitch: 0, room: Infinity, trail: [], cars: 3 + ((Math.random() * 3) | 0), gone: false };
       // it must have come from somewhere: run it forward until all of it is on the rails
       for (let k = 0; k < 90 && !m.gone && m.trail!.length < (m.cars * 18.6 + 6) * 2; k++) this.advance(m, 0.1);
       if (!m.gone && m.trail!.length >= m.cars * 18.6 * 2) this.movers.push(m);
@@ -247,18 +257,30 @@ export class Roads {
   }
 
   private advance(m: Mover, dt: number) {
-    const l = m.line, rail = m.trail !== null;
-    // slow down for bends and for the end of a road
+    const l = m.line, rail = m.trail !== null, L = l.s[l.n - 1], end = m.dir > 0 ? L - m.s : m.s;
+    // slow down for bends, for the turn at the next crossing and for the end of a road
     this.at(l, m.s, this.q);
-    this.at(l, clamp(m.s + m.dir * (rail ? 45 : 16), 0, l.s[l.n - 1]), this.q2);
-    const bend = Math.abs(wrapPi(this.q2.a - this.q.a)), target = SPEED[l.kind] * m.pace * (1 - 0.72 * Math.min(1, bend / (rail ? 1.4 : 1.0)));
-    m.v = damp(m.v, target, target < m.v ? 1.6 : 0.5, dt);
+    this.at(l, clamp(m.s + m.dir * (rail ? 45 : clamp(m.v * 1.4, 10, 32)), 0, L), this.q2);
+    const bend = Math.abs(wrapPi(this.q2.a - this.q.a)), top = SPEED[l.kind] * m.pace, target = top * (1 - 0.72 * Math.min(1, bend / (rail ? 1.4 : 1.0)));
+    if (rail) m.v = damp(m.v, target, target < m.v ? 1.6 : 0.5, dt);
+    else {
+      if (m.plan === undefined && end < 45) m.plan = this.next(m);
+      const corner = m.plan === undefined ? top : m.plan ? top * (1 - 0.72 * Math.min(1, m.plan.turn)) : 1.6;
+      const turning = Math.abs(wrapPi(this.q.a + (m.dir > 0 ? 0 : Math.PI) - m.heading)) > 0.9 ? 2.4 : Infinity;
+      m.v = Math.max(0, m.v + clamp(Math.min(target, Math.sqrt(corner * corner + 4.4 * end), m.room, turning) - m.v, -6 * dt, 1.9 * dt));
+    }
     let left = m.v * dt;
     for (let hop = 0; hop < 6 && left > 0; hop++) {
       const L = m.line.s[m.line.n - 1], room = m.dir > 0 ? L - m.s : m.s, go = Math.min(left, room);
       m.s += go * m.dir;
       left -= go;
-      if (left > 1e-4 && !this.next(m)) { m.gone = true; break; }
+      if (left <= 1e-4) break;
+      const t = m.plan === undefined ? this.next(m) : m.plan;
+      m.plan = undefined;
+      if (t) { m.line = t.line; m.dir = t.dir; m.s = t.s; continue; }
+      // the end of the road: turn round
+      if (rail || m.line.flags & Way.OneWay) m.gone = true; else m.dir = m.dir > 0 ? -1 : 1;
+      break;
     }
     if (rail) {
       this.at(m.line, m.s, this.q);
@@ -279,7 +301,7 @@ export class Roads {
         this.at(m.line, m.s, this.q);
         return Math.min(Math.hypot(this.q.x - cam.x, this.q.z - cam.z), m.trail ? Math.hypot(x - cam.x, z - cam.z) : Infinity) < R * (m.trail ? 1.9 : 1.25);
       });
-      this.spawn(cam, this.first ? 0 : 420);
+      this.spawn(cam, this.first ? 0 : Math.max(420, R * 0.6));
       if (this.movers.length > 8) this.first = false;
       this.bridge();
     }
@@ -289,9 +311,12 @@ export class Roads {
     if (dt > 0) {
       const lane = new Map<Line, Mover[]>();
       for (const m of this.movers) if (!m.trail) { const q = lane.get(m.line); if (q) q.push(m); else lane.set(m.line, [m]); }
-      for (const q of lane.values()) if (q.length > 1) for (const m of q) for (const n of q) {
-        const gap = (n.s - m.s) * m.dir;
-        if (n !== m && n.dir === m.dir && gap > 0 && gap < 6 + m.v * 0.8) m.v = Math.min(m.v, Math.max(0, n.v - (8 - gap) * 0.5));
+      for (const m of this.movers) if (!m.trail) {
+        m.room = Infinity;
+        const see = (n: Mover, gap: number) => { if (gap > 0 && gap < 60) m.room = Math.min(m.room, Math.max(0, n.v + (gap - 8 - m.v * 0.5) * 0.7)); };
+        for (const n of lane.get(m.line)!) if (n !== m && n.dir === m.dir) see(n, (n.s - m.s) * m.dir);
+        const p = m.plan;
+        if (p) for (const n of lane.get(p.line) ?? []) if (n.dir === p.dir) see(n, (m.dir > 0 ? m.line.s[m.line.n - 1] - m.s : m.s) + (n.s - p.s) * p.dir);
       }
       for (const m of this.movers) if (!m.gone) this.advance(m, dt);
     }
@@ -315,7 +340,7 @@ export class Roads {
       if (m.trail) { this.train(m, put); continue; }
       this.at(m.line, m.s, this.q);
       const a = this.q.a + (m.dir > 0 ? 0 : Math.PI);
-      m.heading += wrapPi(a - m.heading) * (1 - Math.exp(-5 * Math.max(dt, 0.001)));
+      m.heading += clamp(wrapPi(a - m.heading) * (1 - Math.exp(-5 * Math.max(dt, 0.001))), -1.9 * dt, 1.9 * dt);
       if (m.line.flags & Way.Tunnel) continue;
       const lane = m.line.flags & Way.OneWay ? (m.line.kind < 2 ? 1.9 * side : 0) : HALF_WIDTH[m.line.kind] * 0.48 * side;
       const x = this.q.x + Math.cos(m.heading) * lane, z = this.q.z + Math.sin(m.heading) * lane, fx = Math.sin(m.heading) * 2, fz = -Math.cos(m.heading) * 2;
@@ -327,7 +352,8 @@ export class Roads {
     this.shade.count = shades;
     this.shade.instanceMatrix.needsUpdate = true;
     this.stillAge += dt;
-    if (this.dirty || this.stillAt.distanceTo(cam) > 60 || this.stillAge > 5) { this.dirty = false; this.stillAge = 0; this.stillAt.copy(cam); this.parkAll(cam); }
+    if (this.dirty || this.stillAt.distanceTo(cam) > STEP || this.stillAge > 5) { this.dirty = false; this.stillAge = 0; this.stillAt.copy(cam); this.parkAll(cam); this.sizedAt.x = 1e9; }
+    if (this.sizedAt.distanceTo(cam) > 2) { this.sizedAt.copy(cam); this.size(cam); }
   }
 
   private train(m: Mover, put: (shape: number, x: number, y: number, z: number, h: number, p: number, t: [number, number, number], sx?: number, w?: number, len?: number) => void) {
@@ -355,9 +381,10 @@ export class Roads {
     }
     list.sort((p, q) => p.d - q.d);
     const n = [0, 0];
-    let shades = 0;
+    let shades = 0, edge = R;
+    this.rows.length = 0;
     for (const c of list) {
-      if (n[0] >= this.still[0].instanceMatrix.count) break;
+      if (n[0] >= this.still[0].instanceMatrix.count) { edge = c.d; break; }
       // not on lawns
       if (this.terrain.colorAt(c.x, c.z, this.rgb)) { const [r, g, b] = this.rgb; if (g > r * 1.05 && g > b * 1.18) continue; }
       const id = Math.abs(Math.round(c.x * 13.7 + c.z * 71.3)), k = id % 11 === 0 && n[1] < this.still[1].instanceMatrix.count ? 1 : 0, fx = Math.sin(c.a) * 1.9, fz = -Math.cos(c.a) * 1.9, sx = Math.cos(c.a) * 0.8, sz = Math.sin(c.a) * 0.8;
@@ -369,12 +396,28 @@ export class Roads {
       const y = (f + b + r + l) / 4 + 0.02, p = PAINTS[(id >> 2) % PAINTS.length];
       this.M.compose(this.P.set(c.x - this.base.x, y, c.z - this.base.z), this.Q, this.S.set(1, 0.95 + ((id >> 5) % 5) * 0.045, 0.94 + ((id >> 3) % 4) * 0.045));
       this.still[k].setMatrixAt(n[k], this.M);
+      this.rows.push(k, n[k], -1, c.x, c.z);
       (this.still[k].geometry.attributes.aTint as THREE.InstancedBufferAttribute).setXYZW(n[k]++, p[0], p[1], p[2], 1);
-      if (c.d < 450 && shades < this.stillShade.instanceMatrix.count) { this.M.compose(this.P.set(c.x - this.base.x, y + 0.05, c.z - this.base.z), this.Q, this.S.set(2.35, 1, 5.2)); this.stillShade.setMatrixAt(shades++, this.M); }
+      if (c.d < 450 && shades < this.stillShade.instanceMatrix.count) { this.M.compose(this.P.set(c.x - this.base.x, y + 0.05, c.z - this.base.z), this.Q, this.S.set(2.35, 1, 5.2)); this.rows[this.rows.length - 3] = shades; this.stillShade.setMatrixAt(shades++, this.M); }
     }
-    this.still.forEach((m, k) => { m.count = n[k]; m.instanceMatrix.needsUpdate = true; m.geometry.attributes.aTint.needsUpdate = true; });
+    // none that could come into view before the next choice is left out
+    this.seen = Math.max(60, edge - STEP);
+    this.still.forEach((m, k) => { m.count = n[k]; m.geometry.attributes.aTint.needsUpdate = true; });
     this.stillShade.count = shades;
-    this.stillShade.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Cars at the edge of what is drawn grow with every metre one comes closer. */
+  private size(cam: THREE.Vector3) {
+    const r = this.rows, from = this.seen * 0.75;
+    for (let i = 0; i < r.length; i += 5) {
+      const k = 1 - smoothstep(from, this.seen, Math.hypot(r[i + 3] - cam.x, r[i + 4] - cam.z));
+      const a = this.still[r[i]].instanceMatrix.array as Float32Array, o = r[i + 1] * 16, was = Math.hypot(a[o], a[o + 1], a[o + 2]) || 1e-4;
+      const f = Math.max(1e-3, k) / was;
+      if (Math.abs(f - 1) < 1e-3) continue;
+      for (const q of [0, 1, 2, 4, 5, 6, 8, 9, 10]) a[o + q] *= f;
+      if (r[i + 2] >= 0) { const b = this.stillShade.instanceMatrix.array as Float32Array, u = r[i + 2] * 16; for (const q of [0, 1, 2, 8, 9, 10]) b[u + q] *= f; }
+    }
+    for (const m of [...this.still, this.stillShade]) m.instanceMatrix.needsUpdate = true;
   }
 
   /** Decks for road and railway bridges, once the ground at their ends is known well enough. */

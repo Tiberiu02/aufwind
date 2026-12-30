@@ -1,6 +1,6 @@
 /** Sailing boats, motor boats with their wakes and, on big Swiss lakes, a passenger ship. */
 import * as THREE from 'three';
-import { damp, wrapPi } from '../core/math';
+import { clamp, damp, wrapPi } from '../core/math';
 import { solidMaterial } from '../render/objects';
 import { sharedMaterial } from '../render/shared';
 import { water } from '../render/water';
@@ -105,11 +105,11 @@ export class Boats {
     this.time += dt;
     if ((this.think -= dt) <= 0) {
       this.think = 0.5;
-      for (let i = this.boats.length - 1; i >= 0; i--) { const b = this.boats[i]; if (Math.hypot(b.x - cam.x, b.z - cam.z) > this.reach * 1.3 || b.blocked > 40) this.boats.splice(i, 1); }
+      for (let i = this.boats.length - 1; i >= 0; i--) { const b = this.boats[i]; const d = Math.hypot(b.x - cam.x, b.z - cam.z); if (d > this.reach * 1.3 || (b.blocked > 40 && d > 600)) this.boats.splice(i, 1); }
       if (this.boats.length < this.most) this.spawn(cam);
       for (const b of this.boats) {
         b.y = this.terrain.heightAt(b.x, b.z);
-        const L = LOOK[b.kind], ok = (h: number) => this.isWater(b.x + Math.sin(h) * L, b.z - Math.cos(h) * L) && this.isWater(b.x + Math.sin(h) * L * 0.5, b.z - Math.cos(h) * L * 0.5);
+        const L = LOOK[b.kind], ok = (h: number) => [1, 0.6, 0.3].every((k) => this.isWater(b.x + Math.sin(h) * L * k, b.z - Math.cos(h) * L * k));
         if (!ok(b.want)) {
           let found = false;
           for (let k = 1; k <= 6 && !found; k++) for (const s of b.seed > 50 ? [1, -1] : [-1, 1]) if (ok(b.want + s * k * 0.5)) { b.want += s * k * 0.5; found = true; break; }
@@ -123,15 +123,16 @@ export class Boats {
     let wakes = 0;
     for (const b of this.boats) {
       const turn = wrapPi(b.want - b.h), rate = [0.22, 0.45, 0.045][b.kind];
-      b.h += Math.max(-rate * dt, Math.min(rate * dt, turn));
-      const target = PACE[b.kind] * b.pace * (b.kind === 0 ? Math.min(1.5, 0.35 + wind.z * 0.16) : 1) * (b.blocked ? 0.25 : 1);
+      // the rudder needs way, and nobody throws it over
+      b.h += rate * clamp(b.v / (PACE[b.kind] * 0.6), 0, 1) * clamp(turn / 0.35, -1, 1) * dt;
+      const target = PACE[b.kind] * b.pace * (b.kind === 0 ? Math.min(1.5, 0.35 + wind.z * 0.16) : 1) * (b.blocked ? 0.4 : 1);
       b.v = damp(b.v, target, 0.4, dt);
       b.x += Math.sin(b.h) * b.v * dt; b.z -= Math.cos(b.h) * b.v * dt;
       const m = this.shapes[b.kind];
       if (n[b.kind] >= m.instanceMatrix.count) continue;
       const t = this.time + b.seed, rough = Math.min(1, wind.z / 9) * (b.kind === 2 ? 0.1 : 1);
       // the wind leans on the sails
-      const cross = wind.x * Math.cos(b.h) + wind.y * Math.sin(b.h), roll = b.kind === 0 ? -cross * Math.min(0.3, wind.z * 0.035) : -turn * (b.kind === 1 ? 0.18 : 0.01);
+      const cross = wind.x * Math.cos(b.h) + wind.y * Math.sin(b.h), roll = b.kind === 0 ? -cross * Math.min(0.3, wind.z * 0.035) : -clamp(turn, -1.2, 1.2) * (b.kind === 1 ? 0.18 : 0.01);
       E.set((b.kind === 1 ? 0.045 : 0) + 0.02 * rough * Math.sin(t * 1.7), -b.h, roll + 0.03 * rough * Math.sin(t * 1.23));
       Q.setFromEuler(E);
       M.compose(P.set(b.x - this.base.x, b.y + 0.05 * rough * Math.sin(t * 1.9), b.z - this.base.z), Q, S.set(1, 1, 1));
