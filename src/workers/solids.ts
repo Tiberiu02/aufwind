@@ -44,9 +44,13 @@ export function faces(tri: V3[][]): Face[] {
     ids.set(`${x},${y},${z}`, i);
     return i;
   };
+  const had = new Set<string>(); // the survey holds every surface twice
   for (const t of tri) {
     const a = at(t[0]), b = at(t[1]), c = at(t[2]);
     if (a === b || b === c || c === a) continue;
+    const low = Math.min(a, b, c), key = low === a ? `${a},${b},${c}` : low === b ? `${b},${c},${a}` : `${c},${a},${b}`;
+    if (had.has(key)) continue;
+    had.add(key);
     const A = pts[a], B = pts[b], C = pts[c], ux = B[0] - A[0], uy = B[1] - A[1], uz = B[2] - A[2], vx = C[0] - A[0], vy = C[1] - A[1], vz = C[2] - A[2];
     const n: V3 = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], l = Math.hypot(...n);
     if (l < 0.004) continue;
@@ -81,7 +85,13 @@ export function faces(tri: V3[][]): Face[] {
       const u = dot(h.l[0], e), v = dot(h.l[0], f);
       outer.find((o) => o.a > -h.a && holds(o.l, e, f, u, v))?.holes.push(h.l);
     }
-    for (const o of outer) out.push({ n: q.n, loops: [o.l, ...o.holes], tris: null });
+    // the second one may have been cut into other triangles
+    const middle = (l: V3[]) => l.reduce((s, p) => [s[0] + p[0] / l.length, s[1] + p[1] / l.length, s[2] + p[2] / l.length], [0, 0, 0]);
+    outer.forEach((o, i) => {
+      const m = middle(o.l), twin = outer[i - 1], w = twin && middle(twin.l);
+      if (twin && Math.abs(twin.a - o.a) < 0.002 * o.a && Math.hypot(m[0] - w[0], m[1] - w[1], m[2] - w[2]) < 0.02) return;
+      out.push({ n: q.n, loops: [o.l, ...o.holes], tris: null });
+    });
   }
   return out;
 }
@@ -188,10 +198,11 @@ function hull(p: Pt[]): Pt[] {
 }
 
 /**
- * @param ground height of the ground at every building
+ * @param ground height of the ground at every building, NaN where it is not known
+ * @param under the ground in a place, for those
  * @param keep whether something may stand there, for the strips of launch and landing
  */
-export function rebuild(parts: Part[], ground: number[], keep: (ring: Pt[]) => boolean): SolidMesh {
+export function rebuild(parts: Part[], ground: number[], under: (x: number, z: number) => number, keep: (ring: Pt[]) => boolean): SolidMesh {
   const P: number[] = [], N: number[] = [], W: number[] = [], C: number[] = [], I: number[] = [], info: number[] = [], tips: number[] = [], boxes: number[] = [], floors: V3[][] = [];
   const soup = ground.map(() => [[], []] as [V3[][], V3[][]]);
   for (const q of parts) for (let i = 0; i < q.index.length; i += 3) {
@@ -207,7 +218,9 @@ export function rebuild(parts: Part[], ground: number[], keep: (ring: Pt[]) => b
     if (foot.length < 3) return;
     const ring = hull(foot);
     if (ring.length < 3 || !keep(ring)) return;
-    const A = base || Math.abs(ringArea(ring)), r: Box = box(ring), g = ground[b], start = P.length / 3;
+    let low = Infinity;
+    for (const f of walls) for (const p of f.tris!) low = Math.min(low, p[1]);
+    const A = base || Math.abs(ringArea(ring)), r: Box = box(ring), g = Number.isFinite(ground[b]) ? ground[b] : Math.max(low, Math.min(low + 8, under(r.cx, r.cz))), start = P.length / 3;
     let top = -Infinity, eave = Infinity;
     const seen = new Map<string, number>(); // corners that are the same in every respect are kept once
     const put = (p: V3, n: V3, u: number, v: number, l: number, t: number, kind: number) => {
@@ -223,13 +236,12 @@ export function rebuild(parts: Part[], ground: number[], keep: (ring: Pt[]) => b
     const spots: { a: number; x: number; z: number }[] = [];
     let ridge: { p: V3; n: V3; a: number } | null = null;
     for (const f of roofs) {
-      if (f.n[1] < -0.06) continue;
       const t = (f.tris = filled(f)), [e, up] = axes(f.n);
-      if (f.n[1] <= 0.06) { // the boards along the edges
+      if (f.n[1] <= 0.06) { // the boards along the edges and underneath
         let u0 = Infinity, u1 = -Infinity, v0 = Infinity;
         for (const p of t) { const u = dot(p, e); u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, p[1]); }
         if (u1 - u0 < 0.6) continue; // nobody misses the short ones
-        for (const p of t) put(p, f.n, dot(p, e) - u0, p[1] - v0, u1 - u0, 1, KIND.planks);
+        for (const p of t) put(p, f.n, dot(p, e) - u0, f.n[1] < -0.06 ? dot(p, up) : p[1] - v0, u1 - u0, 1, KIND.planks);
         continue;
       }
       let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity, a = 0, x = 0, z = 0, best = 0;
@@ -252,10 +264,14 @@ export function rebuild(parts: Part[], ground: number[], keep: (ring: Pt[]) => b
       }
     }
     // ---- walls, and what the survey calls a wall but lies open to the sky
-    const fronts = facades(walls);
+    const fronts = facades(walls, [r.cx, g, r.cz]);
     for (const f of walls) {
-      if (f.n[1] < -0.3) continue;
       const t = f.tris!;
+      if (f.n[1] < -0.3) {
+        // floors are of interest only where one can walk or fly below them
+        if (t[0][1] > g + 1.6) for (const p of t) put(p, f.n, p[0], p[2], 10, 10, KIND.flat);
+        continue;
+      }
       if (f.n[1] > 0.3) {
         if (cover < A * 0.6) { let s = 0; for (let i = 0; i < t.length; i += 3) s += tri3(t, i) * f.n[1]; for (const p of t) put(p, f.n, p[0], p[2], 10, 10, KIND.flat); spots.push({ a: s, x: t[0][0], z: t[0][2] }); }
         continue;
@@ -267,10 +283,11 @@ export function rebuild(parts: Part[], ground: number[], keep: (ring: Pt[]) => b
       if (L > 4) eave = Math.min(eave, cut);
       for (let i = 0; i < t.length; i += 3) {
         const one = [t[i], t[i + 1], t[i + 2]];
+        // a negative length says that no eaves shade the wall from above
         if (whole) { for (const p of one) put(p, f.n, dot(p, e) - u0, p[1] - g, L, cut - g, KIND.plaster); continue; }
         for (const above of [false, true]) {
           const c = slice(one, cut, above);
-          for (let k = 1; k + 1 < c.length; k++) for (const p of [c[0], c[k], c[k + 1]]) put(p, f.n, dot(p, e) - u0, p[1] - g, above ? 1 : L, above ? y1 - g + 1 : cut - g, KIND.plaster);
+          for (let k = 1; k + 1 < c.length; k++) for (const p of [c[0], c[k], c[k + 1]]) put(p, f.n, dot(p, e) - u0, p[1] - g, above ? -1 : -L, cut - g, KIND.plaster);
         }
       }
     }
@@ -315,13 +332,13 @@ function tri3(t: V3[], i: number) {
 
 interface Front { e: V3; u0: number; u1: number; y1: number; left: number; right: number }
 /** Pieces of wall that make one front share its windows: how far it reaches, how high, and how high at both ends. */
-function facades(walls: Face[]): Map<Face, Front> {
+function facades(walls: Face[], o: V3): Map<Face, Front> {
   const out = new Map<Face, Front>(), all: { f: Face[]; n: V3; d: number; e: V3; u0: number; u1: number }[] = [];
   for (const f of walls) {
     if (Math.abs(f.n[1]) > 0.3 || !f.tris!.length) continue;
-    const [e] = axes(f.n), d = dot(f.tris![0], f.n);
+    const [e] = axes(f.n), d = dot(f.tris![0], f.n) - dot(o, f.n), from = dot(o, e); // from the middle of the house, where small differences in direction matter little
     let u0 = Infinity, u1 = -Infinity;
-    for (const p of f.tris!) { const u = dot(p, e); u0 = Math.min(u0, u); u1 = Math.max(u1, u); }
+    for (const p of f.tris!) { const u = dot(p, e) - from; u0 = Math.min(u0, u); u1 = Math.max(u1, u); }
     let one = { f: [f], n: f.n, d, e, u0, u1 };
     for (let k = all.length - 1; k >= 0; k--) {
       const q = all[k];
@@ -332,8 +349,8 @@ function facades(walls: Face[]): Map<Face, Front> {
     all.push(one);
   }
   for (const q of all) {
-    const r: Front = { e: q.e, u0: q.u0, u1: q.u1, y1: -Infinity, left: -Infinity, right: -Infinity };
-    for (const f of q.f) for (const p of f.tris!) { const u = dot(p, q.e); r.y1 = Math.max(r.y1, p[1]); if (u < q.u0 + 0.25) r.left = Math.max(r.left, p[1]); if (u > q.u1 - 0.25) r.right = Math.max(r.right, p[1]); }
+    const from = dot(o, q.e), r: Front = { e: q.e, u0: q.u0 + from, u1: q.u1 + from, y1: -Infinity, left: -Infinity, right: -Infinity };
+    for (const f of q.f) for (const p of f.tris!) { const u = dot(p, q.e); r.y1 = Math.max(r.y1, p[1]); if (u < r.u0 + 0.25) r.left = Math.max(r.left, p[1]); if (u > r.u1 - 0.25) r.right = Math.max(r.right, p[1]); }
     for (const f of q.f) out.set(f, r);
   }
   return out;

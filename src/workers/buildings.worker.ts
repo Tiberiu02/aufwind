@@ -15,6 +15,10 @@ export interface BuildingRequest {
   /** Corner of the piece in local metres. */
   ox: number;
   oz: number;
+  /** Height of the ground on a grid around that corner, for the older survey: metres from the middle to the edge, points a side, and the heights. */
+  half: number;
+  n: number;
+  heights: Float32Array;
   /** Strips for take-off and landing, local metres and half the width. */
   free: { ax: number; az: number; bx: number; bz: number; r: number }[];
 }
@@ -35,7 +39,11 @@ ctx.onmessage = async (e: MessageEvent<BuildingRequest>) => {
     if (file) {
       const draco = await (decoder ??= download(wasm, (r) => r.arrayBuffer()).then((b) => create({ wasmBinary: b! })));
       const t = readTile(file, draco, new GeoFrame(m.origin), m.ox, m.oz);
-      out.mesh = rebuild(t.parts, t.ground, (ring: Pt[]) => !m.free.some((c) => ring.some(([x, z]) => { const dx = c.bx - c.ax, dz = c.bz - c.az, u = m.ox + x - c.ax, v = m.oz + z - c.az, k = Math.min(1, Math.max(0, (u * dx + v * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(u - dx * k, v - dz * k) < c.r - 6; })));
+      const under = (x: number, z: number) => {
+        const u = Math.min(m.n - 1.001, Math.max(0, ((x + m.half) / (2 * m.half)) * (m.n - 1))), v = Math.min(m.n - 1.001, Math.max(0, ((z + m.half) / (2 * m.half)) * (m.n - 1))), i = u | 0, j = v | 0, H = m.heights, o = j * m.n + i;
+        return (H[o] * (1 - u + i) + H[o + 1] * (u - i)) * (1 - v + j) + (H[o + m.n] * (1 - u + i) + H[o + m.n + 1] * (u - i)) * (v - j);
+      };
+      out.mesh = rebuild(t.parts, t.ground, under, (ring: Pt[]) => !m.free.some((c) => ring.some(([x, z]) => { const dx = c.bx - c.ax, dz = c.bz - c.az, u = m.ox + x - c.ax, v = m.oz + z - c.az, k = Math.min(1, Math.max(0, (u * dx + v * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(u - dx * k, v - dz * k) < c.r - 6; })));
     }
   } catch { out.failed = true; }
   const s = out.mesh;

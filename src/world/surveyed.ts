@@ -12,8 +12,12 @@ import type { GeoFrame } from './geo';
 import type { Terrain } from './terrain';
 
 const HOME = 'https://3d.geo.admin.ch/ch.swisstopo.swissbuildings3d.3d/v1/';
-/** Pieces are cells of a grid over the country: large ones where few houses stand, else sixteenths of them. */
-const LARGE = 9, SMALL = 11;
+/**
+ * The new survey, which does not cover the whole country yet, and the one before it. Pieces are cells of a grid:
+ * the new one has large cells where few houses stand and sixteenths of them elsewhere, the old one only large ones.
+ */
+const EDITIONS = ['sb3', 'sb2'] as const, LARGE = 9, SMALL = 11;
+interface Grid { url: string; w: number; s: number; /** Size of the whole, degrees. */ dx: number; dy: number }
 
 interface Piece {
   state: 'asked' | 'here' | 'none';
@@ -39,7 +43,7 @@ export class Surveyed {
   private readonly waits = new Map<number, Piece>();
   /** Small cells with houses according to the map; the others need not be asked for. */
   private readonly worth = new Set<string>();
-  private grid: { url: string; w: number; s: number; dx: number; dy: number } | null = null;
+  private grids: Record<(typeof EDITIONS)[number], Grid> | null = null;
   private nextId = 1;
   private time = 0;
   private frame = 0;
@@ -56,15 +60,24 @@ export class Surveyed {
   /** The newest edition, and the grid it is cut into. */
   private async find() {
     const read = async (u: string) => (await download(u, (r) => r.json() as Promise<Tileset>))!, all = await read(`${HOME}tileset.json`);
-    const uri = (all.root.children ?? []).map((c) => c.content?.uri ?? '').find((u) => u.includes('sb3'));
-    if (!uri) return;
-    const box = (await read(HOME + uri)).root.boundingVolume.region!.map((v) => (v * 180) / Math.PI);
-    this.grid = { url: HOME + uri.replace(/[^/]*$/, ''), w: box[0], s: box[1], dx: (box[2] - box[0]) / 2 ** SMALL, dy: (box[3] - box[1]) / 2 ** SMALL };
+    const [sb3, sb2] = await Promise.all(EDITIONS.map(async (e): Promise<Grid> => {
+      const uri = (all.root.children ?? []).map((c) => c.content?.uri ?? '').find((u) => u.includes(e))!, box = (await read(HOME + uri)).root.boundingVolume.region!.map((v) => (v * 180) / Math.PI);
+      return { url: HOME + uri.replace(/[^/]*$/, ''), w: box[0], s: box[1], dx: box[2] - box[0], dy: box[3] - box[1] };
+    }));
+    this.grids = { sb3, sb2 };
   }
 
-  private cell(x: number, z: number): [number, number] {
-    const g = this.grid!, p = this.geo.toLatLon(x, z);
-    return [Math.floor((p.lon - g.w) / g.dx), Math.floor((p.lat - g.s) / g.dy)];
+  private cell(x: number, z: number, e: (typeof EDITIONS)[number] = 'sb3', level = SMALL): [number, number] {
+    const g = this.grids![e], p = this.geo.toLatLon(x, z);
+    return [Math.floor(((p.lon - g.w) / g.dx) * 2 ** level), Math.floor(((p.lat - g.s) / g.dy) * 2 ** level)];
+  }
+
+  /** What to ask for next so that houses appear in a small cell: the new survey, large and small, then the old one. */
+  private next(x: number, y: number): string[] {
+    const open = (k: string) => { const p = this.pieces.get(k); return !p || (p.state === 'none' && this.time > p.rest); }, none = (k: string) => this.pieces.get(k)?.state === 'none';
+    for (const k of [`sb3/${LARGE}/${x >> 2}/${y >> 2}`, `sb3/${SMALL}/${x}/${y}`]) { if (open(k)) return [k]; if (!none(k)) return []; }
+    const m = this.middle(`sb3/${SMALL}/${x}/${y}`), r = m.r * 0.6;
+    return [...new Set([[-r, -r], [r, -r], [-r, r], [r, r]].map(([u, v]) => `sb2/${LARGE}/${this.cell(m.x + u, m.z + v, 'sb2', LARGE).join('/')}`))].filter(open);
   }
 
   /** Houses the map knows, x, z, for the search. */
@@ -76,14 +89,13 @@ export class Surveyed {
   /** Pieces near the eye that are still on their way. */
   get todo() {
     let n = this.waits.size;
-    if (this.grid) for (const l of this.later) n += l.length ? 1 : 0;
+    if (this.grids) for (const l of this.later) n += l.length ? 1 : 0;
     return n;
   }
 
   update(dt: number, cam: THREE.Vector3) {
     this.time += dt;
-    const g = this.grid;
-    if (!g || this.frame++ % 15) return;
+    if (!this.grids || this.frame++ % 15) return;
     for (const l of this.later.splice(0)) for (let i = 0; i < l.length; i += 2) this.worth.add(this.cell(l[i], l[i + 1]).join('/'));
     const up = cam.y - this.terrain.heightAt(cam.x, cam.z), R = Math.sqrt(Math.max(0, this.reach ** 2 - up * up));
     for (const [k, p] of this.pieces) if (p.state !== 'asked' && this.away(p, k, cam) > this.reach * 1.35) { this.drop(p); this.pieces.delete(k); }
@@ -91,17 +103,15 @@ export class Surveyed {
     const [a, b] = this.cell(cam.x - R, cam.z + R), [c, d] = this.cell(cam.x + R, cam.z - R), want: { k: string; far: number }[] = [];
     for (let y = b; y <= d; y++) for (let x = a; x <= c; x++) {
       if (!this.worth.has(`${x}/${y}`)) continue;
-      const large = `${LARGE}/${x >> 2}/${y >> 2}`, has = this.pieces.get(large), k = !has ? large : has.state === 'none' ? `${SMALL}/${x}/${y}` : '', was = this.pieces.get(k);
-      if (!k || (was && !(was.state === 'none' && this.time > was.rest))) continue;
-      const m = this.middle(k), far = Math.hypot(m.x - cam.x, m.z - cam.z) - m.r * 0.6;
-      if (far < R && !want.some((w) => w.k === k)) want.push({ k, far });
+      const m = this.middle(`sb3/${SMALL}/${x}/${y}`), far = Math.hypot(m.x - cam.x, m.z - cam.z);
+      if (far < R + m.r * 0.6) for (const k of this.next(x, y)) if (!want.some((w) => w.k === k)) want.push({ k, far });
     }
     want.sort((p, q) => p.far - q.far);
     for (const w of want.slice(0, 3 - this.waits.size)) this.ask(w.k);
   }
 
   private middle(k: string) {
-    const g = this.grid!, [z, x, y] = k.split('/').map(Number), n = 2 ** (SMALL - z), a = this.geo.toLocal({ lon: g.w + x * n * g.dx, lat: g.s + y * n * g.dy }), b = this.geo.toLocal({ lon: g.w + (x + 1) * n * g.dx, lat: g.s + (y + 1) * n * g.dy });
+    const [e, ...at] = k.split('/'), g = this.grids![e as (typeof EDITIONS)[number]], [z, x, y] = at.map(Number), n = 2 ** -z, a = this.geo.toLocal({ lon: g.w + x * n * g.dx, lat: g.s + y * n * g.dy }), b = this.geo.toLocal({ lon: g.w + (x + 1) * n * g.dx, lat: g.s + (y + 1) * n * g.dy });
     return { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, r: Math.hypot(b.x - a.x, b.z - a.z) / 2 };
   }
 
@@ -111,10 +121,11 @@ export class Surveyed {
   }
 
   private ask(k: string) {
-    const m = this.middle(k), p: Piece = { state: 'asked', ox: Math.round(m.x), oz: Math.round(m.z), rest: Infinity, mesh: null, caster: null, data: null, known: new Uint8Array(0) }, id = this.nextId++;
+    const m = this.middle(k), n = 32, heights = new Float32Array(n * n), p: Piece = { state: 'asked', ox: Math.round(m.x), oz: Math.round(m.z), rest: Infinity, mesh: null, caster: null, data: null, known: new Uint8Array(0) }, id = this.nextId++;
     this.pieces.set(k, p);
     this.waits.set(id, p);
-    this.worker.postMessage({ id, url: `${this.grid!.url}${k}.b3dm`, origin: this.geo.origin, ox: p.ox, oz: p.oz, free: this.free } satisfies BuildingRequest);
+    for (let i = 0; i < n * n; i++) heights[i] = this.terrain.heightAt(p.ox + ((i % n) / (n - 1) - 0.5) * 2 * m.r, p.oz + (Math.floor(i / n) / (n - 1) - 0.5) * 2 * m.r);
+    this.worker.postMessage({ id, url: `${this.grids![k.slice(0, 3) as (typeof EDITIONS)[number]].url}${k.slice(4)}.b3dm`, origin: this.geo.origin, ox: p.ox, oz: p.oz, half: m.r, n, heights, free: this.free } satisfies BuildingRequest, [heights.buffer]);
   }
 
   private arrive(r: BuildingReply) {
@@ -168,7 +179,7 @@ export class Surveyed {
       let level = 0, all = 0;
       for (let i = at(6); i < at(7); i++) { const k = color[i * 4 + 3] / 20; if (k === KIND.flat) level++; if (k === KIND.flat || k === KIND.tiles) all++; }
       p.known[b] = known ? 1 : 0;
-      const look = dress(known?.seed ?? Math.round(x) * 31 + Math.round(z), at(5), level > all * 0.6 || at(4) - at(2) > 9.5, known?.colour ?? -1, true);
+      const look = dress(known?.seed ?? Math.round(x) * 31 + Math.round(z), at(5), level > all * 0.6 || at(3) - at(2) > 12.5, known?.colour ?? -1, true);
       for (let i = at(6); i < at(7); i++) {
         const o = i * 4, k = color[o + 3] / 20;
         const c = k === KIND.plaster ? look.wall : k === KIND.planks ? eaves : k === KIND.stone ? CHIMNEY : colour;
