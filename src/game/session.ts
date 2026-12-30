@@ -100,6 +100,9 @@ export class Session {
   private readonly force = new Float64Array(3);
   private readonly tip = new Float64Array(3);
   private pitchNow = 0;
+  /** Share of the weight that the wing carries on foot, and the brake that helps with the take-off. */
+  private carried = 0;
+  private liftOff = 0;
   private bankNow = 0;
   /** Knees bending as the legs take the weight, m, and how fast. */
   private dip = 0;
@@ -267,7 +270,12 @@ export class Session {
    * while it slows down, and sit down when the speed is gone.
    */
   private easeFlare(inp: PilotInput, dt: number): PilotInput {
-    const m = Math.min(inp.brakeL, inp.brakeR), g = this.g;
+    const m = Math.min(inp.brakeL, inp.brakeR), g = this.g, e = this.eased;
+    if (this.liftOff > 0) {
+      this.liftOff = Math.max(0, this.liftOff - 0.16 * dt);
+      e.brakeL = Math.max(inp.brakeL, this.liftOff); e.brakeR = Math.max(inp.brakeR, this.liftOff); e.shift = inp.shift; e.bar = inp.bar; e.ears = inp.ears;
+      return e;
+    }
     if (m < 0.3 || this.agl > 8 || this.flightTime < 4) { this.flare = m; return inp; }
     const v = g.vel, gs = Math.hypot(v[0], v[2]) + 0.01, k = 5 / gs, x = g.pos[0] + v[0] * k, z = g.pos[2] + v[2] * k;
     const rise = clamp((this.ground.heightAt(x, z) - this.ground.heightAt(g.pos[0], g.pos[2])) / 5, 0, 0.4) * gs; // uphill the ground comes up as well
@@ -276,7 +284,6 @@ export class Session {
     // The brakes set the load on the wing, and the load changes the vertical speed.
     const load = 1 + clamp((sink - v[1]) * 0.3, -0.25, 0.45);
     this.flare = clamp(this.flare + clamp((load - g.gLoad) * 5, -0.25, 2.4) * dt, 0.15, Math.min(1, m * 1.5));
-    const e = this.eased;
     e.brakeL = Math.min(1, this.flare + inp.brakeL - m); e.brakeR = Math.min(1, this.flare + inp.brakeR - m); e.shift = inp.shift; e.bar = 0; e.ears = 0;
     return e;
   }
@@ -350,7 +357,10 @@ export class Session {
 
   private stepGround(dt: number, inp: PilotInput) {
     const g = this.g, f = this.feet;
-    g.updateControls({ ...inp, bar: 0, ears: 0 }, dt);
+    const into = smoothstep(1.5, 5, this.headwind); // in wind one takes off with speed in hand, or the slope comes back
+    // Relaxed: where no wind helps, a little brake as soon as the wing carries lifts the pilot off his feet earlier. It is let up again in the air.
+    this.liftOff = this.assist && inp.launch && this.phase === 'run' ? 0.3 * smoothstep(0.35, 0.65, this.carried) * (1 - into) : 0;
+    g.updateControls({ ...inp, brakeL: Math.max(inp.brakeL, this.liftOff), brakeR: Math.max(inp.brakeR, this.liftOff), bar: 0, ears: 0 }, dt);
     this.heading += ((inp.brakeR - inp.brakeL) * 0.8 + inp.shift * 0.35) * dt * smoothstep(0.2, 3, this.runSpeed + 0.6);
     const dx = Math.sin(this.heading), dz = -Math.cos(this.heading);
     const e = 1.2;
@@ -377,7 +387,7 @@ export class Session {
       const rx = g.vel[0] - g.windP[0], ry = g.vel[1] - g.windP[1], rz = g.vel[2] - g.windP[2];
       const fwd = rx * dx + rz * dz;
       const gamma = Math.atan2(-ry, Math.max(0.5, fwd)); // descent angle through the air
-      this.pitchNow = damp(this.pitchNow, clamp(0.1 - gamma, -0.55, 0.3) * smoothstep(0, 2, fwd), 5, dt);
+      this.pitchNow = damp(this.pitchNow, clamp(0.1 - 0.035 * into - gamma, -0.55, 0.3) * smoothstep(0, 2, fwd), 5, dt);
       // The wing overhead leans the way it is steered, and leaves the ground like that.
       this.bankNow = damp(this.bankNow, ((g.brakeR - g.brakeL) * 0.22 + g.shift * 0.08) * smoothstep(2, 6, fwd) * clamp01(1 - this.canopyPitch * 2), 4, dt);
       g.setAttitude(this.heading, this.pitchNow, this.bankNow);
@@ -414,15 +424,16 @@ export class Session {
     }
 
     // ---- legs
-    const W = g.weight, support = clamp01(up / W);
-    const top = this.phase === 'inflate' ? 2.6 : 6.1 + 1.6 * clamp01(-rise * 1.6);
+    const W = g.weight, support = (this.carried = clamp01(up / W));
+    // the more the wing carries, the longer the strides
+    const top = this.phase === 'inflate' ? 2.6 : 6.1 + 1.6 * clamp01(-rise * 1.6) + 2.4 * support;
     let a: number;
-    if (go && air) a = clamp((top - this.runSpeed) * 2.4, 0, 4.4) * (1 - 0.6 * support);
+    if (go && air) a = Math.max(clamp((top - this.runSpeed) * 2.4, 0, 4.4) * (1 - 0.6 * support), this.assist ? 1.5 * smoothstep(0.1, 0.3, support) : 0); // relaxed legs never tire
     else a = -clamp(this.runSpeed * 2.6, 0, this.phase === 'runout' ? 4.2 : 3.4) * (1 - 0.35 * support);
     if (air) {
       a += pull / g.mass;
-      // gravity along the slope counts to the extent the wing carries the pilot
-      if (go || support > 0.3) a -= G * Math.sin(incl) * lerp(0.35, 1, support) * Math.cos(incl);
+      // the slope pushes to the extent that the pilot still stands on it
+      if (go || support > 0.3) a -= G * Math.sin(incl) * 0.5 * (1 - support) * Math.cos(incl);
     }
     this.runSpeed = clamp(this.runSpeed + a * dt, 0, 16);
 

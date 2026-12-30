@@ -53,6 +53,26 @@ describe('launching', () => {
   });
 });
 
+describe('the run', () => {
+  it('ends below trim speed, with a little brake that is let up softly in the air', () => {
+    for (const [deg, most] of [[14, 10.4], [24, 10], [35, 9]] as const) {
+      const s = new Session(WINGS[1], air(0), slope(deg), geo, { lat: 46.7, lon: 7.8, heading: 0 }, { lat: 46.72, lon: 7.8 });
+      s.assist = true;
+      let brake = 0, step = 0, was = 0, off = 0;
+      for (let i = 0; i < 60 * 14 && s.flightTime < 4; i++) {
+        s.update(1 / 60, { ...hands, launch: s.phase !== 'fly' });
+        if (s.phase === 'fly' && !off) off = Math.hypot(s.g.vel[0], s.g.vel[2]);
+        brake = Math.max(brake, s.g.brakeL); step = Math.max(step, Math.abs(s.g.brakeL - was)); was = s.g.brakeL;
+      }
+      expect(off, `${deg} degrees`).toBeLessThan(most);
+      expect(brake).toBeGreaterThan(0.2);
+      expect(step).toBeLessThan(0.07);
+      expect(s.g.brakeL).toBeLessThan(0.01);
+      expect(s.agl).toBeGreaterThan(3);
+    }
+  });
+});
+
 describe('steering on the run', () => {
   it('leans the wing and carries the turn into the air without a jump', () => {
     const s = new Session(WINGS[1], air(2), slope(24), geo, { lat: 46.7, lon: 7.8, heading: 0 }, { lat: 46.72, lon: 7.8 });
