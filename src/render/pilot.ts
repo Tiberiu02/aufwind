@@ -143,8 +143,8 @@ export interface Footing {
 
 /** How one runs at a speed: strides a second, and the share of a stride that a foot is on the ground. */
 export function gait(speed: number) {
-  const rate = 0.75 + (0.9 * speed) / (speed + 2.2);
-  return { rate, down: Math.min(0.62, (0.8 * rate) / Math.max(speed, 0.01)) };
+  const rate = 0.75 + (1.15 * speed) / (speed + 2.2);
+  return { rate, down: Math.min(0.62, (0.9 * rate) / Math.max(speed, 0.01)) };
 }
 
 /** A foot stays where it came down until its next step; everything in world coordinates. */
@@ -190,7 +190,7 @@ export class PilotView {
   private readonly looks: { m: THREE.Mesh; far: THREE.BufferGeometry; near: THREE.BufferGeometry | null; make: () => THREE.BufferGeometry }[] = [];
   private close = false;
   /** Brake handles in local coordinates, left and right. */
-  readonly hands: [THREE.Vector3, THREE.Vector3] = [new V(), new V()];
+  private readonly hands: [THREE.Vector3, THREE.Vector3] = [new V(), new V()];
   private readonly body = new THREE.Group();
   private readonly headGroup = new THREE.Group();
   /** 0 seated, 1 upright. */
@@ -204,6 +204,9 @@ export class PilotView {
   private readonly now = new V();
   private fresh = true;
   private lean = 0;
+  private bow = 0.1;
+  /** How far the empty seat swings back, rad from straight ahead. */
+  private trail = 1.42;
   /** How far the knees have to bend for both feet to reach the ground, m. */
   drop = 0;
   private headYaw = 0;
@@ -304,11 +307,17 @@ export class PilotView {
     // a flight begins in its pose, not on the way to it
     this.upright = this.fresh ? legs : damp(this.upright, legs, 4.5, dt);
     this.lean = this.fresh ? shift : damp(this.lean, shift, 6, dt);
-    const u = this.upright, sits = p === 'fallen', pull = u * smoothstep(0.1, 0.6, up) * smoothstep(1.75, 1.2, up) * smoothstep(0.3, 1.5, speed);
-    this.body.rotation.set(lerp(0.10, -0.10 - Math.min(0.2, speed * 0.035) - 0.22 * pull, u), 0, -this.lean * 0.16);
+    const u = this.upright, sits = p === 'fallen', runs = p === 'run' ? speed : 0;
+    // leans into the run, most of all while the wing pulls back
+    const bow = 0.10 + Math.min(0.2, runs * 0.035) + 0.22 * smoothstep(0.1, 0.6, up) * smoothstep(1.75, 1.2, up) * smoothstep(0.3, 1.5, runs);
+    this.bow = this.fresh ? bow : damp(this.bow, bow, 8, dt);
+    this.body.rotation.set(lerp(0.10, -this.bow, u), 0, -this.lean * 0.16);
     this.body.position.set(this.lean * 0.05, 0, 0);
     this.headGroup.rotation.set(-this.headPitch * 0.8 - this.body.rotation.x, this.headYaw * 0.8, this.lean * 0.1, 'YXZ');
-    this.mat.uniforms.uFold.value = u;
+    // straight down behind the legs, and out of their way when they run
+    const trail = 1.42 + 0.75 * smoothstep(0.5, 4, runs) + 0.1 * Math.sin(4 * Math.PI * Math.max(0, this.stride));
+    this.trail = this.fresh ? trail : damp(this.trail, trail, 5, dt);
+    this.mat.uniforms.uFold.value.set(u, this.trail);
 
     // ---- arms
     // the risers stay in line with the lines while the body swings below them
@@ -382,7 +391,7 @@ export class PilotView {
       this.parts['thigh' + n].visible = shin.visible = shoe.visible = !(this.hasPod && u < 0.25);
     }
     // what is missing now comes on top of what is bent already; after a crash the pilot sits on the ground
-    drop = sits && on ? Math.max(0, c.y + this.drop - on.ground(c.x, c.z) - 0.72) : p === 'afloat' ? 0 : clamp(this.drop + drop, 0, 0.35) * u;
+    drop = sits && on ? Math.max(0, c.y + this.drop - on.ground(c.x, c.z) - 0.72) : p === 'afloat' ? 0 : clamp(this.drop + 0.85 * drop, 0, 0.3) * u;
     this.drop = this.fresh ? drop : damp(this.drop, drop, 5, dt);
     this.fresh = false;
     if (this.passenger) {
@@ -415,8 +424,8 @@ export class PilotView {
           const step = (ph - down) / (1 - down);
           if (F.step < 0) { F.from.copy(F.at); F.begun = step; }
           F.step = step;
-          home.addScaledVector(f, (speed * (1 - F.step) * (1 - down)) / rate + reach / 2);
-          lift = 0.07 + 0.045 * Math.min(6, speed);
+          home.addScaledVector(f, (speed * (1 - F.step) * (1 - down)) / rate + reach / 2 + 0.25 * clamp(F.rise, -0.7, 0)); // downhill the foot lands closer
+          lift = 0.06 + 0.035 * Math.min(6, speed);
         }
       } else {
         // come to rest side by side, one foot after the other
@@ -427,7 +436,7 @@ export class PilotView {
       if (F.step >= 1) { F.at.copy(home); F.step = -1; this.steps++; }
       const way = clamp01((F.step - F.begun) / (1 - F.begun));
       if (F.step >= 0) F.at.lerpVectors(F.from, home, smoothstep(0, 1, way));
-      if (!hang) F.at.y = Math.max(on.ground(F.at.x, F.at.z), sole - below) + (F.step < 0 ? 0 : lift * Math.sin(Math.PI * Math.pow(way, 0.8)));
+      if (!hang) F.at.y = Math.max(on.ground(F.at.x, F.at.z), sole - below) + (F.step < 0 ? 0 : lift * Math.sin(Math.PI * Math.pow(way, 0.8)) ** 2);
       home.subVectors(F.at, c);
       if (!hang) F.speed.subVectors(home, F.off).divideScalar(Math.max(dt, 1e-3)).clampLength(0, this.fresh ? 0 : 9);
       F.off.copy(home);
@@ -483,10 +492,6 @@ export class PilotView {
     this.mat.uniforms.uLit.value = direct;
     this.mat.uniforms.uGlow.value.set(r, g, b);
     this.passenger?.setLight(direct, r, g, b);
-  }
-
-  get isFirstPerson() {
-    return this.firstPerson;
   }
 
   dispose() {
