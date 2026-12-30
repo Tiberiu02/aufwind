@@ -5,6 +5,7 @@ import { hours } from '../world/season';
 import type { Stage } from '../render/stage';
 import { clock, h, svg } from '../ui/dom';
 import { attribution } from '../world/sources';
+import { lens } from './camera';
 import type { World } from './world';
 
 const CLOSE = '<path d="M5 5l14 14M19 5L5 19"/>';
@@ -15,10 +16,13 @@ export class PhotoMode {
   private pitch: number;
   private dist: number;
   private fov: number;
+  /** Tilt asked for, and the present one, which begins with that of the flight. */
   private roll = 0;
+  private tilt: number;
   /** Where the camera heads to; it follows softly. */
   private readonly want: { yaw: number; pitch: number; dist: number; fov: number };
   private readonly pan = new THREE.Vector3();
+  private readonly goal = new THREE.Vector3();
   private readonly keys = new Set<string>();
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private pinch = 0;
@@ -29,11 +33,15 @@ export class PhotoMode {
   private lift = 0;
 
   constructor(parent: HTMLElement, private readonly stage: Stage, private readonly world: World, private readonly subject: THREE.Vector3, private readonly frame: () => void, private readonly leave: () => void) {
-    const cam = stage.camera, d = new THREE.Vector3().subVectors(cam.position, subject);
-    this.dist = clamp(d.length(), 3, 60);
-    this.yaw = Math.atan2(d.x, d.z);
-    this.pitch = Math.asin(clamp(d.y / Math.max(0.1, d.length()), -0.9, 0.95));
-    this.fov = cam.fov;
+    // The first picture is the one that was there, seen from the pilot's place it is one from behind.
+    const cam = stage.camera, back = cam.getWorldDirection(new THREE.Vector3()).negate(), d = new THREE.Vector3().subVectors(cam.position, subject), near = d.length() < 3;
+    this.dist = near ? 14 : clamp(d.dot(back), 3, 400);
+    this.yaw = Math.atan2(back.x, back.z);
+    this.pitch = near ? 0.2 : Math.asin(clamp(back.y, -0.99, 0.99));
+    this.fov = near ? lens(58, cam.aspect) : cam.fov;
+    this.tilt = near ? 0 : Math.asin(clamp(new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion).y, -0.5, 0.5));
+    if (!near) this.pan.copy(d).addScaledVector(back, -this.dist);
+    this.goal.copy(this.pan);
     this.want = { yaw: this.yaw, pitch: this.pitch, dist: this.dist, fov: this.fov };
     this.time0 = world.cond.time;
 
@@ -91,8 +99,8 @@ export class PhotoMode {
   /** Move sideways and up by pixels of the view. */
   private shift(x: number, y: number) {
     const k = (2 * this.dist * Math.tan((this.fov * DEG) / 2)) / this.stage.height, c = Math.cos(this.yaw), s = Math.sin(this.yaw);
-    this.pan.x += c * x * k; this.pan.z -= s * x * k; this.pan.y += y * k;
-    this.pan.clampLength(0, 3000);
+    this.goal.x += c * x * k; this.goal.z -= s * x * k; this.goal.y += y * k;
+    this.goal.clampLength(0, 3000);
   }
 
   /** Place the camera; call after everything else has moved. */
@@ -102,8 +110,10 @@ export class PhotoMode {
       const x = (k.has('ArrowRight') || k.has('KeyD') ? 1 : 0) - (k.has('ArrowLeft') || k.has('KeyA') ? 1 : 0), y = (k.has('KeyE') || k.has('PageUp') ? 1 : 0) - (k.has('KeyQ') || k.has('PageDown') ? 1 : 0), f = (k.has('ArrowUp') || k.has('KeyW') ? 1 : 0) - (k.has('ArrowDown') || k.has('KeyS') ? 1 : 0);
       this.shift(x * v, y * v);
       const m = f * dt * Math.max(4, this.dist * 0.8);
-      this.pan.x -= Math.sin(this.yaw) * m; this.pan.z -= Math.cos(this.yaw) * m;
+      this.goal.x -= Math.sin(this.yaw) * m; this.goal.z -= Math.cos(this.yaw) * m;
     }
+    this.pan.lerp(this.goal, 1 - Math.exp(-12 * dt));
+    this.tilt = damp(this.tilt, this.roll, 12, dt);
     this.yaw = damp(this.yaw, w.yaw, 14, dt); this.pitch = damp(this.pitch, w.pitch, 14, dt);
     this.dist = damp(this.dist, w.dist, 12, dt); this.fov = damp(this.fov, w.fov, 12, dt);
     const t = new THREE.Vector3().addVectors(this.subject, this.pan), cp = Math.cos(this.pitch);
@@ -112,7 +122,7 @@ export class PhotoMode {
     if (cam.position.y < g) cam.position.y = g;
     cam.up.set(0, 1, 0);
     cam.lookAt(t);
-    cam.rotateZ(this.roll);
+    cam.rotateZ(this.tilt);
     cam.fov = this.fov; cam.near = 0.2;
     // the subject stays in the middle of what the controls leave free
     const cover = this.busy || this.root.classList.contains('bare') ? 0 : this.panel.offsetHeight + 18;
