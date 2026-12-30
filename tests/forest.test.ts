@@ -7,6 +7,8 @@ import { GeoFrame } from '../src/world/geo';
 const nothing: unknown = new Proxy(function () {}, { get: (_t, k) => (k === Symbol.toPrimitive ? () => 1 : k === 'isColor' ? undefined : nothing), apply: () => nothing, construct: () => nothing as object });
 vi.stubGlobal('Worker', class { postMessage() {} terminate() {} });
 const { Forest } = await import('../src/world/forest');
+const { slimness } = await import('../src/world/flora/flora');
+const { treeModel } = await import('../src/world/flora/models');
 
 const geo = new GeoFrame({ lat: 46.7, lon: 7.8 });
 interface Set { n: number; pos: Float32Array; mesh: THREE.Mesh }
@@ -29,6 +31,19 @@ function wood(ground: { height: (x: number, z: number) => number; res: (x: numbe
 }
 
 describe('the woods', () => {
+  it('cut off the empty corners of the pictures of firs, and never a branch', () => {
+    const fir = treeModel('spruce', 0.7), top = slimness(fir), p = fir.geometry.attributes.position.array;
+    expect(top[0]).toBeLessThan(0.35);
+    expect(top[7]).toBeGreaterThan(0.7);
+    for (const j of [0, 3, 7]) for (let a = 0; a < 8; a++) {
+      const e = (j / 7) * Math.PI / 2, az = (a / 8) * Math.PI * 2, c = Math.cos(e), s = Math.sin(e), hx = fir.radius * 1.05, hy = (0.5 * c + fir.radius * s) * 1.05;
+      for (let k = 0; k < p.length; k += 3) {
+        const x = (p[k] * Math.cos(az) - p[k + 2] * Math.sin(az)) / hx, y = ((p[k + 1] - 0.5) * c - (p[k] * Math.sin(az) + p[k + 2] * Math.cos(az)) * s) / hy;
+        expect(Math.abs(x)).toBeLessThanOrEqual(1 + (top[j] - 1) * (y * 0.5 + 0.5) + 1e-6);
+      }
+    }
+  });
+
   it('have a model for every tree that is close and in the picture', () => {
     const { f, sets, trees, mid } = wood({ height: () => 500, res: () => 1 }), cam = new THREE.Vector3(mid.x, 530, mid.z), dir = new THREE.Vector3(), half = 0.75;
     let missing = 0, asked = 0, drawn = 0;
