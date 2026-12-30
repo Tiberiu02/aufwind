@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { clamp, hash2, smoothstep } from '../core/math';
 import type { Terrain } from '../world/terrain';
-import { leafTexture } from '../world/flora/leaves';
+import { leafTexture, noLeaf } from '../world/flora/leafpics';
 import { CUTOUT, sharedMaterial } from './shared';
 
 const VERT = /* glsl */ `
@@ -283,7 +283,8 @@ export class Grass {
   readonly group = new THREE.Group();
   private readonly rings: Ring[] = [];
   private readonly breeze = { value: new THREE.Vector3() };
-  private readonly leaf: THREE.Texture | null = null;
+  private readonly leaf = { value: noLeaf() };
+  private gone = false;
   private turn = 0;
 
   constructor(private readonly terrain: Terrain, grade: [number, number, number], quality: 'low' | 'medium' | 'high' | 'ultra', mown: { x: number; z: number }, flowers: number, wet: (x: number, z: number) => boolean | undefined, lawn?: (x: number, z: number) => boolean) {
@@ -292,11 +293,11 @@ export class Grass {
     this.breeze.value.z = flowers;
     this.rings.push(new Ring({ n, cell, ceiling: 26, height: (h) => h, geometry: tuft(blades), material: sharedMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, uniforms: { uReach: { value: reach }, uGrade, uBreeze: this.breeze } }) }, terrain, mown, wet, lawn));
     const outer: [number, number, number, number][] = quality === 'low' ? [] : quality === 'medium' ? [[92, 1.0, 40, 0.18]] : quality === 'high' ? [[150, 1.0, 60, 0.18], [130, 3.0, 110, 0.3]] : [[190, 1.0, 75, 0.18], [160, 3.0, 130, 0.32]];
-    if (outer.length) this.leaf = leafTexture('grass');
+    if (outer.length) void leafTexture('grass').then((t) => { if (this.gone) t.dispose(); else { this.leaf.value.dispose(); this.leaf.value = t; } });
     let from = reach * 0.6;
     for (const [on, oc, ceiling, extra] of outer) {
       const to = (on * oc) / 2, uSpan = { value: new THREE.Vector4(from * 0.8, from * 1.25, to * 0.72, to * 0.98) };
-      this.rings.push(new Ring({ n: on, cell: oc, ceiling, height: (h) => h * 0.75 + extra, geometry: cards(), material: sharedMaterial({ vertexShader: CARD_VERT, fragmentShader: CARD_FRAG, side: THREE.DoubleSide, alphaToCoverage: true, ...CUTOUT, uniforms: { uLeaf: { value: this.leaf }, uSpan, uGrade, uBreeze: this.breeze } }) }, terrain, mown, wet, lawn));
+      this.rings.push(new Ring({ n: on, cell: oc, ceiling, height: (h) => h * 0.75 + extra, geometry: cards(), material: sharedMaterial({ vertexShader: CARD_VERT, fragmentShader: CARD_FRAG, side: THREE.DoubleSide, alphaToCoverage: true, ...CUTOUT, uniforms: { uLeaf: this.leaf, uSpan, uGrade, uBreeze: this.breeze } }) }, terrain, mown, wet, lawn));
       from = to * 0.8;
     }
     for (const r of this.rings) this.group.add(r.mesh);
@@ -314,6 +315,7 @@ export class Grass {
 
   dispose() {
     for (const r of this.rings) r.dispose();
-    this.leaf?.dispose();
+    this.gone = true;
+    this.leaf.value.dispose();
   }
 }

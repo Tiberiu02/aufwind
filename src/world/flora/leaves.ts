@@ -1,14 +1,15 @@
 /**
  * Paints the foliage that the tree models carry: a spruce frond with its needles, larch tufts,
- * pine brushes, twigs full of leaves, a palm frond. Everything is drawn once at start-up.
+ * pine brushes, twigs full of leaves, a palm frond. Everything is drawn once, by a worker
+ * (see leafpics.ts).
  */
-import * as THREE from 'three';
 import { rng } from '../../core/math';
 
 type G = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 type Rand = () => number;
 
 export const LEAF_SIZE = 512;
+export interface Level { data: Uint8Array; width: number; height: number }
 
 const col = (h: number, s: number, l: number) => `hsl(${h.toFixed(0)} ${s.toFixed(0)}% ${l.toFixed(1)}%)`;
 
@@ -203,12 +204,12 @@ function paint(sp: Species, g: G, bare: boolean) {
  * holes borrow their colour from the leaves around them, and each level keeps the share of
  * covered pixels of the original.
  */
-export function leafTexture(sp: Species, bare = false): THREE.DataTexture {
+export function leafLevels(sp: Species, bare = false): Level[] {
   const S = LEAF_SIZE, cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(S, S) : Object.assign(document.createElement('canvas'), { width: S, height: S });
   const g = cv.getContext('2d', { willReadFrequently: true }) as G;
   paint(sp, g, bare);
   const base = new Uint8Array(g.getImageData(0, 0, S, S).data.buffer.slice(0));
-  const levels: { data: Uint8Array; width: number; height: number }[] = [{ data: base, width: S, height: S }];
+  const levels: Level[] = [{ data: base, width: S, height: S }];
   let covered = 0;
   for (let i = 3; i < base.length; i += 4) if (base[i] > 127) covered++;
   covered /= S * S;
@@ -243,14 +244,5 @@ export function leafTexture(sp: Species, bare = false): THREE.DataTexture {
     const k = 128 / Math.max(8, t);
     for (let i = 3; i < d.length; i += 4) d[i] = Math.min(255, d[i] * k);
   }
-  const t = new THREE.DataTexture(base, S, S, THREE.RGBAFormat);
-  t.mipmaps = levels as unknown as THREE.DataTexture['mipmaps'];
-  t.generateMipmaps = false;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.magFilter = THREE.LinearFilter;
-  t.anisotropy = 4;
-  t.needsUpdate = true;
-  return t;
+  return levels;
 }

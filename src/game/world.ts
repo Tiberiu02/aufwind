@@ -135,7 +135,7 @@ export class World implements Ground {
     shared.uSnow.value.set(this.season.line, this.season.amount, lat < 0 ? -1 : 1, 0);
     shared.uFall.value.set(this.season.gold, this.season.bare);
     void this.terrain.setLook(seasonal(this.season), !!c.fog, this.stage.camera);
-    this.forest.flora.setBare(this.stage.renderer, this.season.bare > 0.5);
+    this.forest.flora.setBare(this.season.bare > 0.5);
     // how white the country is around the height one flies at
     this.stage.sky.snow = this.season.amount * smoothstep(900, -300, this.season.line - (this.site.launch.altitude * 0.7 + this.site.landing.altitude * 0.3));
     c.time = clamp(c.time, ...day);

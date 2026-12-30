@@ -134,6 +134,9 @@ function shin(c: PilotColors): THREE.BufferGeometry {
 
 export type Pose = 'fly' | 'run' | 'stand' | 'fallen';
 
+/** Finished parts by name and colours: the next flight starts without modelling the pilot again. */
+const shapes = new Map<string, THREE.BufferGeometry>();
+
 export class PilotView {
   readonly group = new THREE.Group();
   private readonly mat = solidMaterial({ gear: true });
@@ -156,38 +159,39 @@ export class PilotView {
   constructor(spec: WingSpec, screenTexture: THREE.Texture, colors?: PilotColors, isPassenger = false) {
     const c = colors ?? { jacket: '#3a6c9e', accent: spec.colors.accent, helmet: '#f2f2ee', harness: '#363b43', trousers: '#4a525b' };
     this.hasPod = !isPassenger && !spec.tandem && (spec.id === 'kite' || spec.id === 'swift');
-    const add = (name: string, g: THREE.BufferGeometry, parent: THREE.Object3D = this.group) => {
+    const look = `${JSON.stringify(c)}${this.hasPod}`;
+    const add = (name: string, make: () => THREE.BufferGeometry, parent: THREE.Object3D = this.group, like = name) => {
+      const key = like + look;
+      let g = shapes.get(key);
+      if (!g) { g = make(); g.computeBoundingSphere(); shapes.set(key, g); }
       const m = new THREE.Mesh(g, this.mat);
-      g.computeBoundingSphere();
       m.frustumCulled = false;
       parent.add(m);
       this.parts[name] = m;
       return m;
     };
     this.group.add(this.body);
-    add('torso', torso(c), this.body);
-    add('harness', this.hasPod ? pod(c) : harness(c), this.body);
-    add('straps', straps(c, this.hasPod), this.body);
-    if (!isPassenger) { add('torsoIn', torso(c, true), this.body).visible = false; add('strapsIn', straps(c, this.hasPod, true), this.body).visible = false; }
+    add('torso', () => torso(c), this.body);
+    add('harness', () => (this.hasPod ? pod(c) : harness(c)), this.body);
+    add('straps', () => straps(c, this.hasPod), this.body);
+    if (!isPassenger) { add('torsoIn', () => torso(c, true), this.body).visible = false; add('strapsIn', () => straps(c, this.hasPod, true), this.body).visible = false; }
     this.headGroup.position.set(0, 0.245, 0.17);
     this.body.add(this.headGroup);
-    add('head', helmet(c), this.headGroup);
-    const up = sleeve(c.jacket, c.accent, true), th = segment(0.4, 0.092, 0.068, lin(c.trousers)), sh = shin(c);
+    add('head', () => helmet(c), this.headGroup);
     for (const s of ['L', 'R']) {
-      const g = glove(s === 'L', c.accent), arm = sleeve(c.jacket, c.accent, false);
-      g.translate(0, 0.232, 0);
-      add('upper' + s, up); add('fore' + s, join([arm, g]));
-      add('thigh' + s, th); add('shin' + s, sh);
+      add('upper' + s, () => sleeve(c.jacket, c.accent, true), this.group, 'upper');
+      add('fore' + s, () => join([sleeve(c.jacket, c.accent, false), glove(s === 'L', c.accent).translate(0, 0.232, 0)]));
+      add('thigh' + s, () => segment(0.4, 0.092, 0.068, lin(c.trousers)), this.group, 'thigh');
+      add('shin' + s, () => shin(c), this.group, 'shin');
     }
     if (!isPassenger) {
-      add('risers', risers(c.accent));
-      const t = handle(c.accent), line = new THREE.CylinderGeometry(0.0011, 0.0011, 1, 6, 1, true);
-      line.translate(0, 0.5, 0);
-      const cord = tint(line, ...lin(c.accent), 0);
-      add('togL', t); add('togR', t);
-      add('lineL', cord); add('lineR', cord);
+      add('risers', () => risers(c.accent));
+      for (const s of ['L', 'R']) {
+        add('tog' + s, () => handle(c.accent), this.group, 'tog');
+        add('line' + s, () => tint(new THREE.CylinderGeometry(0.0011, 0.0011, 1, 6, 1, true).translate(0, 0.5, 0), ...lin(c.accent), 0), this.group, 'line');
+      }
     }
-    const dk = add('deck', deck(c.accent), this.body);
+    const dk = add('deck', () => deck(c.accent), this.body);
     dk.position.set(0, -0.255, -0.27);
     dk.rotation.x = 0.55;
     dk.visible = !isPassenger;

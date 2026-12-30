@@ -5,7 +5,8 @@
  */
 import * as THREE from 'three';
 import { CUTOUT, sharedMaterial } from '../../render/shared';
-import { leafTexture, type Species } from './leaves';
+import { leafTexture, noLeaf } from './leafpics';
+import type { Species } from './leaves';
 import { treeModel, type TreeModel } from './models';
 
 /** Views around the tree and from the horizon to straight above. */
@@ -311,7 +312,13 @@ export class Flora {
   readonly radii = new Float32Array(8);
   readonly albedo: THREE.WebGLArrayRenderTarget;
   readonly normals: THREE.WebGLArrayRenderTarget;
-  private readonly leaves: THREE.Texture[] = [];
+  /** Foliage in summer and in winter, as far as it is painted. */
+  private readonly leaves: (THREE.Texture | null)[][] = [];
+  private readonly none = noLeaf();
+  /** Species whose pictures have to be taken, and how many still wait for their foliage. */
+  private readonly todo: number[] = [];
+  private waiting = 0;
+  private gone = false;
 
   /** @param frame pixels per picture of a tree */
   constructor(renderer: THREE.WebGLRenderer, readonly species: Species[], frame: number, detail: number, multisampled: boolean) {
@@ -320,16 +327,18 @@ export class Flora {
     this.albedo = new THREE.WebGLArrayRenderTarget(w, h, species.length, opt);
     this.normals = new THREE.WebGLArrayRenderTarget(w, h, species.length, opt);
     species.forEach((sp, i) => {
-      const m = treeModel(sp, detail), leaf = leafTexture(sp), bark = new THREE.Vector3(...(BARK[sp] ?? [0.1, 0.08, 0.06]));
+      const m = treeModel(sp, detail), bark = new THREE.Vector3(...(BARK[sp] ?? [0.1, 0.08, 0.06]));
       this.models.push(m);
-      this.leaves.push(leaf);
+      this.leaves.push([null, null]);
       this.radii[i] = m.radius;
       this.nearMaterials.push(sharedMaterial({
         vertexShader: NEAR_VERT, fragmentShader: NEAR_FRAG, side: THREE.DoubleSide, alphaToCoverage: multisampled, ...CUTOUT,
-        uniforms: { uLeaf: { value: leaf }, uBark: { value: bark }, uSway: swayUniform, uFalls: { value: FALLS[sp] ?? 0 } },
+        uniforms: { uLeaf: { value: this.none }, uBark: { value: bark }, uSway: swayUniform, uFalls: { value: FALLS[sp] ?? 0 } },
       }));
-      this.bake(renderer, i, m, leaf, bark, w, h);
+      this.want(i);
     });
+    // nothing yet, so that no tree shows before its picture is taken
+    for (const rt of [this.albedo, this.normals]) species.forEach((_, i) => { const old = renderer.getRenderTarget(), c = renderer.getClearColor(new THREE.Color()), a = renderer.getClearAlpha(); renderer.setRenderTarget(rt, i); renderer.setClearColor(0, 0); renderer.clear(); renderer.setClearColor(c, a); renderer.setRenderTarget(old); });
     this.farMaterial = sharedMaterial({
       vertexShader: FAR_VERT, fragmentShader: FAR_FRAG, side: THREE.DoubleSide, alphaToCoverage: multisampled, ...CUTOUT,
       uniforms: { uAlb: { value: this.albedo.texture }, uNor: { value: this.normals.texture }, uRadius: { value: this.radii }, uNearAt: { value: new THREE.Vector4(0, 0, 0, 0) }, uReach: { value: new THREE.Vector2(1500, 2000) }, uBase: { value: new THREE.Vector3() }, uFalls: { value: Array.from({ length: 8 }, (_, i) => FALLS[species[i]] ?? 0) } },
@@ -339,17 +348,38 @@ export class Flora {
   }
 
   private isBare = false;
-  private readonly twigs: (THREE.Texture | null)[] = [];
   /** Trees that lose their leaves get other branches and new pictures. */
-  setBare(r: THREE.WebGLRenderer, bare: boolean) {
+  setBare(bare: boolean) {
     if (bare === this.isBare) return;
     this.isBare = bare;
-    this.species.forEach((sp, i) => {
-      if (!FALLS[sp]) return;
-      const leaf = bare ? (this.twigs[i] ??= leafTexture(sp, true)) : this.leaves[i], u = this.nearMaterials[i].uniforms;
-      u.uLeaf.value = leaf;
-      this.bake(r, i, this.models[i], leaf, u.uBark.value as THREE.Vector3, this.albedo.width, this.albedo.height, bare);
+    this.species.forEach((sp, i) => { if (FALLS[sp]) this.want(i); });
+  }
+
+  private want(i: number) {
+    const sp = this.species[i], bare = this.isBare && !!FALLS[sp], ready = () => { if (!this.todo.includes(i)) this.todo.push(i); };
+    if (this.leaves[i][+bare]) { ready(); return; }
+    this.waiting++;
+    void leafTexture(sp, bare).then((t) => {
+      this.waiting--;
+      if (this.gone || this.leaves[i][+bare]) { t.dispose(); return; }
+      this.leaves[i][+bare] = t;
+      if (bare === (this.isBare && !!FALLS[sp])) ready();
     });
+  }
+
+  /** Species still without a picture. */
+  get pending() {
+    return this.waiting + this.todo.length;
+  }
+
+  /** Takes the pictures of one species. False if there was nothing to do. */
+  update(r: THREE.WebGLRenderer) {
+    const i = this.todo.shift();
+    if (i === undefined) return false;
+    const bare = this.isBare && !!FALLS[this.species[i]], leaf = this.leaves[i][+bare]!, u = this.nearMaterials[i].uniforms;
+    u.uLeaf.value = leaf;
+    this.bake(r, i, this.models[i], leaf, u.uBark.value as THREE.Vector3, this.albedo.width, this.albedo.height, bare);
+    return true;
   }
 
   /** Photograph the model from all sides. */
@@ -409,7 +439,8 @@ export class Flora {
   dispose() {
     for (const m of this.models) m.geometry.dispose();
     for (const m of this.nearMaterials) m.dispose();
-    for (const t of [...this.leaves, ...this.twigs]) t?.dispose();
+    this.gone = true;
+    for (const t of [this.none, ...this.leaves.flat()]) t?.dispose();
     this.farMaterial.dispose();
     this.albedo.dispose();
     this.normals.dispose();

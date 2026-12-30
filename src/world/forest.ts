@@ -79,7 +79,7 @@ export class Forest {
   readonly clear: { ax: number; az: number; bx: number; bz: number; r: number }[];
 
   constructor(
-    renderer: THREE.WebGLRenderer, private readonly geo: GeoFrame, private readonly terrain: Terrain, private readonly q: ForestQuality,
+    private readonly renderer: THREE.WebGLRenderer, private readonly geo: GeoFrame, private readonly terrain: Terrain, private readonly q: ForestQuality,
     private readonly kind: FloraName, private readonly imagery: ImagerySource, private readonly swiss: boolean, private readonly larch: number,
     private readonly shadows: SunShadows | null, clear: Forest['clear'],
   ) {
@@ -172,6 +172,7 @@ export class Forest {
   /** @param cover map cover of a level 14 tile, or null while it is not there yet */
   update(cam: THREE.Vector3, cover: (x: number, y: number) => Uint8Array | null) {
     const f = this.frame++;
+    if (this.flora.update(this.renderer)) { this.shadows?.touch(); return; }
     if (f % 10 === 0) this.choose(cam, cover);
     // one tile per picture is planted or set on finer ground
     let work: Tile | null = null, best = Infinity;
@@ -208,7 +209,7 @@ export class Forest {
       if (t) t.used = this.frame; else want.push({ x, y, d });
     }
     want.sort((p, r) => p.d - r.d);
-    this.busy = want.length + loading;
+    this.busy = want.length + loading + this.flora.pending;
     for (const w of want) {
       if (loading >= this.workers.length * 2) break;
       const big = cover(w.x >> 2, w.y >> 2);
