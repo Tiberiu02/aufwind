@@ -164,9 +164,10 @@ export class Weather {
   /** Thermals close to the player. */
   private near: Thermal[] = [];
   private nearTimer = 0;
-  /** Shelter behind terrain at the player's position. */
+  /** Shelter behind terrain at the player's position, and what it is heading for: looked up four times a second, eased in between. */
   private shelter = 0;
   private rotor = 0;
+  private readonly lee = { shelter: 0, rotor: 0 };
   /** Level of roughness at the player, m/s, for the interface and sound. */
   roughness = 0;
   ready = false;
@@ -394,6 +395,8 @@ export class Weather {
       const f = this.fine;
       if (this.coarse?.fields && !this.solvingFine && (!f || !f.inside(px, pz, f.n * f.cell * 0.27))) void this.refine(px, pz);
     }
+    this.shelter = damp(this.shelter, this.lee.shelter, 2, dt);
+    this.rotor = damp(this.rotor, this.lee.rotor, 2, dt);
   }
 
   private ground(x: number, z: number) {
@@ -418,8 +421,8 @@ export class Weather {
         if (w > rot) rot = w;
       }
     }
-    this.shelter = sh;
-    this.rotor = smoothstep(0.03, 0.32, rot) * smoothstep(3.2, 9, u);
+    this.lee.shelter = sh;
+    this.lee.rotor = smoothstep(0.03, 0.32, rot) * smoothstep(3.2, 9, u);
   }
 
   // ------------------------------------------------------------------ sampling

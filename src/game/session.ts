@@ -140,6 +140,8 @@ export class Session {
   /** Start in the air, for practice and for the menu backdrop. */
   startAirborne(x: number, y: number, z: number, heading: number) {
     this.g.reset(x, y, z, heading);
+    this.weather.windAt(x, y, z, this.wind);
+    for (let k = 0; k < 3; k++) this.g.vel[k] += this.wind[k]; // already drifting with the air
     this.heading = heading;
     this.canopyPitch = 0;
     this.inflation = 1;
