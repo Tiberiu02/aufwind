@@ -3,7 +3,7 @@
  * decides which rules apply: legs on the ground, wing in the air, or a combination of both
  * while running.
  */
-import { DEG, G, approach, clamp, clamp01, damp, lerp, smoothstep, wrapPi } from '../core/math';
+import { DEG, G, approach, clamp, clamp01, damp, lerp, smoothstep } from '../core/math';
 import { HANG } from '../render/canopy';
 import { Glider, STRIPS, type GliderInput } from '../sim/glider';
 import type { Weather } from '../sim/weather';
@@ -100,6 +100,12 @@ export class Session {
   private readonly force = new Float64Array(3);
   private readonly tip = new Float64Array(3);
   private pitchNow = 0;
+  private bankNow = 0;
+  /** Knees bending as the legs take the weight, m, and how fast. */
+  private dip = 0;
+  private dipSpeed = 0;
+  /** What is left of a sideways or backwards touchdown, m/s. */
+  private readonly slip = { x: 0, z: 0 };
   private flare = 0;
   private readonly eased: PilotInput = { brakeL: 0, brakeR: 0, shift: 0, bar: 0, launch: false };
   private glideAvg = { d: 0, h: 0 };
@@ -151,7 +157,7 @@ export class Session {
 
   /** Height of the centre of mass above the soles. */
   private get bodyHeight() {
-    return STAND - (this.g.pilotY + HANG);
+    return STAND - (this.g.pilotY + HANG) - this.dip;
   }
 
   private syncBody() {
@@ -308,11 +314,15 @@ export class Session {
     const limit = this.assist ? 7.5 : 5.2;
     if (vn > limit || gs > (this.assist ? 15 : 12.5) || (slope > 52 && vn > 2.5) || Math.abs(g.bank) > 1.05) { this.hit('crashed'); return; }
     this.onEvent('touchdown');
-    // Carry on running in the direction of travel.
-    const course = gs > 1 ? Math.atan2(g.vel[0], -g.vel[2]) : g.heading;
-    this.heading = Math.abs(wrapPi(course - g.heading)) < 1.2 ? g.heading : course;
-    this.runSpeed = gs * Math.max(0.3, Math.cos(wrapPi(course - this.heading)));
+    // Run on the way the pilot faces; a drift to the side or backwards is caught in a step or two.
+    this.heading = g.heading;
+    const dx = Math.sin(this.heading), dz = -Math.cos(this.heading);
+    this.runSpeed = Math.max(0, g.vel[0] * dx + g.vel[2] * dz);
+    this.slip.x = g.vel[0] - dx * this.runSpeed; this.slip.z = g.vel[2] - dz * this.runSpeed;
     this.pitchNow = g.pitch;
+    this.bankNow = g.bank;
+    this.dip = 0;
+    this.dipSpeed = Math.min(vn, 5);
     this.still = 0;
     this.offGround = 0;
     this.syncBody();
@@ -363,8 +373,9 @@ export class Session {
       const rx = g.vel[0] - g.windP[0], ry = g.vel[1] - g.windP[1], rz = g.vel[2] - g.windP[2];
       const fwd = rx * dx + rz * dz;
       const gamma = Math.atan2(-ry, Math.max(0.5, fwd)); // descent angle through the air
-      this.pitchNow = damp(this.pitchNow, clamp(0.1 - gamma, -0.55, 0.3), 5, dt);
-      g.setAttitude(this.heading, this.pitchNow, 0);
+      this.pitchNow = damp(this.pitchNow, clamp(0.1 - gamma, -0.55, 0.3) * smoothstep(0, 2, fwd), 5, dt);
+      this.bankNow = damp(this.bankNow, 0, 5, dt);
+      g.setAttitude(this.heading, this.pitchNow, this.bankNow);
       g.power = this.inflation * clamp01(1.15 - Math.abs(this.canopyPitch) / 0.9);
       g.infl.fill(1); g.att.fill(1);
       g.probe(this.weather.density(f.y), this.force);
@@ -411,8 +422,11 @@ export class Session {
     this.runSpeed = clamp(this.runSpeed + a * dt, 0, 16);
 
     // ---- move; the ground can only push
-    f.x += dx * this.runSpeed * dt;
-    f.z += dz * this.runSpeed * dt;
+    this.slip.x = damp(this.slip.x, 0, 5, dt); this.slip.z = damp(this.slip.z, 0, 5, dt);
+    f.x += (dx * this.runSpeed + this.slip.x) * dt;
+    f.z += (dz * this.runSpeed + this.slip.z) * dt;
+    this.dipSpeed -= (this.dip * 60 + this.dipSpeed * 11) * dt;
+    this.dip = Math.min(0.34, this.dip + this.dipSpeed * dt);
     const gy = this.ground.heightAt(f.x, f.z);
     this.vy += (up / g.mass - G) * dt;
     f.y += this.vy * dt;
@@ -424,10 +438,9 @@ export class Session {
     this.syncBody();
 
     const lifted = this.phase === 'run' ? this.offGround > 0.16 && f.y - gy > 0.12 : this.phase === 'runout' && this.offGround > (go ? 0.2 : 0.5) && f.y - gy > (go ? 0.15 : 0.7);
-    if (lifted && support > 0.35) {
+    if (lifted && support > 0.35 && this.dip < 0.06) {
       g.vel[0] = dx * this.runSpeed; g.vel[1] = this.vy; g.vel[2] = dz * this.runSpeed;
       g.w.fill(0);
-      g.setAttitude(this.heading, this.pitchNow, 0);
       const first = this.flightTime === 0;
       this.enter('fly');
       if (first) this.launchAlt = f.y;
@@ -513,8 +526,10 @@ export class Session {
     }
   }
 
-  /** Feet level relative to the hang point, for planting the legs. */
+  /** Feet level relative to the hang point, for planting the legs. Worked out from the ground, so that it holds in a replay as well. */
   get footY() {
-    return -STAND;
+    if (this.phase === 'fly' || this.phase === 'tree' || this.phase === 'line') return -STAND;
+    const p = this.g.pos;
+    return clamp(this.ground.heightAt(p[0], p[2]) - (p[1] + this.g.pilotY + HANG), -STAND, 0.34 - STAND);
   }
 }

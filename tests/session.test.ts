@@ -102,6 +102,23 @@ describe('landing', () => {
     expect(Math.abs(a.stats.touchGs - b.stats.touchGs)).toBeLessThan(0.3);
     expect(Math.abs(a.g.pos[2] - b.g.pos[2])).toBeLessThan(1.5);
   });
+  it('touches down without a jump: the bank levels out, the knees give and straighten again', () => {
+    const s = new Session(WINGS[1], air(1.5), flat, geo, { lat: 46.7, lon: 7.8, heading: 0 }, { lat: 46.7, lon: 7.8 });
+    s.startAirborne(0, 515, 0, 0);
+    s.flightTime = 30;
+    let bank = 0, y = 0, step = 0, turn = 0, knees = 0, was = '';
+    for (let i = 0; i < 60 * 30 && !s.over; i++) {
+      s.update(1 / 60, { ...hands, brakeR: 0.35, shift: 0.6 });
+      if (was) { step = Math.max(step, Math.abs(s.g.pos[1] - y)); if (s.phase !== was) turn = Math.abs(s.g.bank - bank); }
+      if (s.phase === 'runout') knees = Math.max(knees, s.footY + 1.32);
+      bank = s.g.bank; y = s.g.pos[1]; was = s.phase;
+    }
+    expect(s.phase).toBe('landed');
+    expect(turn).toBeLessThan(0.06);
+    expect(step).toBeLessThan(0.05);
+    expect(knees).toBeGreaterThan(0.03);
+    expect(s.footY).toBeCloseTo(-1.32, 2);
+  });
   it('without a flare the pilot still walks away, but faster', () => {
     const s = approach(0);
     expect(s.phase).toBe('landed');
