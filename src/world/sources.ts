@@ -69,7 +69,7 @@ export const FOREST = {
 export const VECTOR = {
   tilejson: 'https://tiles.openfreemap.org/planet',
   credit: '© OpenStreetMap contributors, OpenMapTiles, OpenFreeMap',
-  link: 'https://www.openstreetmap.org/copyright',
+  link: 'https://www.openstreetmap.org/copyright', // houses, roads, railways, streams, forests, cableways and names
 };
 
 /** Short line shown over the view; the full credits are in the About panel. */
