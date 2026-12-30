@@ -91,6 +91,8 @@ export class App {
   private last = performance.now();
   private time = 0;
   private reportDelay = 0;
+  /** When somebody last tapped or pressed something. */
+  private touched = 0;
   private waiting = 0;
   private loadingSince = 0;
   private menuOffset = { x: 0, y: 0 };
@@ -104,8 +106,17 @@ export class App {
   constructor(canvas: HTMLCanvasElement, private readonly ui: HTMLElement) {
     const s = this.store.settings;
     this.stage = new Stage(canvas, this.wanted());
-    this.stage.onContextLost = () => {
-      ui.append(h('div', { class: 'veil' }, h('div', { class: 'box' }, h('h2', {}, 'The graphics stopped'), h('p', {}, 'The browser reset the 3D view. Reload the page to go on; lower picture quality in the settings if it happens again.'), h('button', { class: 'go', onclick: () => location.reload() }, 'Reload'))));
+    let give = 0;
+    this.stage.onLost = () => {
+      this.pause();
+      give = window.setTimeout(() => ui.append(h('div', { class: 'veil' }, h('div', { class: 'box' }, h('h2', {}, 'The graphics stopped'), h('p', {}, 'The browser has taken the 3D view away. Reload the page to go on; lower picture quality in the settings if it happens again.'), h('button', { class: 'go', onclick: () => location.reload() }, 'Reload')))), 8000);
+    };
+    // Everything is built again behind the still, and the flight goes on where it was.
+    this.stage.onBack = () => {
+      clearTimeout(give);
+      this.world.renew();
+      this.cover(false);
+      this.stage.warmUp();
     };
     this.labels = new Labels(ui, this.units);
     this.white = h('div', { class: 'white' });
@@ -132,7 +143,7 @@ export class App {
     this.input.onZoom = (d) => this.rig.scroll(d);
     this.input.onAction = (a) => this.act(a);
     // whoever does not want to watch the last seconds presses or taps anything
-    const on = (e: Event) => { if (this.mode === 'flying' && this.session?.over && this.reportDelay > 0.8 && !(e as KeyboardEvent).repeat) this.reportDelay = 99; };
+    const on = (e: Event) => { this.touched = performance.now(); if (this.mode === 'flying' && this.session?.over && this.reportDelay > 0.8 && !(e as KeyboardEvent).repeat) this.reportDelay = 99; };
     addEventListener('keydown', on);
     addEventListener('pointerdown', on);
     this.sound.volume = s.volume;
@@ -232,10 +243,10 @@ export class App {
   }
 
   /** The present picture stays on the screen while the scene behind it is rebuilt. */
-  private cover() {
+  private cover(picture = true) {
     this.calm = this.readyAt = 0;
-    if (!this.curtain.up) this.stage.render(this.time);
-    this.curtain.freeze();
+    if (picture && !this.curtain.up) this.stage.render(this.time);
+    this.curtain.freeze(picture);
     this.stage.covered = true;
     this.labels.enabled = false;
   }
@@ -258,7 +269,7 @@ export class App {
     if (!w.ready) { this.calm = 0; this.readyAt = waited; return false; }
     this.most = Math.max(this.most, w.missing);
     this.calm = w.missing ? 0 : this.calm + 1;
-    return this.calm > 13;
+    return this.calm > 9;
   }
   /** Seconds it took until the base was there. */
   private readyAt = 0;
@@ -722,9 +733,12 @@ export class App {
 
   private readonly frame = (now: number) => {
     requestAnimationFrame(this.frame);
-    if (!this.stage.pace.beat(now)) return;
+    if (this.stage.lost || !this.stage.pace.beat(now)) return;
     const ms = now - this.last;
-    if (this.mode === 'paused' && ms < 180) return; // nothing moves
+    if (this.mode === 'paused' && ms < 180 && !this.curtain.up) return; // nothing moves
+    // a phone that nobody touches may cool down behind the menu and the report: half the pictures will do
+    const rest = this.input.touchMode && !this.curtain.up && (this.mode === 'menu' || this.mode === 'report') && now - this.touched > 15000;
+    if (rest && ms < 31) return;
     this.last = now;
     const dt = this.mode === 'paused' ? 1 / 60 : Math.min(0.1, this.stage.pace.step(ms) / 1000);
     this.frames++;
@@ -732,7 +746,7 @@ export class App {
     const t0 = performance.now();
     this.stage.begin();
     this.tick(dt);
-    if (this.mode !== 'paused') { this.stage.adapt(ms, performance.now() - t0); this.mind(dt); }
+    if (this.mode !== 'paused' && !rest) { this.stage.adapt(ms, performance.now() - t0); this.mind(dt); }
     if (this.store.settings.counter && (this.counterTimer -= dt) <= 0) {
       this.counterTimer = 0.5;
       const c = this.stage.canvas;
@@ -855,22 +869,24 @@ export class App {
       const c = stage.camera.position;
       world.update(dt, { x: c.x, y: c.y, z: c.z });
     }
+    // the graphics card had to start again in the middle of something
+    if (this.curtain.up && mode !== 'menu' && mode !== 'loading' && (this.look() || performance.now() - this.curtain.since > 12000)) this.uncover();
     // what nobody sees is drawn only now and then, to get everything onto the graphics card
-    if (!this.curtain.up || this.calm > 6 || this.hidden++ % 3 === 0) stage.render(this.time);
+    if (!this.curtain.up || this.calm > 2 || this.hidden++ % 3 === 0) stage.render(this.time);
     const p = s?.g.pos;
-    const edge = mode !== 'menu' ? { left: 0, right: 0 } : innerWidth < 760 ? { left: innerWidth, right: 0 } : this.menu.covered();
+    const edge = mode !== 'menu' ? { left: 0, right: 0 } : stage.seen.width < 760 ? { left: stage.seen.width, right: 0 } : this.menu.covered();
     this.labels.update(dt, stage.camera, stage.width, stage.height, p && this.rig.mode !== 'pilot' ? s!.phase === 'fly' ? { x: p[0], y: p[1] + 2.6, z: p[2], r: 5.4 } : { x: p[0], y: p[1], z: p[2], r: 1.6 } : undefined, edge.left, edge.right, mode === 'menu' ? [] : this.hud.covers());
   }
 
   /** Height of the browser's own bars that lie over the lower end of the picture, on phones. */
   private get bar() {
-    return Math.max(0, this.stage.height - innerHeight);
+    return Math.max(0, this.stage.height - this.stage.seen.height);
   }
 
   /** Centre the picture on what can be seen of it: the part the menu leaves free, above the browser's bar. */
   private shiftView(dt: number) {
-    const { width: W, height: H, camera: cam } = this.stage, o = this.menuOffset, menu = this.mode === 'menu', c = menu ? this.menu.covered() : { left: 0, right: 0 };
-    const tx = (c.right - c.left) / 2, ty = (menu && innerWidth < 760 ? H * 0.16 : 0) + this.bar / 2, k = this.curtain.up ? 60 : 4;
+    const { width: W, height: H, camera: cam, seen } = this.stage, o = this.menuOffset, menu = this.mode === 'menu', c = menu && seen.width >= 760 ? this.menu.covered() : { left: 0, right: 0 };
+    const tx = (c.right - c.left) / 2, ty = (menu && seen.width < 760 ? H * 0.16 : 0) + this.bar / 2, k = this.curtain.up ? 60 : 4;
     o.x = damp(o.x, tx, k, dt);
     o.y = damp(o.y, ty, k, dt);
     if (menu && this.curtain.up) this.curtain.align(o.x, o.y);

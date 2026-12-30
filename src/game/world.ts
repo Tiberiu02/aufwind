@@ -1,5 +1,6 @@
 /** Everything that belongs to one site: terrain, sky, weather, and what stands on the ground. */
 import * as THREE from 'three';
+import { cores } from '../core/device';
 import { COVER } from '../workers/cover';
 import { DEG, clamp, damp, hashString, smoothstep } from '../core/math';
 import { Clouds } from '../render/clouds';
@@ -76,7 +77,7 @@ export class World implements Ground {
     this.terrain = new Terrain({
       season: seasonal(year), fog: !!cond.fog,
       geo: this.geo, imagery: IMAGERY[site.imagery], elevationMax: site.elevationMax, tint: site.tint ?? [1, 1, 1],
-      cells: q.cells, workers: q.workers, detail: q.detail, budget: q.budget, maxAnisotropy: Math.min(stage.maxAnisotropy, { low: 2, medium: 4, high: 4, ultra: 8 }[q.name]),
+      cells: q.cells, workers: Math.min(q.workers, Math.max(2, cores - 3)), detail: q.detail, budget: q.budget, maxAnisotropy: Math.min(stage.maxAnisotropy, { low: 2, medium: 4, high: 4, ultra: 8 }[q.name]),
       relief: q.relief, surface: q.surface, lidar: site.swiss, trees: q.forest.reach, mirror: q.mirror, dune: site.id === 'pilat', renderer: stage.renderer,
     });
     stage.scene.add(this.terrain.group);
@@ -91,7 +92,7 @@ export class World implements Ground {
     stage.scene.add(this.scenery.group);
     const u = this.terrain.uniforms;
     clear.forEach((c, i) => { u.uClear.value[i].set(c.ax, c.az, c.bx, c.bz); u.uClearR.value.setComponent(i, c.r); });
-    this.forest = new Forest(stage.renderer, this.geo, this.terrain, q.forest, site.flora, IMAGERY[site.imagery], site.swiss, site.larch ?? 0.15, this.shadows, clear, site.tint);
+    this.forest = new Forest(stage.renderer, this.geo, this.terrain, cores < 6 ? { ...q.forest, workers: 1 } : q.forest, site.flora, IMAGERY[site.imagery], site.swiss, site.larch ?? 0.15, this.shadows, clear, site.tint);
     this.scenery.forest = this.forest;
     stage.scene.add(this.forest.group);
     this.roads = new Roads(this.terrain, { ...q.life, leftHand: !!site.leftHand, train: site.train ?? null, postbus: site.swiss });
@@ -110,6 +111,7 @@ export class World implements Ground {
     const space = site.imagery === 'sentinel';
     this.grass = site.id === 'pilat' ? null : new Grass(this.terrain, IMAGERY[site.imagery].grade, q.name, this.landing, site.flora === 'alpine' || site.flora === 'mixed' ? 0.13 : 0.03, (x, z) => this.scenery.waterAt(x, z) || this.crowd.covers(x, z), space ? (x, z) => this.forest.cleared(x, z) && this.scenery.kindAt(x, z) === COVER.wood : undefined);
     if (this.grass) stage.scene.add(this.grass.group);
+    void this.startWeather();
   }
 
   private makeWeather() {
@@ -203,7 +205,7 @@ export class World implements Ground {
   lightTime = 0;
 
   startWeather(): Promise<void> {
-    this.weatherReady ??= this.weather.init().then(() => this.dress({ x: (this.launch.x + this.landing.x) / 2, z: (this.launch.z + this.landing.z) / 2 }));
+    this.weatherReady ??= this.weather.init(this.terrain.arrival).then(() => this.dress({ x: (this.launch.x + this.landing.x) / 2, z: (this.launch.z + this.landing.z) / 2 }));
     return this.weatherReady;
   }
 
@@ -267,8 +269,8 @@ export class World implements Ground {
     shared.uFog.value.set(top, top - FOG_DEPTH, top ? 0.03 : 0, deep);
     stage.sky.under = deep;
     // at high frame rates one new piece per picture is plenty, and two would be felt
-    this.terrain.update(stage.camera, stage.pixels, stage.covered ? 6 : dt > 0.03 || stage.pace.target < 11 ? 1 : 2);
-    this.scenery.update(dt, stage.camera.position, focus);
+    this.terrain.update(stage.camera, stage.pixels, stage.covered ? 6 : dt > 0.03 || stage.pace.target < 11 ? 1 : 2, stage.covered);
+    this.scenery.update(dt, stage.camera.position, focus, stage.covered);
     const eye = stage.camera.position, under = this.terrain.heightAt(eye.x, eye.z), above = Math.max(0, eye.y - under);
     this.forest.update(dt, eye, this.scenery, !stage.covered);
     // Shadows matter most where the view meets the ground.
@@ -303,10 +305,22 @@ export class World implements Ground {
       this.lift.mesh.visible = true;
       this.lift.update(dt, this.weather, focus);
     } else if (this.lift) this.lift.mesh.visible = false;
-    if (!this.weatherReady && this.terrain.rootsReady) void this.startWeather();
-    if (stage.covered) this.missing = this.todo;
+    if (stage.covered) {
+      const before = this.missing;
+      this.missing = this.todo;
+      // people and cows take their places before the curtain opens, not a second after it
+      if (before && !this.missing) this.props.timer = this.crowd.timer = 0;
+      if (!this.missing) this.shadows.hurry();
+    }
     this.followTimer -= dt;
     if (player && this.followTimer <= 0) { this.followTimer = 3; void this.follow(player); }
+  }
+
+  /** The graphics card has forgotten everything that three.js does not know about. */
+  renew() {
+    this.terrain.renew();
+    this.forest.renew();
+    this.shadows.renew();
   }
 
   /** Is the way to the sun clear of mountains? */

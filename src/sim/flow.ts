@@ -13,7 +13,7 @@
 export const LEVELS = [0, 25, 60, 120, 220, 400, 700, 1150, 1800, 2800];
 export const FIELDS = 5; // w for unit east wind, w for unit south wind, uu, uv, vv
 
-/** In-place radix-2 complex FFT of length n (power of two). */
+/** In-place radix-2 complex FFT of n x n numbers, n a power of two. */
 class FFT {
   private readonly cos: Float64Array;
   private readonly sin: Float64Array;
@@ -33,40 +33,45 @@ class FFT {
       this.rev[i] = r;
     }
   }
-  /** sign = -1 forward, +1 inverse (unscaled). */
-  run(re: Float64Array, im: Float64Array, sign: number) {
+
+  /** One row that starts at `at`; sign = -1 forward, +1 inverse (unscaled). */
+  row(re: Float64Array, im: Float64Array, at: number, sign: number) {
     const { n, rev, cos, sin } = this;
-    for (let i = 0; i < n; i++) {
-      const j = rev[i];
-      if (j > i) {
-        let t = re[i]; re[i] = re[j]; re[j] = t;
-        t = im[i]; im[i] = im[j]; im[j] = t;
-      }
-    }
+    for (let i = 0; i < n; i++) if (rev[i] > i) swap(re, im, at + i, at + rev[i]);
     for (let len = 2; len <= n; len <<= 1) {
       const h = len >> 1, step = n / len;
-      for (let i = 0; i < n; i += len) for (let k = 0, m = 0; k < h; k++, m += step) {
-        const c = cos[m], s = sign * sin[m], a = i + k, b = a + h;
-        const xr = re[b] * c - im[b] * s, xi = re[b] * s + im[b] * c;
-        re[b] = re[a] - xr; im[b] = im[a] - xi;
-        re[a] += xr; im[a] += xi;
+      for (let k = 0, m = 0; k < h; k++, m += step) {
+        const c = cos[m], s = sign * sin[m];
+        for (let a = at + k, end = at + n; a < end; a += len) {
+          const b = a + h, xr = re[b] * c - im[b] * s, xi = re[b] * s + im[b] * c;
+          re[b] = re[a] - xr; im[b] = im[a] - xi;
+          re[a] += xr; im[a] += xi;
+        }
+      }
+    }
+  }
+
+  /** All columns side by side, which reads the memory in order. */
+  columns(re: Float64Array, im: Float64Array, sign: number) {
+    const { n, rev, cos, sin } = this;
+    for (let j = 0; j < n; j++) if (rev[j] > j) for (let i = 0; i < n; i++) swap(re, im, j * n + i, rev[j] * n + i);
+    for (let len = 2; len <= n; len <<= 1) {
+      const h = len >> 1, step = n / len;
+      for (let q = 0; q < n; q += len) for (let k = 0, m = 0; k < h; k++, m += step) {
+        const c = cos[m], s = sign * sin[m];
+        for (let a = (q + k) * n, b = a + h * n, end = a + n; a < end; a++, b++) {
+          const xr = re[b] * c - im[b] * s, xi = re[b] * s + im[b] * c;
+          re[b] = re[a] - xr; im[b] = im[a] - xi;
+          re[a] += xr; im[a] += xi;
+        }
       }
     }
   }
 }
 
-function fft2(f: FFT, re: Float64Array, im: Float64Array, sign: number) {
-  const n = f.n, a = new Float64Array(n), b = new Float64Array(n);
-  for (let j = 0; j < n; j++) {
-    a.set(re.subarray(j * n, j * n + n)); b.set(im.subarray(j * n, j * n + n));
-    f.run(a, b, sign);
-    re.set(a, j * n); im.set(b, j * n);
-  }
-  for (let i = 0; i < n; i++) {
-    for (let j = 0; j < n; j++) { a[j] = re[j * n + i]; b[j] = im[j * n + i]; }
-    f.run(a, b, sign);
-    for (let j = 0; j < n; j++) { re[j * n + i] = a[j]; im[j * n + i] = b[j]; }
-  }
+function swap(re: Float64Array, im: Float64Array, a: number, b: number) {
+  let t = re[a]; re[a] = re[b]; re[b] = t;
+  t = im[a]; im[a] = im[b]; im[b] = t;
 }
 
 /** Solve the disturbance fields for an n x n height grid with the given cell size. */
@@ -83,46 +88,36 @@ export function solveFlow(h: Float32Array, n: number, cell: number): Float32Arra
     return d >= 1 ? 1 : d * d * (3 - 2 * d);
   };
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) re[j * n + i] = (h[j * n + i] - mean) * win(i) * win(j);
-  fft2(f, re, im, -1);
+  for (let j = 0; j < n; j++) f.row(re, im, j * n, -1);
+  f.columns(re, im, -1);
 
   const out = new Float32Array(LEVELS.length * FIELDS * N);
   const dk = (2 * Math.PI) / (n * cell);
   const ar = new Float64Array(N), ai = new Float64Array(N);
   const smooth = cell * 0.55; // very short waves are noise for this theory
-  // Two real fields fit in one complex transform.
-  const pairs: [number, number][] = [[0, 1], [2, 3], [4, -1]];
+  const wave = (i: number) => (i < n / 2 ? i : i - n) * dk;
   for (let l = 0; l < LEVELS.length; l++) {
-    const y = LEVELS[l];
-    for (const [p, q] of pairs) {
+    // Two real fields fit in one complex transform: the first one plus i times the second.
+    for (let p = 0; p < FIELDS; p += 2) {
       for (let j = 0; j < n; j++) {
-        const kz = (j < n / 2 ? j : j - n) * dk;
-        for (let i = 0; i < n; i++) {
-          const kx = (i < n / 2 ? i : i - n) * dk;
-          const o = j * n + i, k = Math.hypot(kx, kz);
-          if (k === 0 || i === n / 2 || j === n / 2) { ar[o] = ai[o] = 0; continue; }
-          const g = Math.exp(-k * y - (k * smooth) ** 2) / N;
-          const hr = re[o] * g, hi = im[o] * g;
-          // field value in spectral space for index c
-          const spec = (c: number): [number, number] => {
-            if (c === 0) return [-kx * hi, kx * hr]; // i kx h
-            if (c === 1) return [-kz * hi, kz * hr];
-            const m = c === 2 ? (kx * kx) / k : c === 3 ? (kx * kz) / k : (kz * kz) / k;
-            return [m * hr, m * hi];
-          };
-          const [r1, i1] = spec(p);
-          if (q >= 0) {
-            const [r2, i2] = spec(q);
-            ar[o] = r1 - i2; ai[o] = i1 + r2;
-          } else { ar[o] = r1; ai[o] = i1; }
+        const kz = wave(j), at = j * n;
+        let any = false;
+        if (j === n / 2) { ar.fill(0, at, at + n); ai.fill(0, at, at + n); continue; }
+        for (let i = 0, o = at; i < n; i++, o++) {
+          const kx = wave(i), k = Math.sqrt(kx * kx + kz * kz), e = k * LEVELS[l] + (k * smooth) ** 2;
+          ar[o] = ai[o] = 0;
+          if (k === 0 || i === n / 2 || e > 23) continue; // nothing is left of the small bumps so high up
+          const g = Math.exp(-e) / N, hr = re[o] * g, hi = im[o] * g;
+          any = true;
+          if (p === 0) { ar[o] = -kx * hi - kz * hr; ai[o] = kx * hr - kz * hi; } // rising air: i kx h, i kz h
+          else if (p === 2) { const a = (kx * kx) / k, b = (kx * kz) / k; ar[o] = a * hr - b * hi; ai[o] = a * hi + b * hr; }
+          else { const a = (kz * kz) / k; ar[o] = a * hr; ai[o] = a * hi; }
         }
+        if (any) f.row(ar, ai, at, 1);
       }
-      fft2(f, ar, ai, 1);
-      const a = (l * FIELDS + p) * N;
-      for (let o = 0; o < N; o++) out[a + o] = ar[o];
-      if (q >= 0) {
-        const b = (l * FIELDS + q) * N;
-        for (let o = 0; o < N; o++) out[b + o] = ai[o];
-      }
+      f.columns(ar, ai, 1);
+      out.set(ar, (l * FIELDS + p) * N);
+      if (p + 1 < FIELDS) out.set(ai, (l * FIELDS + p + 1) * N);
     }
   }
   return out;

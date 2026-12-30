@@ -88,7 +88,8 @@ export class Crowd {
   private readonly casters: (() => void)[] = [];
   private readonly spots: Spot[] = [];
   private readonly found = [false, false];
-  private timer = 0;
+  /** When to look around for places again, s. */
+  timer = 0;
   private time = 0;
   private joy = 0;
   private readonly e = new THREE.Euler();

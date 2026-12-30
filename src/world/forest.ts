@@ -4,7 +4,8 @@ import { clamp, lerp, smoothstep } from '../core/math';
 import { Batch, type Part } from '../render/batch';
 import type { SunShadows } from '../render/shadows';
 import { COVER_N } from '../workers/cover';
-import { FLORA_SPECIES, FOREST_SPLIT, type ForestReply, type ForestRequest } from '../workers/forest.worker';
+import type { ForestReply, ForestRequest } from '../workers/forest.worker';
+import { FLORA_SPECIES, FOREST_SPLIT } from '../workers/layout';
 import { Flora } from './flora/flora';
 import type { Species } from './flora/leaves';
 import type { GeoFrame } from './geo';
@@ -118,14 +119,29 @@ export class Forest {
     });
     this.flora.farMaterial.uniforms.uReach.value.set(q.reach * 0.55, q.reach);
     const B = (this.batch = new Batch(renderer, this.flora.farMaterial, 1, (b, cam) => this.paint(b, cam)));
-    this.common = B.free(() => [B.buffer(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1])), B.buffer(new Uint16Array([0, 1, 2, 2, 1, 3]), true)]);
+    this.lend();
     this.group.add(B.mesh);
     this.caster = shadows ? new Batch(renderer, shadows.treeMaterial(this.flora.albedo.texture, this.flora.radii), 0, (b) => this.cast(b)) : null;
     if (this.caster) shadows!.scene.add(this.caster.mesh);
   }
   private readonly batch: Batch;
   private readonly caster: Batch | null;
-  private readonly common: WebGLBuffer[];
+  private common: WebGLBuffer[] = [];
+  /** The square that every picture of a tree is drawn on. */
+  private lend() {
+    const B = this.batch;
+    this.common = B.free(() => [B.buffer(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1])), B.buffer(new Uint16Array([0, 1, 2, 2, 1, 3]), true)]);
+  }
+
+  /** The graphics card has forgotten everything: the trees are planted again, and their pictures taken anew. */
+  renew() {
+    this.batch.renew(); this.caster?.renew();
+    this.lend();
+    this.flora.renew();
+    for (const t of this.tiles.values()) if (t.state === 'planted') { for (const c of t.chunks) this.trees -= c.n; t.chunks = []; t.buffers = []; t.state = 'arrived'; }
+    this.nearDirty = true;
+  }
+
   private readonly frustum = new THREE.Frustum();
   private readonly sphere = new THREE.Sphere();
   private readonly seen: Chunk[] = [];
@@ -177,18 +193,28 @@ export class Forest {
     if (!t) return;
     t.data = r;
     t.state = r.pos.length ? 'arrived' : 'empty';
+    this.due = true;
   }
+  /** A worker has nothing to do: look for the next tile right away. */
+  private due = true;
 
   /**
    * @param map cover of level 14 tiles, null while they are not there yet, and their roads
-   * @param seen the viewer can see the woods, so new trees come into view gently
+   * @param seen the viewer can see the woods, so new trees come into view gently; if not, more is done at once
    */
   update(dt: number, cam: THREE.Vector3, map: MapOf, seen: boolean) {
     const f = this.frame++;
-    if (this.flora.update(this.renderer)) { this.shadows?.touch(); if (f % 10 === 0) this.choose(cam, map); return; }
-    if (f % 10 === 0) this.choose(cam, map);
-    // one tile per picture is planted, or a few patches are set on finer ground
-    let work: Tile | null = null, best = Infinity, turn = f;
+    if (f % 10 === 0 || this.due) this.choose(cam, map);
+    if (this.flora.update(this.renderer)) { this.shadows?.touch(); return; }
+    for (let k = seen ? 1 : 4; k > 0 && this.settle(cam, seen); k--);
+    for (const t of this.tiles.values()) if (t.shown < 1 && t.state === 'planted') { t.shown = seen ? Math.min(1, t.shown + dt / 1.4) : 1; if (this.distance(t, cam) < this.q.near * 1.2) this.nearDirty = true; }
+    if (f % 6 === 0) this.thin(cam);
+    this.closeUp(cam);
+  }
+
+  /** Plants the closest tile that waits for it, or sets a few patches on finer ground. False if there is nothing to do. */
+  private settle(cam: THREE.Vector3, seen: boolean) {
+    let work: Tile | null = null, best = Infinity, turn = this.frame;
     const rough: { c: Chunk; d: number; res: number }[] = [];
     for (const t of this.tiles.values()) {
       if (t.state !== 'arrived' && t.state !== 'planted') continue;
@@ -207,10 +233,11 @@ export class Forest {
       rough.sort((p, q) => p.d - q.d).slice(0, n).forEach((r) => this.seat(r.c, r.res));
       this.rough = Math.max(0, rough.length - n);
     }
-    if (work || rough.length) { this.version++; this.nearDirty = true; this.shadows?.touch(); }
-    for (const t of this.tiles.values()) if (t.shown < 1 && t.state === 'planted') { t.shown = seen ? Math.min(1, t.shown + dt / 1.4) : 1; if (this.distance(t, cam) < this.q.near * 1.2) this.nearDirty = true; }
-    if (f % 6 === 0) this.thin(cam);
-    this.closeUp(cam);
+    if (!work && !rough.length) return false;
+    this.version++;
+    this.nearDirty = true;
+    this.shadows?.touch();
+    return true;
   }
 
   /** Pieces around the eye that are still on their way. */
@@ -236,11 +263,13 @@ export class Forest {
       if (t) t.used = this.frame; else want.push({ x, y, d });
     }
     want.sort((p, r) => p.d - r.d);
+    this.due = false;
     this.busy = want.length + loading + this.flora.pending;
     for (const w of want) {
-      if (loading >= this.workers.length * 2) break;
+      // two are drawn while others are still on the line
+      if (loading >= this.workers.length + 2) break;
       const big = map.coverOf(w.x >> 2, w.y >> 2);
-      if (!big) continue;
+      if (!big) { this.due = true; continue; }
       loading++;
       this.load(w.x, w.y, big, map);
     }

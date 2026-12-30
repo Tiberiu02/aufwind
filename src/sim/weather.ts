@@ -214,14 +214,18 @@ export class Weather {
     return new FlowField(n, cell, o.x + (x0 + 0.5) * cell, o.z + (y0 + 0.5) * cell, h);
   }
 
-  /** Load the terrain grids, solve the flow and place the thermals. */
-  async init() {
+  /**
+   * Load the terrain grids, solve the flow and place the thermals.
+   * @param land when the colours of the ground are known, which decide where thermals rise
+   */
+  async init(land?: Promise<void>) {
     const { centre } = this.s;
     const c = await this.loadField(100, 256, centre.x, centre.z);
     this.coarse = c;
     const r = await this.solve(c.heights, c.n, c.cell, true);
     c.fields = r.fields;
     this.maps = r.maps;
+    await land;
     this.placeThermals();
     this.tickThermals(0);
     this.ready = true;
@@ -450,15 +454,16 @@ export class Weather {
     const h = (y - q.ground) / span;
     this.core = 0;
     if (h > 1.04) return 0;
-    const l = this.lean(q, y);
+    const k = Math.max(0, Math.min(y, q.top) - q.ground) * this.slant(q), ax = q.x + this.mean.x * k, az = q.z + this.mean.z * k;
+    if ((x - ax) ** 2 + (z - az) ** 2 > 18 * q.radius * q.radius) return 0; // most are far away, further than the edge below can lie
     const wob = 0.14 * q.radius;
-    const cx = q.x + l.x + wob * noise3(this.t / 45, y / 220, q.seed), cz = q.z + l.z + wob * noise3(this.t / 45, y / 220, q.seed + 31.7);
+    const cx = ax + wob * noise3(this.t / 45, y / 220, q.seed), cz = az + wob * noise3(this.t / 45, y / 220, q.seed + 31.7);
     const hh = clamp(h, 0.02, 1);
     let r = q.radius * (0.55 + 0.75 * Math.pow(hh, 0.45));
     let d2 = ((x - cx) ** 2 + (z - cz) ** 2) / (r * r);
     if (d2 > 6) return 0;
     // No thermal is a round column: the edge bulges in and out as bubbles rise past.
-    r *= 1 + 0.3 * noise3((x - l.x) / 75, y / 110 - this.t * 0.02, (z - l.z) / 75 + q.seed);
+    r *= 1 + 0.3 * noise3((x - ax + q.x) / 75, y / 110 - this.t * 0.02, (z - az + q.z) / 75 + q.seed);
     d2 = ((x - cx) ** 2 + (z - cz) ** 2) / (r * r);
     // strongest in the lower middle, easing off below cloud base
     const prof = Math.pow(hh, 0.22) * (1.18 - 0.62 * hh) * (1 - smoothstep(0.97, 1.04, h));

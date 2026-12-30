@@ -1,27 +1,35 @@
-/** Pictures of foliage: painted once per visit in a worker, then kept for every place that needs them. */
+/** Pictures of foliage: painted by a worker the first time, then kept for every place that needs them and for the next visit. */
 import * as THREE from 'three';
-import type { Level, Species } from './leaves';
+import { kept } from '../../core/kept';
+import address from '../../workers/leaves.worker?worker&url';
+import { LEAF_SIZE, type Level, type Species } from './leaves';
 
-const kept = new Map<string, Promise<Level[]>>(), waiting = new Map<string, (l: Level[]) => void>();
+type Bytes = Uint8Array<ArrayBuffer>;
+const known = new Map<string, Promise<Level[]>>(), waiting = new Map<string, (d: Bytes) => void>();
 let worker: Worker | null = null;
+
+function paint(sp: Species, bare: boolean) {
+  if (!worker) {
+    worker = new Worker(address, { type: 'module' });
+    worker.onmessage = (e: MessageEvent<{ sp: Species; bare: boolean; all: Bytes }>) => {
+      const k = `${e.data.sp}/${e.data.bare}`;
+      waiting.get(k)?.(e.data.all);
+      waiting.delete(k);
+      if (!waiting.size) { worker!.terminate(); worker = null; }
+    };
+  }
+  worker.postMessage({ sp, bare });
+  return new Promise<Bytes>((r) => waiting.set(`${sp}/${bare}`, r));
+}
 
 function levels(sp: Species, bare: boolean) {
   const key = `${sp}/${bare}`;
-  let p = kept.get(key);
-  if (!p) {
-    if (!worker) {
-      worker = new Worker(new URL('../../workers/leaves.worker.ts', import.meta.url), { type: 'module' });
-      worker.onmessage = (e: MessageEvent<{ sp: Species; bare: boolean; levels: Level[] }>) => {
-        const k = `${e.data.sp}/${e.data.bare}`;
-        waiting.get(k)?.(e.data.levels);
-        waiting.delete(k);
-        if (!waiting.size) { worker!.terminate(); worker = null; }
-      };
-    }
-    p = new Promise((r) => waiting.set(key, r));
-    kept.set(key, p);
-    worker.postMessage({ sp, bare });
-  }
+  let p = known.get(key);
+  if (!p) known.set(key, (p = kept(address, key, () => paint(sp, bare)).then((d) => {
+    const out: Level[] = [];
+    for (let n = LEAF_SIZE, o = 0; n >= 1; o += n * n * 4, n >>= 1) out.push({ data: d.subarray(o, o + n * n * 4), width: n, height: n });
+    return out;
+  })));
   return p;
 }
 
