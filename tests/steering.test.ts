@@ -68,5 +68,10 @@ describe('turning with the brake handles, relaxed', () => {
     expect(full.bank).toBeGreaterThan(some.bank);
     expect(full.worst).toBeLessThan(55);
     expect(full.sink).toBeLessThan(6);
+    // and goes into the turn without swinging past it and back
+    fly(20, pull(0));
+    let most = 0;
+    for (let i = 0; i < 24; i++) { fly(0.25, pull(0.7)); most = Math.max(most, s.g.bank * deg); }
+    expect(most - fly(20, pull(0.7)).bank).toBeLessThan(3);
   });
 });
