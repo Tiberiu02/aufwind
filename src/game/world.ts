@@ -70,7 +70,7 @@ export class World implements Ground {
     this.terrain = new Terrain({
       season: seasonal(year), fog: !!cond.fog,
       geo: this.geo, imagery: IMAGERY[site.imagery], elevationMax: site.elevationMax,
-      cells: q.cells, workers: q.workers, detail: q.detail, budget: q.budget, maxAnisotropy: stage.maxAnisotropy,
+      cells: q.cells, workers: q.workers, detail: q.detail, budget: q.budget, maxAnisotropy: Math.min(stage.maxAnisotropy, { low: 2, medium: 4, high: 4, ultra: 8 }[q.name]),
       relief: q.relief, surface: q.surface, lidar: site.swiss, trees: q.forest.reach, mirror: q.mirror, dune: site.id === 'pilat', renderer: stage.renderer,
     });
     stage.scene.add(this.terrain.group);
