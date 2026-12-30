@@ -1,4 +1,4 @@
-/** All sound is synthesised: wind, vario, cloth, footsteps, cowbells, birds and surf. */
+/** All sound is synthesised: wind, vario, cloth, footsteps, cowbells, church bells, birds and surf. */
 import { clamp, clamp01, damp, lerp, smoothstep } from '../core/math';
 
 export interface SoundScene {
@@ -15,6 +15,8 @@ export interface SoundScene {
   falls: number;
   cows: boolean;
   forest: boolean;
+  /** How close a village with a church is, 0..1. */
+  village: number;
   collapsed: number;
   brake: number;
 }
@@ -39,6 +41,7 @@ export class Sound {
   private nextStep = 0;
   private nextBell = 3;
   private nextBird = 2;
+  private nextChurch = 25;
   private flutter = 0;
   private t = 0;
   volume = 0.8;
@@ -174,6 +177,10 @@ export class Sound {
       const f = 420 + Math.random() * 520, pan = Math.random() * 1.6 - 0.8, g = close * (0.018 + Math.random() * 0.03);
       for (let i = 0; i < k; i++) this.bell(f, g * (1 - i * 0.25), pan, i * (0.17 + Math.random() * 0.1));
     }
+    if (s.village > 0.12 && this.t > this.nextChurch) {
+      this.nextChurch = this.t + 200 + Math.random() * 200;
+      this.church(s.village);
+    }
     const wood = s.forest ? 1 - smoothstep(20, 160, s.agl) : 0;
     if (wood > 0.05 && this.t > this.nextBird) {
       this.nextBird = this.t + 0.8 + Math.random() * 4;
@@ -209,6 +216,33 @@ export class Sound {
       o.connect(e).connect(a);
       o.start(t); o.stop(t + d + 0.05);
     });
+  }
+
+  /** Two or three bells down in the valley, each at its own pace, and their echo from the mountains. */
+  private church(near: number) {
+    const c = this.ctx!, out = c.createGain(), dull = c.createBiquadFilter(), echo = c.createDelay(2), back = c.createGain(), pan = c.createStereoPanner(), t0 = c.currentTime + 0.1;
+    dull.type = 'lowpass'; dull.frequency.value = 500 + 2300 * near;
+    echo.delayTime.value = 1.15; back.gain.value = 0.16; pan.pan.value = Math.random() * 1.2 - 0.6;
+    out.connect(dull); dull.connect(pan); dull.connect(echo).connect(back).connect(pan); pan.connect(this.master);
+    const low = 196 * 2 ** (Math.floor(Math.random() * 5) / 12), bells = [low, low * 1.335, low * 1.682].slice(0, near > 0.4 ? 3 : 2);
+    let end = t0;
+    bells.forEach((f, b) => {
+      let t = t0 + b * 3.1;
+      for (let i = 0; i < 13; i++, t += 1.62 - b * 0.21 + (Math.random() - 0.5) * 0.05) {
+        // hum, prime, minor third, fifth, octave and what lies above: the voices of a cast bell
+        for (const [r, v, d] of [[0.5, 0.45, 5.5], [1, 0.7, 3.4], [1.19, 0.6, 2.4], [1.5, 0.25, 1.5], [2, 0.8, 1.5], [2.67, 0.3, 0.8], [4.1, 0.18, 0.4]]) {
+          const o = c.createOscillator(), e = c.createGain();
+          o.frequency.value = f * r;
+          e.gain.setValueAtTime(0, t);
+          e.gain.linearRampToValueAtTime(0.045 * near * v * Math.min(1, 0.4 + i * 0.15), t + 0.006);
+          e.gain.exponentialRampToValueAtTime(0.00005, t + d);
+          o.connect(e).connect(out);
+          o.start(t); o.stop(t + d + 0.05);
+        }
+        end = Math.max(end, t + 6);
+      }
+    });
+    setTimeout(() => pan.disconnect(), (end - c.currentTime + 2) * 1000);
   }
 
   private bird(g: number) {

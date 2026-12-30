@@ -146,6 +146,22 @@ export class World implements Ground {
     water.uWind.value.set(-Math.sin(c.windDir * DEG), Math.cos(c.windDir * DEG), Math.max(1.5, c.windSpeed / 3.6), c.base);
   }
 
+  private steeple: { x: number; z: number } | null = null;
+  private steepleTimer = 0;
+  /** How well one hears the church of the nearest village, 0..1; only where villages have church bells. */
+  village(x: number, z: number, agl: number): number {
+    const { lat, lon } = this.site.launch;
+    if (lat < 36 || lat > 55 || lon < -10 || lon > 20) return 0;
+    if (--this.steepleTimer < 0) {
+      this.steepleTimer = 90;
+      let best = 1800;
+      this.steeple = null;
+      for (const l of this.scenery.labels) if (l.kind === 'place' && /city|town|village/.test(l.cls)) { const d = Math.hypot(l.x - x, l.z - z); if (d < best) { best = d; this.steeple = l; } }
+    }
+    const s = this.steeple;
+    return s ? clamp(1 - Math.hypot(s.x - x, s.z - z) / 1800, 0, 1) * clamp(1.15 - agl / 1300, 0, 1) : 0;
+  }
+
   /** The sun goes on its way during a flight, a degree at a time. */
   clock(time: number) {
     const t = clamp(time, ...hours(this.site.launch.lat, this.cond.dayOfYear));
