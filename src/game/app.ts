@@ -12,9 +12,10 @@ import { Hud } from '../ui/hud';
 import { Labels } from '../ui/labels';
 import { Picker } from '../ui/picker';
 import { Menu, creditsPanel, pausePanel, reportPanel, resultText, settingsPanel } from '../ui/panels';
+import { logbook } from '../ui/logbook';
 import { Autopilot } from './autopilot';
 import { dailyFor, streak } from './daily';
-import { XC_NAMES, scoreFlight, type XcFlight } from './xc';
+import { XC_NAMES, scoreFlight, thin, type XcFlight } from './xc';
 import { defaultConditions } from './conditions';
 import { decodeDuel, encodeDuel, type Course, type Duel } from './duel';
 import { painted, liveryById } from './liveries';
@@ -115,6 +116,7 @@ export class App {
       fly: (mode) => this.fly(mode === 'lesson', mode === 'race', mode === 'rings', mode === 'climb'),
       settings: () => this.settings(),
       credits: () => creditsPanel(ui),
+      book: () => logbook(ui, this.store, this.units),
     });
     addEventListener('pointermove', () => this.replay?.stir(), { passive: true });
     addEventListener('hashchange', () => location.reload()); // another friend's link in the same tab
@@ -484,6 +486,12 @@ export class App {
         this.store.flewDay(day.key, Number.isFinite(v) ? v : 1e9, medalFor(c, v), !!c.less);
       }
       for (const x of this.won) x.value = now[x.challenge.id] ?? x.value;
+    }
+    if (st.duration > 5) {
+      this.store.enter({
+        at: Date.now(), site: w.site.id, name: w.site.name, wing: s.wing.name, time: Math.round(st.duration), gain: Math.round(st.gain), track: Math.round(st.track), far: Math.round(st.distance), xc: +(this.xc?.points ?? 0).toFixed(1), top: Math.round(st.maxAlt),
+        end: s.phase, medals: this.won.map((x) => x.medal), way: thin(s.track, 48).flatMap((p) => [Math.round((p.x - s.launchPos.x) / 10), Math.round((p.z - s.launchPos.z) / 10)]),
+      });
     }
     const slope = w.terrain.normalAt(s.g.pos[0], s.g.pos[2], 12);
     const steep = Math.acos(clamp(slope.y, 0, 1)) / DEG;

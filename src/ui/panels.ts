@@ -35,6 +35,7 @@ export interface MenuHooks {
   glider(): void;
   settings(): void;
   credits(): void;
+  book(): void;
 }
 
 // ------------------------------------------------------------------------ menu
@@ -45,6 +46,7 @@ export class Menu {
   private readonly sheet: HTMLElement;
   private readonly post: HTMLElement;
   private readonly count: HTMLElement;
+  private readonly log: HTMLElement;
   private readonly today: HTMLElement;
   private readonly mine: HTMLElement;
   /** The flight of the day, while it is chosen. */
@@ -66,7 +68,7 @@ export class Menu {
     this.mine = h('div', { class: 'mine' }, ...store.spots.map(board));
     this.today = h('button', { class: 'board today', onclick: () => { this.pickDay(); this.root.classList.add('open'); } });
     this.post = h('nav', { class: 'post', 'aria-label': 'Flying sites' },
-      h('div', { class: 'plate title' }, h('h1', {}, 'Aufwind'), h('p', {}, 'Paragliding over the real Alps, and beyond'), this.count = h('p', { class: 'count', hidden: true })),
+      h('div', { class: 'plate title' }, h('h1', {}, 'Aufwind'), h('p', {}, 'Paragliding over the real Alps, and beyond'), this.count = h('p', { class: 'count', hidden: true }), this.log = h('button', { class: 'plain', hidden: true, onclick: () => hooks.book() })),
       this.today,
       h('h2', { class: 'plate' }, 'Switzerland'), ...SITES.filter((s) => s.swiss).map(board),
       h('h2', { class: 'plate' }, 'Further afield'), ...SITES.filter((s) => !s.swiss).map(board),
@@ -166,7 +168,9 @@ export class Menu {
     }
     const d = dailyFor(new Date()), got = this.store.day(d.key), row = streak(this.store.flownDays, new Date());
     this.today.replaceChildren(h('span', { class: 'face' }, h('span', { class: 'nm' }, 'Flight of the day'), h('span', { class: 'pl' }, `${d.site.name}, ${d.challenge.name.toLowerCase()}`), h('span', { class: 'al' }, row > 1 ? `${row} days` : ''), h('span', { class: 'dots' }, got?.medal ? h('i', { class: `medal m${got.medal}` }) : null)));
-    const n = this.store.medalCount;
+    const n = this.store.medalCount, flown = this.store.book.length;
+    this.log.hidden = !flown;
+    this.log.textContent = `Logbook, ${flown} ${flown === 1 ? 'flight' : 'flights'}`;
     this.count.hidden = !(n[0] + n[1] + n[2]);
     this.count.replaceChildren(...[2, 1, 0].filter((k) => n[k]).map((k) => h('span', {}, h('i', { class: `medal m${k + 1}` }), `${n[k]} ${MEDALS[k + 1].toLowerCase()}`)));
   }
@@ -397,7 +401,7 @@ export class Menu {
 export function dialog(parent: HTMLElement, cls: string, ...children: (Node | null)[]) {
   const box = h('div', { class: `box ${cls}`, role: 'dialog', 'aria-modal': 'true' }, ...children);
   const veil = h('div', { class: 'veil' }, box);
-  if (/settings|credits/.test(cls)) veil.addEventListener('pointerdown', (e) => { if (e.target === veil) veil.remove(); });
+  if (/settings|credits|logbook/.test(cls)) veil.addEventListener('pointerdown', (e) => { if (e.target === veil) veil.remove(); });
   parent.append(veil);
   ((box.querySelector('button.go') ?? box.querySelector('button')) as HTMLElement | null)?.focus({ preventScroll: true });
   return { close: () => veil.remove(), box, veil };

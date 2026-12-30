@@ -52,6 +52,28 @@ export interface Won {
   medal: Medal;
 }
 
+/** One flight in the logbook. */
+export interface Entry {
+  /** When it ended, ms. */
+  at: number;
+  site: string;
+  name: string;
+  wing: string;
+  /** Seconds in the air, metres gained, metres over the ground, furthest from launch, cross-country points. */
+  time: number;
+  gain: number;
+  track: number;
+  far: number;
+  xc: number;
+  top: number;
+  /** How it ended. */
+  end: string;
+  medals: Medal[];
+  /** The way on the ground: x, z, x, z in tens of metres from the launch. */
+  way: number[];
+}
+const BOOK = 300;
+
 const read = <T>(key: string, fallback: T): T => {
   try {
     const v = localStorage.getItem(key);
@@ -92,6 +114,14 @@ export class Store {
   get points(): number {
     const n = this.medalCount;
     return n[0] + 2 * n[1] + 3 * n[2];
+  }
+
+  /** All flights, the latest first. */
+  readonly book: Entry[] = (() => { try { const a: unknown = JSON.parse(localStorage.getItem('aufwind.book') ?? '[]'); return Array.isArray(a) ? (a as Entry[]).filter((e) => e && Number.isFinite(e.at) && Array.isArray(e.way)) : []; } catch { return []; } })();
+  enter(e: Entry) {
+    this.book.unshift(e);
+    this.book.length = Math.min(this.book.length, BOOK);
+    write('aufwind.book', this.book);
   }
 
   /** Launches the player has found. */
