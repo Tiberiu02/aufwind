@@ -267,10 +267,10 @@ export class Replay {
     this.bar.addEventListener('input', () => { this.t = Number(this.bar.value); this.film.seek(this.t); });
     // the film waits while the slider is held
     this.bar.addEventListener('pointerdown', () => { this.held = true; });
-    for (const e of ['pointerup', 'pointercancel', 'change'] as const) this.bar.addEventListener(e, () => { this.held = false; });
+    for (const e of ['pointerup', 'pointercancel', 'change'] as const) this.bar.addEventListener(e, () => { this.held = false; if (e !== 'change') this.bar.blur(); });
     this.clock = h('output');
-    const icon = (on: boolean) => svg(on ? '<path d="M8 5v14M16 5v14"/>' : '<path d="M7 4l12 8-12 8z" fill="currentColor"/>');
-    this.play = h('button', { class: 'tool', 'aria-label': 'Play or pause', onclick: () => { if (this.t >= rec.length) this.t = 0; this.playing = !this.playing; this.play.replaceChildren(icon(this.playing)); } }, icon(true));
+    this.play = h('button', { class: 'tool', title: 'Play or pause (space bar)', onclick: () => this.run(!this.playing) });
+    this.run(true);
     const pick = <T extends string | number>(label: string, opts: [T, string][], now: T, put: (v: T) => void) => {
       const e = h('select', { 'aria-label': label }, ...opts.map(([v, t]) => h('option', { value: String(v) }, t)));
       e.value = String(now);
@@ -283,7 +283,26 @@ export class Replay {
       h('button', { class: 'plain', onclick: () => hooks.photo() }, 'Take a photo'), h('button', { class: 'go', onclick: () => hooks.done() }, 'Done')));
     parent.append(this.root);
     this.root.addEventListener('pointermove', () => { this.quiet = 0; });
+    addEventListener('keydown', this.key);
   }
+
+  private run(on: boolean) {
+    if (on && this.t >= this.rec.length) this.t = 0;
+    this.playing = on;
+    this.play.ariaLabel = on ? 'Pause' : 'Play';
+    this.play.replaceChildren(svg(on ? '<path d="M8 5v14M16 5v14"/>' : '<path d="M7 4l12 8-12 8z" fill="currentColor"/>'));
+  }
+
+  /** The space bar stops and starts the film, the arrows go five seconds back and forth. */
+  private readonly key = (e: KeyboardEvent) => {
+    if (this.root.hidden || e.target instanceof HTMLSelectElement) return;
+    const step = e.code === 'ArrowLeft' ? -5 : e.code === 'ArrowRight' ? 5 : 0;
+    if (step) { this.t = clamp(this.t + step, 0, this.rec.length); this.film.seek(this.t); }
+    else if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)) this.run(!this.playing);
+    else return;
+    e.preventDefault();
+    this.quiet = 0;
+  };
 
   /** How fast time passes in the film, 0 while it stands. */
   get pace() {
@@ -293,9 +312,9 @@ export class Replay {
   /** Advances the playback and puts the glider in its place. */
   update(dt: number) {
     if (this.pace) this.t = Math.min(this.rec.length, this.t + dt * this.speed);
-    if (this.playing && this.t >= this.rec.length) { this.playing = false; this.play.replaceChildren(svg('<path d="M7 4l12 8-12 8z" fill="currentColor"/>')); }
+    if (this.playing && this.t >= this.rec.length) this.run(false);
     this.rec.restore(this.t, this.s);
-    if (!this.held) { this.bar.value = String(this.t); this.bar.blur(); }
+    if (!this.held) this.bar.value = String(this.t);
     const c = `${duration(this.t)} of ${duration(this.rec.length)}`;
     if (this.clock.textContent !== c) this.clock.textContent = c;
     this.quiet += dt;
@@ -308,6 +327,7 @@ export class Replay {
   }
 
   dispose() {
+    removeEventListener('keydown', this.key);
     this.rec.restore(this.rec.length, this.s);
     this.root.remove();
   }
