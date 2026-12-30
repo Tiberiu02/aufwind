@@ -221,7 +221,8 @@ export class World implements Ground {
     const top = this.cond.fog ?? 0, deep = top ? 1 - smoothstep(top - 75, top + 5, stage.camera.position.y) : 0;
     shared.uFog.value.set(top, top - FOG_DEPTH, top ? 0.03 : 0, deep);
     stage.sky.under = deep;
-    this.terrain.update(stage.camera, stage.pixels, dt > 0.03 ? 1 : 2);
+    // at high frame rates one new piece per picture is plenty, and two would be felt
+    this.terrain.update(stage.camera, stage.pixels, dt > 0.03 || stage.pace.target < 11 ? 1 : 2);
     this.scenery.update(dt, stage.camera.position, focus);
     const eye = stage.camera.position, under = this.terrain.heightAt(eye.x, eye.z), above = Math.max(0, eye.y - under);
     this.forest.update(eye, (x, y) => this.scenery.coverOf(x, y));
@@ -230,7 +231,7 @@ export class World implements Ground {
     const lead = Math.min(q0(above) * 0.55, above * 1.2), flat = Math.hypot(this.ahead.x, this.ahead.z) || 1;
     this.ground.set(eye.x + (this.ahead.x / flat) * lead, 0, eye.z + (this.ahead.z / flat) * lead);
     this.ground.y = this.terrain.heightAt(this.ground.x, this.ground.z);
-    this.shadows.update(dt, eye, this.ground, above);
+    this.shadows.update(dt, eye, this.ground, above, this.terrain.sent);
     if ((this.sunTimer -= dt) <= 0) { this.sunTimer = 0.25; this.sunny = deep < 0.3 && this.seesSun(eye) ? 1 : 0; }
     shared.uSunSeen.value = damp(shared.uSunSeen.value, this.sunny, 1.6, dt);
     if (this.clouds) this.clouds.mesh.visible = !stage.volume;

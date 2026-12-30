@@ -111,8 +111,9 @@ export class SunShadows {
   /**
    * @param ground the point on the ground that matters most: below and a little ahead
    * @param above height of the viewer over it
+   * @param busy the card already has something big to do in this picture: redraw a moment later if that does no harm
    */
-  update(dt: number, cam: THREE.Vector3, ground: THREE.Vector3, above: number) {
+  update(dt: number, cam: THREE.Vector3, ground: THREE.Vector3, above: number, busy = false) {
     const s = shared.uSunDir.value, r = this.renderer;
     if (s.y < 0.04) { shared.uShadowR.value.z = 0; return; }
     const turned = !this.sun.equals(s);
@@ -126,7 +127,8 @@ export class SunShadows {
     this.cascades.forEach((c, k) => {
       c.age += dt;
       if (k === 0 && this.cascades.length > 1 && above > c.half * 1.6) { c.valid = false; return; }
-      const moved = c.at.distanceTo(ground) > c.half * 0.14;
+      const way = c.at.distanceTo(ground), moved = way > c.half * 0.14;
+      if (busy && c.valid && !turned && way < c.half * 0.24) return;
       if (!turned && c.valid && !moved && !(c.stale && c.age > 0.7)) return;
       if (drawn && c.valid && !turned) return; // one map per picture
       drawn = true;

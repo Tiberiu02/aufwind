@@ -196,9 +196,13 @@ export class Terrain {
     this.uploads.push(n);
   }
 
+  /** Were new pictures sent to the graphics card in the last update? */
+  sent = false;
+
   /** Pick nodes for this view, issue downloads, and hand finished nodes to the GPU. */
   update(cam: THREE.PerspectiveCamera, viewportHeight: number, uploadsPerFrame = 2) {
     this.frame++;
+    this.sent = this.uploads.length > 0;
     const p = cam.position;
     const focal = viewportHeight / (2 * Math.tan((cam.fov * Math.PI) / 360));
     // The frustum is tested in camera-relative space without curvature, with some slack.
