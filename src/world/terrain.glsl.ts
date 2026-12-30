@@ -355,6 +355,6 @@ void main() {
   }
 #endif
   c = c * ext + ins;
-  fragColor = vec4(finish(c), 1.0);
+  fragColor = vec4(finish(c) + DITHER, 1.0);
 }
 `;

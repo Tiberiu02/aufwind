@@ -94,6 +94,8 @@ uniform vec4 uShadeRect;
 uniform float uSunSeen; // 0 while the camera is in the shadow of a mountain
 
 #define PI 3.14159265359
+/** Ordered noise that hides the steps in smooth gradients; for fragment shaders, to be added at the very end. */
+#define DITHER ((fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0)
 const vec3 RAYLEIGH = vec3(6.86e-6, 14.0e-6, 31.8e-6);
 const float CURVE = 1.0 / (2.0 * 7433000.0);
 

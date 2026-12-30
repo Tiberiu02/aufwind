@@ -255,7 +255,7 @@ void main() {
   float z = -t / length(ray), clip = (uClip.x * z + uClip.y) / -z;
   gl_FragDepth = uClip.z > 0.5 ? clip : clip * 0.5 + 0.5;
   aerialThrough(rel, 1.0, ext, ins);
-  fragColor = vec4(finish(c.rgb / c.a * ext + ins), c.a);
+  fragColor = vec4(finish(c.rgb / c.a * ext + ins) + DITHER, c.a);
 }
 `;
 
