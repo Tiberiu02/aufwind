@@ -230,7 +230,7 @@ export class CameraRig {
       if (mode === 'spectator') {
         target.addScaledVector(this.subject.up, 3);
         this.watch(dt, s, fresh);
-        fov = clamp((fov * 1.25 * clamp(60 / Math.max(20, cam.position.distanceTo(target)), 0.28, 1)) / zoom, 7, 60);
+        fov = clamp(fov * 1.25 * clamp(60 / Math.max(20, cam.position.distanceTo(target)), 0.28, 1) * zoom, 5, 75);
       } else {
         // the whole glider from afar, the pilot from near
         target.addScaledVector(this.subject.up, lerp(lerp(1.2, 3, smoothstep(1.2, 0.1, s.canopyPitch)), 3.1 * size, air) * smoothstep(0.1, 1, zoom));
