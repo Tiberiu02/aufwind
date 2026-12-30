@@ -12,6 +12,11 @@ export interface ImagerySource {
   grade: [number, number, number];
   /** Haze between the ground and the camera of the survey, sRGB 0..255: this is how dark black is in the photos. */
   veil?: [number, number, number];
+  /**
+   * Up to this zoom level the survey shows satellite pictures in other colours. The rows of the matrix
+   * give red, green and blue as in its aerial photos; what has more than `wet` times as much blue as green is water, and stays.
+   */
+  space?: { upTo: number; colour: number[]; wet: number };
   /** Coarse pictures get roads, roofs and land cover painted on from map data. */
   paint?: boolean;
 }
@@ -28,18 +33,21 @@ export const IMAGERY = {
     url: 'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&FORMAT=image/jpeg&TILEMATRIXSET=PM_0_19&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}',
     maxZoom: 19, credit: '© IGN France (BD ORTHO)', link: 'https://geoservices.ign.fr/bdortho',
     grade: [1.12, 1.05, 1.02], veil: [18, 17, 26],
+    space: { upTo: 12, colour: [0.7, 0.18, 0.06, 23, 0.18, 0.76, 0.01, 20, 0.06, 0.01, 0.77, 38], wet: 1.28 },
   },
   pnoa: {
     id: 'pnoa',
     url: 'https://www.ign.es/wmts/pnoa-ma?service=WMTS&request=GetTile&version=1.0.0&layer=OI.OrthoimageCoverage&style=default&format=image/jpeg&tilematrixset=GoogleMapsCompatible&tilematrix={z}&tilerow={y}&tilecol={x}',
     maxZoom: 19, credit: 'PNOA © Instituto Geográfico Nacional de España (CC BY 4.0)', link: 'https://pnoa.ign.es',
     grade: [1.12, 1.05, 1.02], veil: [7, 8, 13],
+    space: { upTo: 13, colour: [0.73, 0.43, 0.04, -75, 0.13, 1.03, 0.04, -73, 0.13, 0.43, 0.64, -65], wet: 1.4 },
   },
   gsi: {
     id: 'gsi',
     url: 'https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg',
     maxZoom: 18, credit: 'GSI Tiles, Geospatial Information Authority of Japan', link: 'https://maps.gsi.go.jp/development/ichiran.html',
     grade: [1.12, 1.05, 1.04],
+    space: { upTo: 13, colour: [0.69, 0.19, 0.03, 43, 0.19, 0.85, -0.1, 30, 0.03, -0.1, 1.19, -12], wet: 1.85 },
   },
   usgs: {
     id: 'usgs',

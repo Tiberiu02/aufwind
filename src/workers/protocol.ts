@@ -21,6 +21,8 @@ export interface InitMsg {
   tint: [number, number, number];
   /** Haze in the photos that is taken away, 0..255. */
   veil?: [number, number, number];
+  /** Colours of the coarse satellite pictures, see ImagerySource. */
+  space?: { upTo: number; colour: number[]; wet: number };
 }
 
 export interface NodeRequest {

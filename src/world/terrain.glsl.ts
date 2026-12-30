@@ -198,7 +198,7 @@ void main() {
       if (w5 * (1.0 - scree) > 0.04) layer(7.0, pos, 2.0, w5 * (1.0 - scree));
       if (path > 0.04) layer(3.0, pos, 1.0, path);
       if (w2 > 0.04) layer(5.0, pos, 3.0, w2);
-      if (w3 > 0.04) layer(6.0, pos, 2.0, w3);
+      if (w3 > 0.04) layer(6.0, pos, 1.0, w3);
       if (paved > 0.04) layer(7.0, pos, 2.0, paved);
       // right in front the photo is only blots; further away it is sharper than anything else
       vec3 tone = mix(base, bare, 0.55 * (1.0 - wood) * smoothstep(260.0, 60.0, dist));

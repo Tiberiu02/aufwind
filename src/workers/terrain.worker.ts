@@ -7,7 +7,7 @@ import { blobOf, download } from '../core/net';
 import { fill } from '../world/sources';
 import { EXT, LEVEL, paintMap, shapes, type Shapes } from './mapPaint';
 import { vegetation } from './lidar';
-import { unveil } from './veil';
+import { down, unveil } from './veil';
 import type { FromWorker, GridRequest, InitMsg, NodeRequest, ToWorker } from './protocol';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -311,7 +311,7 @@ async function drawTile(g: OffscreenCanvasRenderingContext2D, z: number, x: numb
     used.push(bmp);
     if (up < 5 && blob.size < 2600 && white(bmp)) continue; // beyond the border of the country; coarser pictures often go on there
     const W = bmp.width, s = W / f, sx = (x % f) * s, sy = (y % f) * s;
-    if (!near.size) g.drawImage(bmp, sx, sy, s, s, dx, dy, ds, ds);
+    if (!near.size) g.drawImage(cfg.space && zz <= cfg.space.upTo ? down(bmp, cfg.space) : bmp, sx, sy, s, s, dx, dy, ds, ds);
     else {
       const M = 2, t = new OffscreenCanvas(s + 2 * M, s + 2 * M), q = t.getContext('2d')!;
       q.drawImage(bmp, sx, sy, s, s, 0, 0, t.width, t.height); // should a neighbour be missing

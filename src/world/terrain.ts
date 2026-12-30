@@ -175,7 +175,7 @@ export class Terrain {
     for (let i = 0; i < opt.workers; i++) {
       const w = new Worker(new URL('../workers/terrain.worker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
-      const init: ToWorker = { type: 'init', imageryUrl: imagery.url, imageryMax: imagery.maxZoom, paint, elevationUrl: ELEVATION.url, elevationMax: opt.elevationMax, cells, relief: opt.relief, lidar: opt.lidar, grade: imagery.grade, photoSun, tint: opt.tint, veil: imagery.veil };
+      const init: ToWorker = { type: 'init', imageryUrl: imagery.url, imageryMax: imagery.maxZoom, paint, elevationUrl: ELEVATION.url, elevationMax: opt.elevationMax, cells, relief: opt.relief, lidar: opt.lidar, grade: imagery.grade, photoSun, tint: opt.tint, veil: imagery.veil, space: imagery.space };
       w.postMessage(init);
       this.workers.push(w);
     }
@@ -535,7 +535,7 @@ export class Terrain {
       const cell = (n.px * 512) / N, coarse = cell < 9.5;
       gl.uniform4f(rel, n.ox - c.x, n.oz - c.z, n.size, -c.y);
       // the other points of the grid come and go on the lines between their neighbours
-      gl.uniform4f(like, n.like, coarse ? 0 : Math.max(0, 1 - (cell - 9.5) / 3), n.span, n.uv[2] === 1 ? n.like : 0);
+      gl.uniform4f(like, n.like, coarse ? 0 : Math.max(0, 1 - (cell - 9.5) / 3), n.span, n.uv[2] === 1 ? n.like * clamp(1 + Math.log2(n.px), 0, 1) : 0);
       gl.uniform3f(uv, n.uv[0], n.uv[1], n.uv[2]);
       gl.uniform1f(skirt, (n.size / N) * (coarse ? 4 : 2) + (n.max - n.min) * 0.06);
       gl.uniform1f(texel, n.size / 512 / n.uv[2]);
