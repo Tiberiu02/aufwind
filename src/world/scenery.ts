@@ -138,7 +138,8 @@ export class Scenery {
     this.time += dt;
     this.eye.copy(cam);
     if (!this.url) return;
-    if (this.frame % 60 === 1 || !this.labelTiles.size) this.loadLabels(focus.x, focus.z);
+    // names come last: half a megabyte that nothing waits for
+    if ((this.frame % 60 === 1 || !this.labelTiles.size) && !(hidden && this.todo)) this.loadLabels(focus.x, focus.z);
     const size = this.geo.tileSize(Z);
     if (this.frame % (hidden ? 3 : 12) === 1 || this.due) {
       this.due = false;
