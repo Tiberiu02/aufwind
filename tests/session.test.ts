@@ -145,9 +145,10 @@ describe('landing', () => {
     expect(s.stats.touchGs).toBeGreaterThan(7);
   });
 
-  it('comes to rest where it belongs: in the water, on the ground in front of a wall, up in a tree', () => {
-    for (const [what, y] of [['water', 0], ['house', 0], ['tree', 3]] as const) {
-      const g: Ground = { heightAt: () => 500, isWater: () => what === 'water', obstacle: (_x, h, z) => (what !== 'water' && z < -60 && h < 507 ? what : null) };
+  it('comes to rest where it belongs: in the water, on the ground in front of a wall, on a roof, up in a tree', () => {
+    for (const [place, y] of [['water', 0], ['wall', 0], ['roof', 6], ['tree', 3]] as const) {
+      const what = place === 'wall' || place === 'roof' ? 'house' : place, from = place === 'roof' ? -10 : -60, top = place === 'roof' ? 506 : 507;
+      const g: Ground = { heightAt: () => 500, isWater: () => what === 'water', obstacle: (_x, h, z, r) => (what !== 'water' && z < from && h < top + r ? what : null) };
       const s = new Session(WINGS[1], air(1.5), g, geo, { lat: 46.7, lon: 7.8, heading: 0 }, { lat: 46.7, lon: 7.8 });
       s.startAirborne(0, 512, 0, 0);
       s.flightTime = 30;
@@ -156,8 +157,8 @@ describe('landing', () => {
       expect(s.phase).toBe(what === 'house' ? 'crashed' : what);
       expect(jump, what).toBeLessThan(0.12); // never moved about in one go
       const feet = s.g.pos[1] + s.g.pilotY + HANG - STAND - 500;
-      if (what === 'tree') expect(feet).toBeGreaterThan(y); else expect(Math.abs(feet - y), what).toBeLessThan(0.1);
-      if (what === 'house') expect(s.g.pos[2]).toBeGreaterThan(-61);
+      if (what === 'tree') expect(feet).toBeGreaterThan(y); else expect(Math.abs(feet - y), place).toBeLessThan(place === 'roof' ? 0.4 : 0.1);
+      if (place === 'wall') expect(s.g.pos[2]).toBeGreaterThan(-61);
     }
   });
 });

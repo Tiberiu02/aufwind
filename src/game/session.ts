@@ -480,12 +480,13 @@ export class Session {
     this.inflation = damp(this.inflation, 0.12, 1.3, dt);
     this.runSpeed = 0;
     const f = this.feet, k = dt / (1 + 1.75 * dt);
-    if (!this.ground.obstacle(f.x + this.slip.x * k, f.y + 0.8, f.z + this.slip.z * k, 0.4)) { f.x += this.slip.x * k; f.z += this.slip.z * k; }
+    const roof = this.ground.obstacle(f.x, f.y + 0.3, f.z, 0.2) === 'house';
+    if (roof || !this.ground.obstacle(f.x + this.slip.x * k, f.y + 0.8, f.z + this.slip.z * k, 0.4)) { f.x += this.slip.x * k; f.z += this.slip.z * k; }
     this.slip.x = damp(this.slip.x, 0, 3.5, dt); this.slip.z = damp(this.slip.z, 0, 3.5, dt);
     if (!caught) {
       const floor = this.ground.heightAt(f.x, f.z);
       this.vy = Math.max(-6, this.vy - G * dt);
-      if (f.y < floor + 0.3) { f.y = damp(f.y, floor, 6, dt); this.vy = 0; } else f.y = Math.max(floor, f.y + this.vy * dt); // finer terrain may still arrive
+      if (f.y < floor + 0.3) { f.y = damp(f.y, floor, 6, dt); this.vy = 0; } else if (roof) this.vy = 0; else f.y = Math.max(floor, f.y + this.vy * dt); // finer terrain may still arrive
     }
     this.dip = damp(this.dip, 0, 5, dt);
     this.g.vel.fill(0);
