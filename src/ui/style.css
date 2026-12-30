@@ -84,14 +84,14 @@ h1, h2, h3, p, dl, dd, figure { margin: 0; }
 .title { padding: 9px 18px 11px; margin-top: 22px; }
 .title h1 { font-size: 34px; line-height: 1.05; font-weight: 700; letter-spacing: -.01em; }
 .title p { font-size: 15px; line-height: 1.3; }
-.gear { display: none; }
+.tool.gear { display: none; }
 .post h2.plate { font-size: 15px; font-weight: 700; line-height: 1; padding: 7px 18px 6px; margin-top: 10px; }
 
 .board { width: 344px; filter: drop-shadow(0 1px 1px rgb(0 0 0 / .4)) drop-shadow(0 5px 8px rgb(6 18 32 / .24)); text-align: left; transition: transform .16s ease-out; transform-origin: 28px 50%; }
 .face { position: relative; display: grid; grid-template: 'n a' auto 'p a' auto / 1fr auto; column-gap: 12px; align-items: center; min-height: 52px; padding: 6px 46px 6px 18px; background: var(--sign); clip-path: polygon(0 0, calc(100% - 25px) 0, 100% 50%, calc(100% - 25px) 100%, 0 100%); }
 .nm { grid-area: n; font-weight: 700; font-size: 20px; line-height: 1.12; }
 .pl { grid-area: p; font-size: 14.5px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.al { grid-area: a; font-size: 16.5px; font-variant-numeric: tabular-nums; }
+.al { grid-area: a; justify-self: end; font-size: 16.5px; font-variant-numeric: tabular-nums; }
 /* Trail grades: plain yellow, white-red-white tip, blue alpine */
 .l2 .face::after, .l3 .face::after { content: ''; position: absolute; inset: 0 0 0 auto; width: 38px; clip-path: polygon(0 0, 13px 0, 38px 50%, 13px 100%, 0 100%, 25px 50%); }
 .l2 .face::after { background: linear-gradient(#fff 0 33.3%, var(--trail) 33.3% 66.6%, #fff 66.6%); }
@@ -102,6 +102,7 @@ h1, h2, h3, p, dl, dd, figure { margin: 0; }
 .board.l3.on .face { background: #2470bd; }
 .board:focus-visible { outline: none; box-shadow: none; }
 .board:focus-visible .face { box-shadow: inset 0 0 0 3px var(--ink); }
+.l3:focus-visible .face, .today:focus-visible .face { box-shadow: inset 0 0 0 3px #fff; }
 .legend { display: flex; gap: 14px; padding: 8px 14px 7px; font-size: 14px; margin-top: 10px; }
 .legend p { display: flex; align-items: center; gap: 6px; }
 .k { width: 20px; height: 12px; background: var(--sign); clip-path: polygon(0 0, 13px 0, 100% 50%, 13px 100%, 0 100%); outline: 0; }
@@ -127,6 +128,10 @@ figcaption { font-size: 14px; color: var(--quiet); padding-top: 5px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 0 4px; }
 .chip { background: #e9ecea; padding: 5px 11px 4px; border-radius: 2px; font-size: 14.5px; }
 .chip.live { font-weight: 700; }
+.chip.on { background: var(--sign); }
+.fresh { animation: appear .2s; }
+.fold.fresh { animation: none; }
+.fold.fresh > :not(summary) { animation: appear .25s; }
 .fold .note { font-size: 14px; color: var(--quiet); }
 .slider { display: grid; grid-template: 'l o' auto 'i i' auto / 1fr auto; font-size: 14.5px; padding-top: 8px; }
 .slider output { font-weight: 700; }
@@ -146,6 +151,7 @@ input[role=switch]:checked::before { transform: translateX(20px); }
 .wing input { grid-area: r; width: 18px; height: 18px; accent-color: #000; margin: 0; }
 .wing i { grid-area: c; height: 14px; border-radius: 9px 9px 2px 2px / 12px 12px 2px 2px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .5); }
 .wing b { grid-area: n; font-size: 16px; }
+.wing em { font-style: normal; font-weight: 400; font-size: 14.5px; margin-left: 9px; }
 .wing span { grid-area: t; }
 .wing small { grid-area: b; font-size: 14px; color: var(--quiet); }
 .log { font-size: 14.5px; }
@@ -163,6 +169,9 @@ input[role=switch]:checked::before { transform: translateX(20px); }
 .corner { position: absolute; right: calc(26px + var(--safe-r)); bottom: calc(20px + var(--safe-b)); display: flex; align-items: center; gap: 12px; }
 .text { color: #fff; font-size: 15px; text-shadow: 0 1px 3px rgb(0 0 0 / .7); text-decoration: underline; text-underline-offset: 3px; }
 .tool { width: 44px; height: 44px; display: grid; place-items: center; background: var(--plate); border-radius: 3px; box-shadow: var(--shadow); }
+/* What is pressed gives way. */
+.go:active, .tool:active, .chip:active { translate: 0 1px; }
+.go:active::before { background: #e6b800; }
 .back { display: none; }
 
 /* ---------------------------------------------------------------- flight */
@@ -317,7 +326,7 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
 /* phones: the settings are in the first plate, where they lie on nothing else */
 @media (max-width: 759px), (max-height: 520px) {
   .corner { display: none; }
-  .gear { display: grid; position: absolute; right: 2px; top: 2px; box-shadow: none; background: none; }
+  .tool.gear { display: grid; position: absolute; right: 2px; top: 2px; box-shadow: none; background: none; }
   .title p { font-size: 14.5px; }
   .post { grid-template-columns: minmax(0, 1fr); }
   .legend { flex-wrap: wrap; gap: 4px 10px; font-size: 13px; }
@@ -438,7 +447,7 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
 .dots:empty { display: none; }
 .face:has(.dots .medal) .al { grid-row: 1; }
 .dots i { width: 11px; height: 11px; border-width: 1.5px; }
-.title .count { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; margin-top: 6px; font-size: 14px; }
+.title .count { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; margin-top: 6px; font-size: 13.5px; }
 .title .count span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .title .count i { width: 15px; height: 15px; border-width: 2px; }
 .score { position: absolute; left: calc(16px + var(--safe-l)); top: calc(52px + var(--safe-t)); display: grid; background: var(--plate); color: var(--ink); padding: 8px 14px 7px; border-radius: 3px; box-shadow: var(--shadow); }

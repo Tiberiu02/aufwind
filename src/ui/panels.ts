@@ -18,8 +18,8 @@ import { ELEVATION, FOREST, IMAGERY, VECTOR } from '../world/sources';
 import { ICON, alone, calm, clock, compass, duration, h, svg } from './dom';
 import { MapView, climbColor } from './map';
 
-
-
+/** What the colours of the signs mean. */
+const LEVELS = ['Relaxed', 'Some experience', 'Demanding'];
 /** Place and country, as far as they are known. */
 const where = (s: Site) => [s.place, s.country].filter(Boolean).join(', ');
 
@@ -60,7 +60,7 @@ export class Menu {
 
   constructor(parent: HTMLElement, private readonly store: Store, private readonly units: Units, private readonly hooks: MenuHooks) {
     const board = (this.board = (s: Site) => {
-      const b = h('button', { class: `board ${s.own ? 'own' : `l${s.level}`}`, 'data-id': s.id, onclick: () => { this.pick(s); this.root.classList.add('open'); } },
+      const b = h('button', { class: `board ${s.own ? 'own' : `l${s.level}`}`, title: s.own ? undefined : LEVELS[s.level - 1], 'data-id': s.id, onclick: () => { this.pick(s); this.root.classList.add('open'); } },
         h('span', { class: 'face' }, h('span', { class: 'nm' }, s.name), h('span', { class: 'pl' }, s.swiss ? s.place || 'Switzerland' : where(s)), h('span', { class: 'al' }, units.altText(s.launch.altitude)), h('span', { class: 'dots' })));
       this.boards.set(s.id, b);
       return b;
@@ -74,9 +74,9 @@ export class Menu {
       h('h2', { class: 'plate' }, 'Switzerland'), ...SITES.filter((s) => s.swiss).map(board),
       h('h2', { class: 'plate' }, 'Further afield'), ...SITES.filter((s) => !s.swiss).map(board),
       h('h2', { class: 'plate' }, 'Anywhere'), h('button', { class: 'board own pick', onclick: () => hooks.own() }, h('span', { class: 'face' }, h('span', { class: 'nm' }, 'Your own launch'), h('span', { class: 'pl' }, 'Pick any mountain on the map'), h('span', { class: 'al' }, ''), h('span', { class: 'dots' }))), this.mine,
-      h('div', { class: 'plate legend' }, h('p', {}, h('i', { class: 'k l1' }), 'relaxed'), h('p', {}, h('i', { class: 'k l2' }), 'some experience'), h('p', {}, h('i', { class: 'k l3' }), 'demanding')));
+      h('div', { class: 'plate legend' }, ...LEVELS.map((t, i) => h('p', {}, h('i', { class: `k l${i + 1}` }), t.toLowerCase()))));
     // On phones the sheet slides up over the list; a tap on the view above it sends it back.
-    this.sheet = h('section', { class: 'sheet', 'aria-live': 'polite', onclick: (e: MouseEvent) => { if (e.target === this.sheet && e.clientY < this.sheet.getBoundingClientRect().top) this.root.classList.remove('open'); } });
+    this.sheet = h('section', { class: 'sheet', 'aria-label': 'Flight', onclick: (e: MouseEvent) => { if (e.target === this.sheet && e.clientY < this.sheet.getBoundingClientRect().top) this.root.classList.remove('open'); } });
     this.root = h('main', { class: 'menu' },
       h('div', { class: 'scroll' }, this.post), this.sheet,
       h('div', { class: 'corner' },
@@ -142,8 +142,9 @@ export class Menu {
   }
 
   private mark() {
-    for (const [id, b] of this.boards) b.classList.toggle('on', !this.day && id === this.site.id);
-    this.today.classList.toggle('on', !!this.day);
+    const on = (b: HTMLElement, v: boolean) => { b.classList.toggle('on', v); b.setAttribute('aria-current', String(v)); };
+    for (const [id, b] of this.boards) on(b, !this.day && id === this.site.id);
+    on(this.today, !!this.day);
   }
 
   /** On phones: the sheet of a site lies over the list. */
@@ -191,7 +192,10 @@ export class Menu {
   /** Parts of the sheet that are unfolded. */
   private readonly folds = new Set<string>();
   private sum: HTMLElement | null = null;
+  /** Buttons for kinds of weather, and what they stand for. */
+  private readonly presets: [HTMLElement, Conditions][] = [];
   private summary() {
+    for (const [b, made] of this.presets) { const on = (Object.keys({ ...made, ...this.cond }) as (keyof Conditions)[]).every((k) => made[k] === this.cond[k]); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
     const c = this.cond, u = this.units;
     const s = this.site, w = seasonAt({ lat: s.launch.lat, snow: s.snow }, c.dayOfYear), snow = w.amount > 0.5 && w.line < s.launch.altitude + 900 ? `, snow from ${u.altText(Math.round(w.line / 50) * 50)}` : '';
     if (this.sum) this.sum.textContent = `${dateText(c.dayOfYear)}, ${clock(c.time)}, wind ${compass(c.windDir)} ${u.speed(c.windSpeed / 3.6)} ${u.speedUnit}, ${thermalWord(c.thermals)}, ${c.fog ? `fog up to ${u.altText(c.fog)}` : `cloud base ${u.altText(c.base)}`}${snow}`;
@@ -200,11 +204,10 @@ export class Menu {
   /** Sheet for the flight of the day: nothing to choose, just go. */
   private renderDay(d: Daily) {
     const { store, units: u } = this, c = d.challenge, got = store.day(d.key), n = streak(store.flownDays, new Date()), s = d.site;
-    this.profile = h('canvas', { class: 'profile', width: 760, height: 190, role: 'img', 'aria-label': `Terrain between ${s.launch.name} and ${s.landing.name}` });
     this.sum = h('p', { class: 'sum' });
     this.summary();
     this.medals();
-    this.status = h('p', { class: 'status' });
+    this.status = h('p', { class: 'status', role: 'status' });
     const goals = c.id === 'race' ? 'Three others fly at bronze, silver and gold pace.' : `Bronze ${c.less ? 'within' : 'from'} ${resultText(c, c.levels[0], u)}, silver ${resultText(c, c.levels[1], u)}, gold ${resultText(c, c.levels[2], u)}.`;
     this.sheet.replaceChildren(
       h('button', { class: 'tool back', 'aria-label': 'Back to the list', onclick: () => this.root.classList.remove('open') }, svg(ICON.back)),
@@ -228,11 +231,10 @@ export class Menu {
   /** Sheet for a friend's challenge. */
   private renderDuel(d: Duel) {
     const s = this.site, u = this.units, w = WINGS.find((x) => x.id === d.wing)!, what = d.course === 'rings' ? `${d.hits} rings in ${duration(d.time)}` : `the race in ${duration(d.time)}`;
-    this.profile = h('canvas', { class: 'profile', width: 760, height: 190, role: 'img', 'aria-label': `Terrain between ${s.launch.name} and ${s.landing.name}` });
     this.sum = h('p', { class: 'sum' });
     this.summary();
     this.medals();
-    this.status = h('p', { class: 'status' });
+    this.status = h('p', { class: 'status', role: 'status' });
     this.sheet.replaceChildren(
       h('button', { class: 'tool back', 'aria-label': 'Back to the list', onclick: () => this.root.classList.remove('open') }, svg(ICON.back)),
       h('div', { class: 'body' },
@@ -249,14 +251,24 @@ export class Menu {
         this.status));
   }
 
+  private drawn = '';
+  /** Draws the sheet. The same one drawn again keeps its place, its focus and its profile. */
   private render() {
-    if (this.day) { this.renderDay(this.day); return; }
-    if (this.duel) { this.renderDuel(this.duel); return; }
+    const key = this.day ? 'day' : `${this.duel ? 'duel ' : ''}${this.site.id}`, same = key === this.drawn, { sheet } = this;
+    const parts = () => [...sheet.querySelectorAll<HTMLElement>('button, summary, input')], at = same ? parts().indexOf(document.activeElement as HTMLElement) : -1, top = same ? sheet.querySelector('.body')!.scrollTop : 0;
+    this.drawn = key;
+    if (!same) this.profile = null;
+    this.profile ??= h('canvas', { class: 'profile', width: 760, height: 190, role: 'img', 'aria-label': `Terrain between ${this.site.launch.name} and ${this.site.landing.name}` });
+    if (this.day) this.renderDay(this.day); else if (this.duel) this.renderDuel(this.duel); else this.renderSite();
+    const body = sheet.querySelector('.body')!;
+    body.scrollTop = top;
+    body.classList.toggle('fresh', !same);
+    if (at >= 0) parts()[at]?.focus({ preventScroll: true });
+  }
+
+  private renderSite() {
     const { site: s, units: u, store } = this, set = store.settings, c = this.cond, b = store.best(s.id);
-    const drop = s.launch.altitude - s.landing.altitude;
-    this.profile = h('canvas', { class: 'profile', width: 760, height: 190, role: 'img', 'aria-label': `Terrain between ${s.launch.name} and ${s.landing.name}` });
     this.sum = h('p', { class: 'sum' });
-    this.summary();
     const slider = (label: string, min: number, max: number, step: number, get: () => number, put: (v: number) => void, text: (v: number) => string, all = false) => {
       const out = h('output', {}, text(get()));
       const i = h('input', { type: 'range', min: String(min), max: String(max), step: String(step), 'aria-label': label });
@@ -265,11 +277,15 @@ export class Menu {
       i.addEventListener('change', () => { this.changed(); if (all) this.render(); });
       return h('label', { class: 'slider' }, h('span', {}, label), out, i);
     };
-    const preset = (name: string, f: (d: Conditions) => void) => h('button', { class: 'chip', onclick: () => { this.note = null; this.cond = defaultConditions(s); f(this.cond); this.changed(); this.render(); } }, name);
-    const fold = (id: string) => ({ class: 'fold', open: this.folds.has(id), ontoggle: (e: Event) => { if ((e.target as HTMLDetailsElement).open) this.folds.add(id); else this.folds.delete(id); } });
+    this.presets.length = 0;
+    const chip = (b: HTMLElement, made: Conditions | null) => { if (made) this.presets.push([b, made]); return b; };
+    const preset = (name: string, f: (d: Conditions) => void) => { const made = defaultConditions(s); f(made); return chip(h('button', { class: 'chip', onclick: () => { this.note = null; this.cond = { ...made }; this.changed(); this.render(); } }, name), made); };
+    // what has been unfolded by hand comes into view, unless most of it is there already
+    const unfold = (d: HTMLElement) => { const b = d.closest('.body')!, y = d.getBoundingClientRect().top - b.getBoundingClientRect().top; d.classList.add('fresh'); if (y > b.clientHeight * 0.45) b.scrollBy({ top: y - 12, behavior: calm() ? 'auto' : 'smooth' }); };
+    const fold = (id: string) => ({ class: 'fold', open: this.folds.has(id), ontoggle: (e: Event) => { const d = e.target as HTMLDetailsElement; if (!d.open) this.folds.delete(id); else if (!this.folds.has(id)) { this.folds.add(id); unfold(d); } } });
     const weather = h('details', fold('weather'), h('summary', {}, h('span', { class: 'lb' }, 'Weather'), this.sum),
       h('div', { class: 'chips' },
-        h('button', { class: 'chip live', onclick: (e: Event) => void this.live(s, e.currentTarget as HTMLButtonElement) }, 'Right now'),
+        chip(h('button', { class: 'chip live', onclick: (e: Event) => void this.live(s, e.currentTarget as HTMLButtonElement) }, 'Right now'), this.note?.site === s ? this.note.cond : null),
         preset('Typical day', () => {}),
         preset('Calm morning', (d) => { d.time = 8.5; d.thermals = Math.min(0.2, d.thermals); d.windSpeed = Math.min(d.windSpeed, s.coastal ? 14 : 5); }),
         preset('Strong thermals', (d) => { d.thermals = 1.2; d.time = 14; d.base += 250; }),
@@ -277,12 +293,12 @@ export class Menu {
         ...(s.snow && s.snow[0] < s.launch.altitude ? [preset('Autumn', (d) => Object.assign(d, conditionsOn(s, 291))), preset('Winter', (d) => Object.assign(d, conditionsOn(s, 32)))] : []),
         ...(canFog(s) ? [preset('Sea of fog', (d) => Object.assign(d, fogDay(s)))] : []),
         preset('Evening light', (d) => { d.time = 19; d.thermals = 0.15; d.windSpeed = Math.min(d.windSpeed, s.coastal ? 18 : 6); })),
-      this.note && this.note.site === s ? h('p', { class: 'note' }, this.note.text) : null,
+      this.note && this.note.site === s ? h('p', { class: 'note', role: 'status' }, this.note.text) : null,
       slider('Time of year', 1, 365, 2, () => c.dayOfYear, (v) => { Object.assign(c, conditionsOn(s, v), { windDir: c.windDir, windSpeed: c.windSpeed }); }, dateText, true),
       slider('Time of day', ...hours(s.launch.lat, c.dayOfYear), 0.25, () => c.time, (v) => (c.time = v), clock),
       slider('Wind speed', 0, 40, 1, () => c.windSpeed, (v) => (c.windSpeed = v), (v) => `${u.speed(v / 3.6)} ${u.speedUnit}`),
       slider('Wind from', 0, 350, 10, () => c.windDir, (v) => (c.windDir = v), (v) => compass(v)),
-      slider('Thermals', 0, 1.5, 0.05, () => c.thermals, (v) => (c.thermals = v), thermalWord),
+      slider('Thermals', 0, 1.5, 0.05, () => c.thermals, (v) => (c.thermals = v), (v) => (v < 0.05 ? 'none' : thermalWord(v).split(' ')[0])),
       slider('Cloud base', Math.ceil((s.launch.altitude + 150) / 50) * 50, 4800, 50, () => c.base, (v) => (c.base = v), (v) => u.altText(v)),
       canFog(s) ? slider('Sea of fog', Math.ceil((s.landing.altitude + 50) / 25) * 25, Math.floor((s.launch.altitude - 150) / 25) * 25, 25, () => c.fog ?? 0, (v) => { const none = v <= Math.ceil((s.landing.altitude + 50) / 25) * 25; c.fog = none ? undefined : v; c.clouds = none; }, (v) => (v <= Math.ceil((s.landing.altitude + 50) / 25) * 25 ? 'none' : `up to ${u.altText(v)}`)) : null);
     const wingSum = h('p', { class: 'sum' });
@@ -294,7 +310,7 @@ export class Menu {
         r.checked = w.id === set.wing;
         r.addEventListener('change', () => { set.wing = w.id; store.save(); wingText(); this.hooks.glider(); });
         return h('label', { class: 'wing' }, r, h('i', { style: { background: `linear-gradient(90deg, ${w.colors.top} 0 55%, ${w.colors.accent} 55% 88%, ${w.colors.accent2} 88%)` } }),
-          h('b', {}, w.name), h('span', {}, `${w.cls.replace(' · ', ', ')}. ${u.speed(w.trimSpeed / 3.6)} to ${u.speed(w.topSpeed / 3.6)} ${u.speedUnit}, glide ${w.trimGlide.toFixed(1)}`), h('small', {}, w.blurb));
+          h('b', {}, w.name, h('em', {}, w.cls.replace(' · ', ', '))), h('span', {}, `${u.speed(w.trimSpeed / 3.6)} to ${u.speed(w.topSpeed / 3.6)} ${u.speedUnit}, glide ${w.trimGlide.toFixed(1)}`), h('small', {}, w.blurb));
       })), this.colours());
     const real = h('input', { type: 'checkbox', role: 'switch' });
     real.checked = !set.relaxed;
@@ -312,17 +328,18 @@ export class Menu {
       const inner = [h('i', { class: `medal m${next}`, title: next ? MEDALS[next] : 'No medal yet' }), h('b', {}, t.name), h('span', { class: 'best' }, w && (w.medal || !t.less) ? resultText(t, w.best, u) : ''), h('small', {}, `${u.prose(t.how)}. ${goal}.`)];
       return h('li', {}, t.course ? h('button', { onclick: () => this.hooks.fly(t.id as 'rings' | 'race') }, ...inner, h('em', {}, 'Start')) : t.id === 'climb' && !soaring(s) ? h('button', { onclick: () => this.hooks.fly('climb') }, ...inner, h('em', {}, 'Lesson')) : h('div', {}, ...inner));
     }));
+    this.summary();
     this.medals();
     const got = Object.values(won).filter((w) => w.medal).length;
-    this.status = h('p', { class: 'status' });
+    this.status = h('p', { class: 'status', role: 'status' });
     this.sheet.replaceChildren(
       h('button', { class: 'tool back', 'aria-label': 'Back to the list', onclick: () => this.root.classList.remove('open') }, svg(ICON.back)),
       h('div', { class: 'body' },
         h('header', {}, h('h2', {}, s.name), h('p', {}, where(s) || 'Your own launch')),
         h('p', { class: 'blurb' }, u.prose(s.blurb)),
-        h('figure', {}, this.profile, h('figcaption', {}, `Launch ${u.altText(s.launch.altitude)}, landing ${s.landing.name} ${u.altText(s.landing.altitude)}, ${u.altText(drop)} of height to fly down`)),
+        h('figure', {}, this.profile, h('figcaption', {}, `Launch ${u.altText(s.launch.altitude)}, landing ${s.landing.name} ${u.altText(s.landing.altitude)}`)),
         h('p', { class: 'tip' }, h('b', {}, 'Local knowledge '), u.prose(s.tip)),
-        h('details', { class: 'fold', open: set.challengesOpen, ontoggle: (e: Event) => { set.challengesOpen = (e.target as HTMLDetailsElement).open; store.save(); } }, h('summary', {}, h('span', { class: 'lb' }, 'Medals'), h('p', { class: 'sum' }, got ? `${got} of ${challengesFor(s).length} challenges done here` : 'Rings, race, landings, climbs, distance, low passes, tricks')), tasks),
+        h('details', { class: 'fold', open: set.challengesOpen, ontoggle: (e: Event) => { const d = e.target as HTMLDetailsElement; if (d.open === set.challengesOpen) return; set.challengesOpen = d.open; store.save(); if (d.open) unfold(d); } }, h('summary', {}, h('span', { class: 'lb' }, 'Medals'), h('p', { class: 'sum' }, got ? `${got} of ${challengesFor(s).length} challenges done here` : 'Rings, race, landings, climbs, distance, low passes, tricks')), tasks),
         weather, wings,
         h('label', { class: 'fold switch' }, h('span', { class: 'lb' }, 'Real air'), h('span', { class: 'sum' }, 'Collapses, stalls and full turbulence'), real),
         records.length ? h('p', { class: 'log' }, h('b', {}, 'Your logbook here '), records.join(', ')) : null,
@@ -352,21 +369,23 @@ export class Menu {
     return h('div', { class: 'liveries' }, h('p', { class: 'lb' }, 'Colours'), h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Colours' }, one('', "Maker's", `linear-gradient(90deg, ${own.top} 0 55%, ${own.accent} 55% 88%, ${own.accent2} 88%)`, 0), ...LIVERIES.map((l) => one(l.id, l.name, l.css, l.points))), note);
   }
 
-  private note: { site: Site; text: string } | null = null;
+  private note: { site: Site; text: string; cond: Conditions | null } | null = null;
   /** The weather there at this moment. */
   private async live(s: Site, b: HTMLButtonElement) {
     const u = this.units;
-    b.disabled = true;
-    b.textContent = 'Asking';
+    if (b.ariaBusy) return;
+    b.style.minWidth = `${b.offsetWidth}px`;
+    b.ariaBusy = 'true';
+    b.textContent = 'Asking…';
     try {
       const w = await fetchLive(s), t = u.altUnit === 'ft' ? `${Math.round(w.temperature * 1.8 + 32)} °F` : `${Math.round(w.temperature)} °C`;
       if (this.site !== s || this.day) return;
       this.cond = w.cond;
-      this.note = { site: s, text: `At ${s.launch.name.split(',')[0]} now: ${t}, wind ${compass(w.cond.windDir)} ${u.speed(w.wind / 3.6)} ${u.speedUnit}, ${Math.round(w.cloud)} % cloud.${w.wind > 40 ? ' Nobody would fly there; the game stops at a wind of ' + u.speed(40 / 3.6) + ` ${u.speedUnit}.` : ''}${w.dark ? ' It is night there, so you fly at the edge of the day.' : ''} Weather data by Open-Meteo.com.` };
+      this.note = { site: s, cond: { ...w.cond }, text: `At ${s.launch.name.split(',')[0]} now: ${t}, wind ${compass(w.cond.windDir)} ${u.speed(w.wind / 3.6)} ${u.speedUnit}, ${Math.round(w.cloud)} % cloud.${w.wind > 40 ? ' Nobody would fly there; the game stops at a wind of ' + u.speed(40 / 3.6) + ` ${u.speedUnit}.` : ''}${w.dark ? ' It is night there, so you fly at the edge of the day.' : ''} Weather data by Open-Meteo.com.` };
       this.changed();
     } catch {
       if (this.site !== s) return;
-      this.note = { site: s, text: 'The weather service does not answer. Try again later.' };
+      this.note = { site: s, cond: null, text: 'The weather service does not answer. Try again later, or set the weather below.' };
     }
     this.render();
   }
@@ -382,7 +401,7 @@ export class Menu {
     const g = cv.getContext('2d')!, W = cv.width, H = cv.height, a = world.launch, b = world.landing;
     const L = Math.hypot(b.x - a.x, b.z - a.z), n = 150, e0 = -0.09, e1 = 1.09, hs: number[] = [];
     for (let i = 0; i <= n; i++) { const t = e0 + ((e1 - e0) * i) / n; hs.push(world.heightAt(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t)); }
-    const y0 = world.heightAt(a.x, a.z), lo = Math.min(...hs), hi = Math.max(...hs, y0 + 40), pad = 22;
+    const y0 = world.heightAt(a.x, a.z), lo = Math.min(...hs), hi = Math.max(...hs, y0 + 40), pad = 30;
     const X = (t: number) => ((t - e0) / (e1 - e0)) * W, Y = (y: number) => pad + 14 + (1 - (y - lo) / Math.max(60, hi - lo)) * (H - pad - 34);
     g.clearRect(0, 0, W, H);
     g.beginPath();
@@ -396,10 +415,10 @@ export class Menu {
     const w = this.day?.wing ?? WINGS.find((q) => q.id === (this.duel?.wing ?? this.store.settings.wing))!, yl = y0 - L / w.trimGlide, stop = yl < lo ? (y0 - lo) / (y0 - yl) : 1;
     g.beginPath(); g.moveTo(X(0), Y(y0 + 2)); g.lineTo(X(stop), Y(Math.max(lo, yl)));
     g.setLineDash([11, 8]); g.strokeStyle = '#d52b1e'; g.lineWidth = 3; g.stroke(); g.setLineDash([]);
-    g.font = '400 19px "Istok Web", sans-serif'; g.fillStyle = '#000';
-    g.textAlign = 'left'; g.fillText(this.site.launch.name.split(',')[0], Math.max(4, X(0) - 20), Y(y0) - 14);
+    g.font = '400 25px "Istok Web", sans-serif'; g.fillStyle = '#000';
+    g.textAlign = 'left'; g.fillText(this.site.launch.name.split(',')[0], Math.max(6, X(0) - 20), Y(y0) - 16);
     g.textAlign = 'right';
-    g.fillText(`${this.units.dist(L)} away`, W - 8, 20);
+    g.fillText(`${this.units.dist(L)} away, ${this.units.altText(this.site.launch.altitude - this.site.landing.altitude)} lower`, W - 10, 28);
     for (const [t, y] of [[0, y0], [1, world.heightAt(b.x, b.z)]] as const) { g.beginPath(); g.arc(X(t), Y(y), 6, 0, 7); g.fillStyle = '#f5c400'; g.fill(); g.lineWidth = 2; g.strokeStyle = '#000'; g.stroke(); }
   }
 }
