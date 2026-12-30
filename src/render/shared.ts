@@ -255,6 +255,9 @@ float shadowTap(sampler2DShadow m, vec2 uv, float d) {
   return textureLod(m, vec3(uv, uShadowR.w > 0.5 ? 1.0 - d : d), 0.0);
 }
 float shadowSoft(sampler2DShadow m, vec2 uv, float d, float px) {
+#ifdef LEAFY
+  return shadowTap(m, uv, d); // among leaves nobody sees how soft the edge of a shadow is
+#endif
   // four taps on a turned square, each already an average of four
   return (shadowTap(m, uv + px * vec2(1.12, 0.42), d) + shadowTap(m, uv + px * vec2(-0.42, 1.12), d) + shadowTap(m, uv + px * vec2(-1.12, -0.42), d) + shadowTap(m, uv + px * vec2(0.42, -1.12), d)) * 0.25;
 }
