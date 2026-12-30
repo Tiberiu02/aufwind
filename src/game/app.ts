@@ -207,7 +207,7 @@ export class App {
   }
 
   /** Flying with friends. Its code is loaded only when somebody asks for it, or comes with an invitation. */
-  private async together(hash: string | null = null) {
+  private async together(hash = this.invited ? location.hash : null) {
     const m = await import('./friends').catch(() => null);
     if (m) m.together(this, hash);
     else this.menu.setStatus('This part of the game could not be loaded. Check the connection and try again.');

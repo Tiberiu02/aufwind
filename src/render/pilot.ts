@@ -220,7 +220,7 @@ export class PilotView {
     const c = colors ?? { jacket: '#3a6c9e', accent: spec.colors.accent, helmet: '#f2f2ee', harness: '#363b43', trousers: '#4a525b' };
     this.mat.uniforms.uTrim.value.set(...lin(c.accent));
     this.hasPod = !isPassenger && !spec.tandem && (spec.id === 'kite' || spec.id === 'swift');
-    const look = `${JSON.stringify(c)}${this.hasPod}${!!spec.tandem}`;
+    const look = JSON.stringify(c);
     const add = (name: string, make: () => THREE.BufferGeometry, parent: THREE.Object3D = this.group, like = name) => {
       const key = like + look, far = shape(key + ' far', () => coarsely(2.2, make)), m = new THREE.Mesh(far, this.mat);
       this.looks.push({ m, far, near: shapes.get(key) ?? null, make: () => shape(key, make) });
@@ -232,8 +232,8 @@ export class PilotView {
     this.group.add(this.body);
     // with a passenger in front the flight deck would stick in their back: only the pilot sees it
     const front = (inside: boolean, desk = inside || !spec.tandem) => join([torso(c, inside), straps(c, desk, inside), ...(!desk ? [] : [deck(c.accent).rotateX(DECK[2]).translate(0, DECK[0], DECK[1])])]);
-    add('front', () => front(false), this.body);
-    add('harness', () => (this.hasPod ? pod(c) : harness(c)), this.body);
+    add('front', () => front(false), this.body, `front${!!spec.tandem}`);
+    add('harness', () => (this.hasPod ? pod(c) : harness(c)), this.body, `harness${this.hasPod}`);
     if (!isPassenger) add('frontIn', () => front(true), this.body).visible = false;
     this.headGroup.position.set(0, 0.245, 0.17);
     this.body.add(this.headGroup);
@@ -262,6 +262,11 @@ export class PilotView {
       this.passenger.group.position.set(0, -0.08, -0.62);
       this.group.add(this.passenger.group);
     }
+  }
+
+  /** Panels and stripes in another colour; the parts stay as they are modelled. */
+  paint(accent: string) {
+    this.mat.uniforms.uTrim.value.set(...lin(accent));
   }
 
   /** Models one more part for a close look. True when all are there. */

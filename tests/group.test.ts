@@ -6,7 +6,7 @@ import { invite, newCode, open, packWeather, readInvite, seal, secrets, unpackWe
 import { NostrSignal, kindOf, note, type Note } from '../src/net/nostr';
 import { MOST, Room, newId, type RoomEvents } from '../src/net/room';
 import { Track, pose } from '../src/net/track';
-import { cleanName, mergeThermals, newer, readMoment, readNews, writeMoment, writeNews, type About, type Moment } from '../src/net/wire';
+import { cleanName, foreign, mergeThermals, newer, readMoment, readNews, writeMoment, writeNews, type About, type Moment } from '../src/net/wire';
 import type { Thermal } from '../src/sim/weather';
 import { Peer, Post, PostEnd } from './paper';
 
@@ -100,6 +100,7 @@ describe('what friends write', () => {
     expect(readNews(writeNews({ k: 'air', air: { ...air, site: '../x?y' } }))).toBeNull();
     expect(readNews(writeNews({ k: 'air', air: { ...air, cond: 'x' } }))).toBeNull();
     for (const t of ['', 'null', '[]', '{', '{"v":1}', '{"v":1,"k":"about"}', '{"v":1,"k":"thermals","rev":1,"rect":[0,0,1,1],"list":[[1]]}', '7']) expect(readNews(t)).toBeNull();
+    expect(foreign(writeNews({ k: 'call' }))).toBe(false); expect(foreign('{"v":2,"k":"hologram"}')).toBe(true); expect(foreign('rubbish')).toBe(false);
     expect(newer({ ...air, rev: 2 }, air)).toBe(true);
     expect(newer({ ...air, by: '0000000000000000' }, air)).toBe(true);
     expect(newer(air, air)).toBe(false);
@@ -287,6 +288,13 @@ describe('a group', () => {
     await settle(8);
     expect(a.room.here).toEqual([b.id]); expect(b.room.here).toEqual([a.id]);
   });
+  it('does not take somebody whose tab was closed for unreachable', async () => {
+    const a = member('a'), b = member('b'); await settle(4);
+    b.end.close(); for (const p of b.peers) p.cut = true;
+    await settle(30);
+    expect(a.room.here).toEqual([]); expect(a.room.unreachable).toEqual([]);
+    b.room.leave();
+  });
   it('says so when two cannot reach each other', async () => {
     Peer.walls.add('a,b');
     const a = member('a'), b = member('b'); await settle(22);
@@ -303,6 +311,22 @@ describe('a group', () => {
     expect(c.got).toHaveLength(2);
     c.room.leave(); await settle(2);
     expect(a.room.here).toEqual([]);
+  });
+  it('holds together through hours of coming, going and dead lines', async () => {
+    const R = rng(77), alive: ReturnType<typeof member>[] = [];
+    for (let round = 0; round < 60; round++) {
+      const u = R();
+      if (alive.length < 3 || (u < 0.35 && alive.length < 7)) alive.push(member(`x${round}`));
+      else if (u < 0.55) alive.splice(Math.floor(R() * alive.length), 1)[0].room.leave();
+      else if (u < 0.7) { const m = alive.splice(Math.floor(R() * alive.length), 1)[0]; m.end.close(); for (const p of m.peers) p.cut = true; } // battery empty
+      else if (u < 0.85) for (const p of alive[Math.floor(R() * alive.length)].peers) p.cut = true;
+      else alive[Math.floor(R() * alive.length)].room.wake();
+      await settle(R() * 9);
+    }
+    await settle(20);
+    for (const m of alive) expect(m.room.here.sort()).toEqual(alive.filter((o) => o !== m).map((o) => o.id).sort());
+    // everybody has been told of every coming and going, in turn
+    for (const m of alive) for (const id of new Set(m.log.map((l) => l.slice(1)))) { const l = m.log.filter((x) => x.slice(1) === id).map((x) => x[0] === '+'); l.forEach((plus, i) => expect(plus).toBe(i % 2 === 0)); }
   });
   it('is never larger than it can be', async () => {
     const all = Array.from({ length: MOST }, (_, i) => member(`m${i}`)); await settle(8);

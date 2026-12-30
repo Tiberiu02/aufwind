@@ -6,7 +6,7 @@ import { NostrSignal } from '../net/nostr';
 import { Kind, Room, newId } from '../net/room';
 import { LocalSignal } from '../net/signal';
 import { Track } from '../net/track';
-import { cleanName, mergeThermals, momentOf, newer, readMoment, readNews, writeMoment, writeNews, type About, type Air, type Moment, type News, type Rect, type Result } from '../net/wire';
+import { cleanName, foreign, mergeThermals, momentOf, newer, readMoment, readNews, writeMoment, writeNews, type About, type Air, type Moment, type News, type Rect, type Result } from '../net/wire';
 import { GliderView } from '../render/gliderView';
 import { solidMaterial } from '../render/objects';
 import { lin } from '../render/sdf';
@@ -50,9 +50,11 @@ export interface Friend {
   flight: number;
   /** Until when his call is shown, ms. */
   called: number;
-  puppet: { wing: string; s: Session; view: GliderView } | null;
+  puppet: { s: Session; view: GliderView } | null;
   smoke: Smoke | null;
   told: boolean;
+  /** When he last changed his wing or its colours, ms. */
+  dressed: number;
 }
 
 const same = (a: Conditions, b: Conditions) => packWeather(a) === packWeather(b);
@@ -67,6 +69,10 @@ export class Friends {
   /** The last flight here, for the others and the report. */
   best: Result | null = null;
   full = false;
+  /** Somebody plays another version of the game. */
+  stranger = false;
+  /** Came by a link. */
+  guest = false;
   private rank = NEW;
   /** On this clock: when the air of the group began, ms. */
   private zero = 0;
@@ -76,6 +82,7 @@ export class Friends {
   /** Clock of the simulation, which runs more evenly than the pictures come, ms. */
   private clock = performance.now();
   private wait = 0;
+  private ticked = performance.now();
   private second = 0;
   private last: Moment | null = null;
   private said = '';
@@ -131,6 +138,7 @@ export class Friends {
   /** Into the group of a link. Its place is already on the screen. */
   join(i: Invitation) {
     this.code = i.code;
+    this.guest = true;
     const at = placeIn(location.search);
     this.air = { rev: 0, by: 'f'.repeat(16), site: at ? 'own' : this.app.world.site.id, cond: packWeather(i.cond ?? this.app.world.cond), ...(at ? { at } : {}) };
     this.connect();
@@ -199,7 +207,7 @@ export class Friends {
   private joined(id: string) {
     const f = this.list.get(id);
     if (f) f.gone = 0;
-    else this.list.set(id, { id, about: null, gone: 0, track: null, now: null, distance: Infinity, climb: 0, gain: 0, far: 0, low: Infinity, flight: -1, called: 0, puppet: null, smoke: null, told: false });
+    else this.list.set(id, { id, about: null, gone: 0, track: null, now: null, distance: Infinity, climb: 0, gain: 0, far: 0, low: Infinity, flight: -1, called: 0, puppet: null, smoke: null, told: false, dressed: 0 });
     this.full = false;
     this.tellAbout(id);
     if (this.air!.rev) this.say({ k: 'air', air: this.air! }, id);
@@ -258,6 +266,7 @@ export class Friends {
 
   private heard(id: string, text: string) {
     const f = this.list.get(id), n = readNews(text), { app } = this;
+    if (f && !n && foreign(text)) { this.stranger = true; this.party.refresh(); }
     if (!f || !n) return;
     if (n.k === 'about') {
       const before = f.about;
@@ -267,17 +276,19 @@ export class Friends {
         if (old) this.drop(old);
         f.told = true;
         if (!old) { this.notice(`${n.about.name} is here`); app.sound.event({ ring: 4 }); }
-      } else if (before.wing !== n.about.wing || before.livery !== n.about.livery) this.clear(f, true);
+      } else if (before.wing !== n.about.wing || before.livery !== n.about.livery) {
+        // building a glider takes a moment, so not at every whim
+        if (performance.now() - f.dressed < 1500) { f.about.wing = before.wing; f.about.livery = before.livery; } else { f.dressed = performance.now(); this.clear(f, true); }
+      }
       this.settleRank();
       this.party.refresh();
     } else if (n.k === 'air') {
       if (this.air && !newer(n.air, this.air)) return;
-      const first = !this.air?.rev;
       this.air = n.air;
       this.theirs.clear();
       this.follow = true;
       history.replaceState(null, '', this.search);
-      if (!first && !this.isHere) this.notice(`${f.about?.name ?? 'A friend'} has taken the group to ${this.placeName}. You follow when you leave this flight`);
+      if (!this.isHere) this.notice(`${f.about?.name ?? 'A friend'} has taken the group to ${this.placeName}. You follow when you leave this flight`);
       this.party.refresh();
     } else if (n.k === 'thermals') {
       if (n.rev !== this.air?.rev) return;
@@ -374,7 +385,7 @@ export class Friends {
 
   /** Seconds since the air of the group began. */
   get time() {
-    return (performance.now() - this.zero) / 1000;
+    return clamp((performance.now() - this.zero) / 1000, 0, 43200);
   }
 
   private keepTime() {
@@ -408,6 +419,9 @@ export class Friends {
   tick(dt: number) {
     const { app } = this, now = performance.now(), w = app.world;
     if (w !== this.world) { this.world = w; for (const f of this.list.values()) this.clear(f, true); }
+    // in the pause the game's own time crawls, but the others want to hear from us all the same
+    const real = Math.min(1, (now - this.ticked) / 1000);
+    this.ticked = now;
     const d = now - (this.clock += dt * 1000);
     this.clock += Math.abs(d) > 250 ? d : d * 0.03;
     if (!this.room) return;
@@ -423,8 +437,8 @@ export class Friends {
       this.mix();
       this.tellThermals();
     }
-    this.tell(dt, film);
-    if ((this.second -= dt) <= 0) this.everySecond(now);
+    this.tell(real, film);
+    if ((this.second -= real) <= 0) this.everySecond(now);
     if (!still && !film) this.draw(dt, here);
     else if (film) this.hide();
     if (app.mode === 'photo' || app.curtain.up) app.labels.people = [];
@@ -448,7 +462,7 @@ export class Friends {
     const still = app.mode === 'paused' || app.mode === 'photo', often = app.mode === 'flying' && s.phase !== 'ready';
     this.wait -= dt;
     if (this.wait > 0) return;
-    this.wait = Math.max(0, this.wait + 1 / (often ? OFTEN : SELDOM));
+    this.wait = Math.max(-0.02, this.wait + 1 / (often ? OFTEN : SELDOM));
     const g = s.g;
     // in the film the glider goes back in time; the others see it where it has landed
     if (!film || !this.last) this.last = momentOf(s, this.clock, this.flight, g.pos[1] - app.world.heightAt(g.pos[0], g.pos[2]), app.store.settings.smoke && s.phase === 'fly', still);
@@ -505,7 +519,7 @@ export class Friends {
     if (!here || !w.terrain.rootsReady) { this.hide(); for (const f of this.list.values()) f.now = null; return; }
     for (const f of this.list.values()) {
       f.now = null;
-      if (!f.track || !f.about || f.about.doing !== 'here' || f.track.silent(now) > HOLD) continue;
+      if (!f.track || !f.about || f.about.doing !== 'here' || (f.track.silent(now) > HOLD && (f.gone || !f.track.newest.paused))) continue;
       const m = f.track.at(this.clock, dt), o = w.geo.origin, [lat, lon] = f.about.origin;
       if (lat !== o.lat || lon !== o.lon) { const d = w.geo.toLocal({ lat, lon }); m.p[0] += d.x; m.p[2] += d.z; }
       // his ground and ours may differ by a little: close to it, its height counts
@@ -526,8 +540,11 @@ export class Friends {
       const m = f.now!, about = f.about!, near = i < most && f.distance < (f.puppet?.view.group.visible ? CLOSE * 1.25 : CLOSE);
       if (near && !f.puppet) {
         const spec = this.specOf(about), s = new Session(spec, w.weather, w, w.geo, w.site.launch, w.site.landing);
-        f.puppet = { wing: spec.id, s, view: new GliderView(s.g, app.hud.deckTexture, quality === 'high' || quality === 'ultra') };
-        app.stage.scene.add(f.puppet.view.group);
+        // sewn like the player's own suit, which is there already: modelling another one would be felt in the middle of a flight
+        const suit = { jacket: '#3a6c9e', accent: (app.session?.wing ?? spec).colors.accent, helmet: '#f2f2ee', harness: '#363b43', trousers: '#4a525b' }, view = new GliderView(s.g, app.hud.deckTexture, quality === 'high' || quality === 'ultra', suit);
+        view.pilot.paint(spec.colors.accent);
+        f.puppet = { s, view };
+        app.stage.scene.add(view.group);
       }
       const p = f.puppet;
       if (p) {
@@ -586,8 +603,14 @@ export class Friends {
     });
   }
 
+  /** White cloth would be lost on a map. */
+  private markOf(a: About) {
+    const c = this.colorOf(a), [r, g, b] = [1, 3, 5].map((i) => parseInt(c.top.slice(i, i + 2), 16));
+    return Math.min(r, g, b) > 200 ? c.accent : c.top;
+  }
+
   get marks() {
-    return [...this.list.values()].flatMap((f) => { const m = f.now; return m ? [{ x: m.p[0], z: m.p[2], course: m.phase === 'fly' ? Math.atan2(m.v[0], -m.v[2]) : m.heading, name: f.about!.name, color: this.colorOf(f.about!).top }] : []; });
+    return [...this.list.values()].flatMap((f) => { const m = f.now; return m ? [{ x: m.p[0], z: m.p[2], course: m.phase === 'fly' ? Math.atan2(m.v[0], -m.v[2]) : m.heading, name: f.about!.name, color: this.markOf(f.about!) }] : []; });
   }
 
   private seated = 0;
