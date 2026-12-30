@@ -50,8 +50,17 @@ void main() {
 const SOLID_VERT = /* glsl */ `
 in vec3 position;
 uniform mat4 modelMatrix;
+#ifdef INSTANCED
+in mat4 instanceMatrix;
+#endif
 ${CAST}
-void main() { gl_Position = castAt((modelMatrix * vec4(position, 1.0)).xyz); }
+void main() {
+  vec4 p = vec4(position, 1.0);
+#ifdef INSTANCED
+  p = instanceMatrix * p;
+#endif
+  gl_Position = castAt((modelMatrix * p).xyz);
+}
 `;
 const SOLID_FRAG = /* glsl */ `
 out vec4 fragColor;
@@ -73,6 +82,7 @@ interface Cascade {
 export class SunShadows {
   readonly scene = new THREE.Scene();
   readonly solid: THREE.RawShaderMaterial;
+  private readonly many: THREE.RawShaderMaterial;
   private tree: THREE.RawShaderMaterial | null = null;
   private readonly cascades: Cascade[];
   private readonly uAt = { value: new THREE.Vector3() };
@@ -86,6 +96,7 @@ export class SunShadows {
   constructor(private readonly renderer: THREE.WebGLRenderer, spec: { half: number; pixels: number }[]) {
     this.reversed = renderer.capabilities.reversedDepthBuffer;
     this.solid = sharedMaterial({ vertexShader: SOLID_VERT, fragmentShader: SOLID_FRAG, side: THREE.DoubleSide, uniforms: { uCastAt: this.uAt, uCastSize: this.uSize } });
+    this.many = sharedMaterial({ vertexShader: SOLID_VERT, fragmentShader: SOLID_FRAG, side: THREE.DoubleSide, defines: { INSTANCED: 1 }, uniforms: { uCastAt: this.uAt, uCastSize: this.uSize } });
     this.cascades = spec.map(({ half, pixels }) => {
       const depth = new THREE.DepthTexture(pixels, pixels, THREE.UnsignedIntType);
       depth.format = THREE.DepthFormat;
@@ -101,6 +112,16 @@ export class SunShadows {
     this.tree?.dispose();
     this.tree = sharedMaterial({ vertexShader: TREE_VERT, fragmentShader: TREE_FRAG, side: THREE.DoubleSide, uniforms: { uAlb: { value: albedo }, uRadius: { value: radii }, uCastAt: this.uAt, uCastSize: this.uSize, uBase: { value: new THREE.Vector3() } } });
     return this.tree;
+  }
+
+  /** Animals and people: the same shapes in the same places. Call what comes back after moving them. */
+  cast(of: THREE.InstancedMesh) {
+    const m = new THREE.InstancedMesh(of.geometry, this.many, 1);
+    m.instanceMatrix = of.instanceMatrix;
+    m.count = 0;
+    m.frustumCulled = false;
+    this.scene.add(m);
+    return () => { m.count = of.count; };
   }
 
   /** Something that casts shadows was built or removed. */
@@ -161,6 +182,7 @@ export class SunShadows {
     shared.uShadow0.value = shared.uShadow1.value = noShadow;
     for (const c of this.cascades) { c.target.depthTexture?.dispose(); c.target.dispose(); }
     this.solid.dispose();
+    this.many.dispose();
     this.tree?.dispose();
   }
 }

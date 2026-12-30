@@ -42,6 +42,7 @@ uniform float uTexel;
 uniform float uDepthOfMap;
 uniform vec2 uWrap;
 uniform float uSpace; // the pictures were taken from space, ten metres to a pixel
+uniform float uFirn; // above this height what is white in the photo is snow, not limestone
 uniform float uDune; // everything that is not green is sand
 uniform vec2 uTrees;
 uniform float uReliefN;   // pixels a side of uGeo, as a power of two
@@ -143,7 +144,9 @@ void main() {
   // ---- what the ground is made of, from its colour, height and slope
   float gr = bare.g / max(bare.r, 0.003), rb = bare.r / max(bare.b, 0.003);
   float green = smoothstep(1.22, 1.7, gr * rb) * smoothstep(0.66, 0.82, gr) * mix(1.0, smoothstep(0.86, 0.98, gr), smoothstep(0.2, 0.4, L));
-  float snow = smoothstep(0.40, 0.60, L) * (1.0 - smoothstep(1.05, 1.32, rb)) * smoothstep(1100.0, 1900.0, world.y);
+  float snow = smoothstep(0.40, 0.60, L) * (1.0 - smoothstep(1.05, 1.32, rb)) * smoothstep(uFirn - 800.0, uFirn, world.y);
+  // the brightest limestone reflects less than half of the light
+  if (L > 0.34) { float calm = mix((0.34 + (L - 0.34) * 0.35) / L, 1.0, max(snow, lake)); base *= calm; bare *= calm; }
   // away from the coast the yellow ground is not sand but grass at the end of a dry summer
   float inland = (1.0 - uDune) * smoothstep(40.0, 90.0, world.y);
   green = max(green, 0.9 * inland * smoothstep(1.30, 1.50, rb) * smoothstep(0.72, 0.80, gr) * smoothstep(0.14, 0.24, L) * (1.0 - snow));

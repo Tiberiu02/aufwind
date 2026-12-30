@@ -140,8 +140,22 @@ class Painter {
         const q = g.createRadialGradient(px - r * 0.15, py - r * 0.15, r * 0.1, px, py, r * 1.08);
         q.addColorStop(0, grey(z)); q.addColorStop(0.62, grey(z * 0.93)); q.addColorStop(1, grey(z * 0.55));
         g.fillStyle = q;
-      } else g.fillStyle = hsl(...col);
+      } else {
+        // worn round on top, dull at the foot where it sits in the earth
+        const q = g.createRadialGradient(px - r * 0.2, py - r * 0.2, r * 0.05, px, py, r * 1.05), [a, b, l] = col;
+        q.addColorStop(0, hsl(a, b, l * 1.08)); q.addColorStop(0.6, hsl(a, b, l)); q.addColorStop(1, hsl(a, b, l * 0.72));
+        g.fillStyle = q;
+      }
       g.fill();
+      if (r < 5 || height) return;
+      // broken faces: a lighter and a darker plane
+      g.save(); g.clip();
+      for (let k = 0; k < 3; k++) {
+        const a = rot + k * 2.1, d = r * (0.25 + 0.2 * k);
+        g.fillStyle = k & 1 ? 'rgba(0,0,0,.13)' : 'rgba(255,250,240,.10)';
+        g.beginPath(); g.moveTo(px + Math.cos(a) * d, py + Math.sin(a) * d); g.lineTo(px + Math.cos(a + 0.9) * r * 1.6, py + Math.sin(a + 0.9) * r * 1.6); g.lineTo(px + Math.cos(a - 0.8) * r * 1.6, py + Math.sin(a - 0.8) * r * 1.6); g.closePath(); g.fill();
+      }
+      g.restore();
     });
   }
 }
@@ -235,9 +249,14 @@ function make(name: (typeof LAYERS)[number], S: number): { c: Float32Array; h: F
       return { ...read(p), bump: 2.4 };
     }
     case 'stones': {
-      const p = new Painter(S, hsl(36, 9, 27), 0.1);
-      for (let i = 0; i < 9000 * area; i++) p.stone(R() * S, R() * S, (1.4 + 2.4 * R()) * k, R, [34, 8, 34 + 26 * R()], 0.2 + 0.12 * R());
-      for (const [n, r0, r1, z] of [[1500, 4, 8, 0.4], [420, 8, 17, 0.62], [70, 18, 36, 0.92]] as const) for (let i = 0; i < n * area; i++) p.stone(R() * S, R() * S, lerp(r0, r1, R() * R()) * k, R, [30 + 16 * R(), 6 + 6 * R(), 40 + 24 * R()], z * (0.85 + 0.15 * R()));
+      // earth and grit, with stones that lie together in drifts and leave other patches almost bare
+      const p = new Painter(S, hsl(34, 12, 35), 0.12), drift = (x: number, y: number) => smoothstep(0.36, 0.66, fbm(x / S, y / S, 5, 3, 19));
+      for (let i = 0; i < 11000 * area; i++) p.stone(R() * S, R() * S, (0.9 + 1.9 * R()) * k, R, [34, 9, 30 + 26 * R()], 0.16 + 0.12 * R());
+      for (const [n, r0, r1, z] of [[2300, 2.4, 5, 0.34], [640, 5, 10, 0.55], [90, 9, 21, 0.9]] as const) for (let i = 0; i < n * area; i++) {
+        const x = R() * S, y = R() * S, d = drift(x, y);
+        if (R() > 0.12 + 0.88 * d) continue;
+        p.stone(x, y, lerp(r0, r1, R() * R()) * k, R, [30 + 16 * R(), 6 + 6 * R(), 38 + 20 * R()], z * (0.85 + 0.15 * R()));
+      }
       const o = read(p);
       for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const q = 0.82 + 0.36 * fbm(x / S, y / S, 32, 3, 7), i = (y * S + x) * 3; o.c[i] *= q; o.c[i + 1] *= q; o.c[i + 2] *= q; }
       return { ...o, bump: 3.6 };

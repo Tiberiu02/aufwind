@@ -20,6 +20,7 @@ import { Terrain } from '../world/terrain';
 import { Grass } from '../render/grass';
 import { Mirror, water } from '../render/water';
 import { LiftView } from '../render/lift';
+import { Crowd } from '../render/crowd';
 import { Props } from '../render/props';
 import type { Ground } from './session';
 import type { Site } from './sites';
@@ -45,6 +46,7 @@ export class World implements Ground {
   readonly sun: [number, number, number] = [0, 1, 0];
   clouds: Clouds | null = null;
   readonly props: Props;
+  private readonly crowd: Crowd;
   readonly traffic: Traffic;
   private readonly grass: Grass | null;
   private readonly breeze = new Float64Array(3);
@@ -97,11 +99,12 @@ export class World implements Ground {
     this.applySun();
     this.weather = this.makeWeather();
     this.props = new Props(this);
+    this.crowd = new Crowd(this);
     this.traffic = new Traffic(this, q.name === 'low' ? 6 : 10, q.name === 'low' ? 3 : 6);
-    stage.scene.add(this.props.group, this.traffic.group);
+    stage.scene.add(this.props.group, this.crowd.group, this.traffic.group);
     // Dunes have no grass. Satellite pictures do not show the clearing a launch in the woods lies in.
     const space = site.imagery === 'sentinel';
-    this.grass = site.id === 'pilat' ? null : new Grass(this.terrain, IMAGERY[site.imagery].grade, q.name, this.landing, site.flora === 'alpine' || site.flora === 'mixed' ? 0.13 : 0.03, (x, z) => this.scenery.waterAt(x, z), space ? (x, z) => this.forest.cleared(x, z) && this.scenery.kindAt(x, z) === COVER.wood : undefined);
+    this.grass = site.id === 'pilat' ? null : new Grass(this.terrain, IMAGERY[site.imagery].grade, q.name, this.landing, site.flora === 'alpine' || site.flora === 'mixed' ? 0.13 : 0.03, (x, z) => this.scenery.waterAt(x, z) || this.crowd.covers(x, z), space ? (x, z) => this.forest.cleared(x, z) && this.scenery.kindAt(x, z) === COVER.wood : undefined);
     if (this.grass) stage.scene.add(this.grass.group);
   }
 
@@ -267,7 +270,7 @@ export class World implements Ground {
     stage.glare.clear = (this.clouds ? this.clouds.sunThrough(eye) : 1) * (1 - deep);
     stage.glare.update(dt, stage.camera);
     stage.volume?.render(this.clouds, stage.camera, { x: this.breeze[0], z: this.breeze[2] }, dt, stage.renderer.domElement.width, stage.pixels, stage.pace.target < 11);
-    if (this.terrain.rootsReady) this.props.update(dt, stage.camera.position);
+    if (this.terrain.rootsReady) { this.props.update(dt, stage.camera.position); this.crowd.update(dt, stage.camera.position, this.showTraffic); }
     if (this.terrain.rootsReady && this.weather.ready) {
       this.weather.windAt(eye.x, eye.y, eye.z, this.breeze, false);
       this.weather.windAt(this.ground.x, this.ground.y + 12, this.ground.z, this.draught, false);
@@ -325,8 +328,8 @@ export class World implements Ground {
 
   dispose() {
     this.disposed = true;
-    this.stage.scene.remove(this.terrain.group, this.props.group, this.traffic.group);
-    this.props.dispose();
+    this.stage.scene.remove(this.terrain.group, this.props.group, this.crowd.group, this.traffic.group);
+    this.props.dispose(); this.crowd.dispose();
     if (this.grass) { this.stage.scene.remove(this.grass.group); this.grass.dispose(); }
     this.traffic.dispose();
     if (this.lift) { this.stage.scene.remove(this.lift.mesh); this.lift.dispose(); }

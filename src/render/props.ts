@@ -99,6 +99,7 @@ export class Props {
   private readonly socks: Windsock[];
   private readonly mat = solidMaterial({ side: THREE.DoubleSide });
   private cows: THREE.InstancedMesh | null = null;
+  private cast: (() => void) | null = null;
   private readonly spots: { x: number; z: number; a: number; s: number; near: { x: number; z: number } }[] = [];
   private timer = 0;
   private time = 0;
@@ -122,6 +123,7 @@ export class Props {
       this.cows.count = 0;
       this.cows.frustumCulled = false;
       this.group.add(this.cows);
+      this.cast = world.shadows.cast(this.cows);
     }
   }
 
@@ -156,8 +158,10 @@ export class Props {
       m.compose(new THREE.Vector3(s.x, t.heightAt(s.x, s.z) - 0.03, s.z), q, new THREE.Vector3(s.s, s.s, s.s));
       this.cows!.setMatrixAt(n++, m);
     }
+    if (this.cows!.count !== n) world.shadows.touch();
     this.cows!.count = n;
     this.cows!.instanceMatrix.needsUpdate = true;
+    this.cast?.();
   }
 
   update(dt: number, cam: THREE.Vector3) {

@@ -141,7 +141,7 @@ export class Terrain {
         uWrap: { value: new THREE.Vector2() },
         uDepthOfMap: { value: 0 },
         uReliefN: { value: Math.log2(opt.relief) },
-        uDune: { value: opt.dune ? 1 : 0 }, uSpace: { value: imagery.paint ? 1 : 0 },
+        uFirn: { value: 1900 + (46 - Math.abs(geo.origin.lat)) * 110 }, uDune: { value: opt.dune ? 1 : 0 }, uSpace: { value: imagery.paint ? 1 : 0 },
         uClear: { value: [new THREE.Vector4(1e6, 0, 1e6, 1), new THREE.Vector4(1e6, 0, 1e6, 1)] }, uClearR: { value: new THREE.Vector2(1, 1) },
         uTrees: { value: new THREE.Vector2(opt.trees * 0.55, opt.trees) },
         // Surveys are flown around noon, with the sun in the south, or in the north below the equator.
