@@ -173,10 +173,10 @@ export class World implements Ground {
     return s ? clamp(1 - Math.hypot(s.x - x, s.z - z) / 1800, 0, 1) * clamp(1.15 - agl / 1300, 0, 1) : 0;
   }
 
-  /** The sun goes on its way during a flight, a degree at a time. */
+  /** The sun goes on its way during a flight, a quarter of a degree at a time, which nobody sees. */
   clock(time: number) {
     const t = clamp(time, ...hours(this.site.launch.lat, this.cond.dayOfYear));
-    if (Math.abs(t - this.lightTime) > 0.066) this.relight(t);
+    if (Math.abs(t - this.lightTime) > 0.0166) this.relight(t);
   }
 
   /** Another time of day for the eye only: sun, sky and shadows move, the weather stays. */
@@ -196,11 +196,13 @@ export class World implements Ground {
         (this.shadeTex.image.data as Uint8Array).set(shade);
         this.shadeTex.needsUpdate = true;
         const f = this.weather.coarseField;
-        if (this.mirror && f) void this.mirror.set(f, shade);
+        if (this.mirror && f && Math.abs(time - this.mirrored) > 0.066) { this.mirrored = time; void this.mirror.set(f, shade); }
       });
     }, 160);
   }
   season: Season = { line: 9999, amount: 0, gold: 0, bare: 0 };
+  /** Time of day in the mountains that the lakes mirror. */
+  private mirrored = 0;
   private lightTurn = 0;
   private lightWait = 0;
   lightTime = 0;
@@ -233,6 +235,7 @@ export class World implements Ground {
     shared.uShadeMap.value = t;
     shared.uShadeRect.value.set(f.ox + ext / 2 - f.cell / 2, f.oz + ext / 2 - f.cell / 2, 1 / ext, 1);
     if (this.mirror) {
+      this.mirrored = this.lightTime;
       void this.mirror.set(f, shade);
       // Once more when the finer pictures have arrived.
       setTimeout(() => { if (!this.disposed && w === this.weather && f === w.coarseField) void this.mirror!.set(f, shade); }, 9000);
@@ -265,7 +268,7 @@ export class World implements Ground {
   /** @param player position of the player's glider, if there is one that others should avoid */
   update(dt: number, focus: { x: number; y: number; z: number }, player: { x: number; y: number; z: number } | null = null) {
     const { stage } = this;
-    stage.sky.update(stage.camera.position.y);
+    stage.sky.update(dt, stage.camera.position.y);
     const top = this.cond.fog ?? 0, deep = top ? 1 - smoothstep(top - 75, top + 5, stage.camera.position.y) : 0;
     shared.uFog.value.set(top, top - FOG_DEPTH, top ? 0.03 : 0, deep);
     stage.sky.under = deep;

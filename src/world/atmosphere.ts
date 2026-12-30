@@ -3,12 +3,24 @@
  * "A Scalable and Production Ready Sky and Atmosphere Rendering Technique"): Rayleigh, Mie and
  * ozone, with multiple scattering. Every material reads the same table, so sky, haze, water
  * reflections and cloud light always agree. Lengths are in kilometres here.
+ *
+ * Light is followed at three wavelengths, 615, 540 and 450 nm, and only then turned into the red,
+ * green and blue of a screen. Taking the one for the other makes noon skies turquoise and evenings
+ * mauve. The matrix was fitted to the same sky computed at 23 wavelengths and seen through the
+ * eye's response curves (error under 1 %); sunlight outside the air is (1, 1, 1).
  */
 const RG = 6371, RT = 6471;
 const HR = 8, HM = 1.2;
-const BR = [5.802e-3, 13.558e-3, 33.1e-3];
+const BR = [8.673e-3, 14.590e-3, 30.254e-3];
 const BMS = 3.996e-3, BMA = 0.444e-3;
-const BO = [0.65e-3, 1.881e-3, 0.085e-3];
+/** Fine haze scatters blue a little more than red. */
+const MC = [0.894, 1.019, 1.222];
+const BO = [2.162e-3, 1.661e-3, 0.124e-3];
+const toScreen = (o: { [k: number]: number }, i: number, a: number, b: number, c: number) => {
+  o[i] = Math.max(0, 1.3434 * a - 0.3861 * b + 0.0234 * c);
+  o[i + 1] = Math.max(0, -0.0256 * a + 1.0665 * b - 0.0478 * c);
+  o[i + 2] = Math.max(0, -0.0179 * a - 0.0711 * b + 1.0895 * c);
+};
 const MIE_G = 0.78;
 const ALBEDO = 0.22;
 
@@ -28,9 +40,8 @@ export interface SkyResult {
   lut: Float32Array;
   /** Transmittance of sunlight to the observer. */
   sun: [number, number, number];
-  /** Irradiance from the sky on a level surface, and average radiance near the horizon. */
+  /** Irradiance from the sky on a level surface. */
   ambient: [number, number, number];
-  horizon: [number, number, number];
   req: SkyRequest;
 }
 
@@ -40,9 +51,7 @@ const mieScaleAt = (h: number, haze: number) => haze * Math.exp(-h / HM);
 function extinction(h: number, haze: number, o: number[]) {
   const r = Math.exp(-h / HR), m = mieScaleAt(h, haze), oz = Math.max(0, 1 - Math.abs(h - 25) / 15);
   const me = (BMS + BMA) * m;
-  o[0] = BR[0] * r + me + BO[0] * oz;
-  o[1] = BR[1] * r + me + BO[1] * oz;
-  o[2] = BR[2] * r + me + BO[2] * oz;
+  for (let c = 0; c < 3; c++) o[c] = BR[c] * r + MC[c] * me + BO[c] * oz;
 }
 
 const distTop = (r: number, mu: number) => -r * mu + Math.sqrt(Math.max(0, r * r * (mu * mu - 1) + RT * RT));
@@ -122,7 +131,7 @@ function multiScatter(T: Transmittance, haze: number) {
         T.get(hs, muSs, ts);
         const dr = Math.exp(-hs / HR), dm = BMS * mieScaleAt(hs, haze);
         for (let c = 0; c < 3; c++) {
-          const sc = BR[c] * dr + dm, ex = Math.max(1e-9, e[c]), st1 = Math.exp(-ex * ds), int = (1 - st1) / ex;
+          const sc = BR[c] * dr + MC[c] * dm, ex = Math.max(1e-9, e[c]), st1 = Math.exp(-ex * ds), int = (1 - st1) / ex;
           L[c] += tr[c] * sc * ts[c] * int * (1 / (4 * Math.PI));
           F[c] += tr[c] * sc * int;
           tr[c] *= st1;
@@ -158,9 +167,10 @@ export function computeSky(req: SkyRequest): SkyResult {
   const ms = multiScatter(T, haze);
   const sunC = Math.sqrt(Math.max(0, 1 - sunY * sunY));
   const lut = new Float32Array(SKY_W * SKY_H * 4);
+  // cameras paint the glow of a low sun golden where it measures a pale green
+  const low = Math.max(0, 1 - Math.max(0, sunY) / 0.22), warm = [1 + 0.09 * low, 1 - 0.035 * low, 1 - 0.05 * low];
   const e = [0, 0, 0], ts = [0, 0, 0], m = [0, 0, 0];
-  const ambient: [number, number, number] = [0, 0, 0], horizon: [number, number, number] = [0, 0, 0];
-  let hw = 0;
+  const ambient: [number, number, number] = [0, 0, 0];
 
   for (let j = 0; j < SKY_H; j++) {
     const el = skyElevation((j + 0.5) / SKY_H), mu = Math.sin(el), st = Math.cos(el);
@@ -181,9 +191,9 @@ export function computeSky(req: SkyRequest): SkyResult {
         T.get(hs, muS, ts);
         ms(hs, muS, m);
         const dr = Math.exp(-hs / HR), dm = BMS * mieScaleAt(hs, haze);
-        const S0 = (BR[0] * dr * pr + dm * pm) * ts[0] + (BR[0] * dr + dm) * m[0];
-        const S1 = (BR[1] * dr * pr + dm * pm) * ts[1] + (BR[1] * dr + dm) * m[1];
-        const S2 = (BR[2] * dr * pr + dm * pm) * ts[2] + (BR[2] * dr + dm) * m[2];
+        const S0 = (BR[0] * dr * pr + MC[0] * dm * pm) * ts[0] + (BR[0] * dr + MC[0] * dm) * m[0];
+        const S1 = (BR[1] * dr * pr + MC[1] * dm * pm) * ts[1] + (BR[1] * dr + MC[1] * dm) * m[1];
+        const S2 = (BR[2] * dr * pr + MC[2] * dm * pm) * ts[2] + (BR[2] * dr + MC[2] * dm) * m[2];
         const a0 = Math.exp(-e[0] * ds), a1 = Math.exp(-e[1] * ds), a2 = Math.exp(-e[2] * ds);
         L0 += (t0 * S0 * (1 - a0)) / Math.max(1e-9, e[0]);
         L1 += (t1 * S1 * (1 - a1)) / Math.max(1e-9, e[1]);
@@ -191,19 +201,21 @@ export function computeSky(req: SkyRequest): SkyResult {
         t0 *= a0; t1 *= a1; t2 *= a2;
       }
       const o = (j * SKY_W + i) * 4;
-      lut[o] = L0; lut[o + 1] = L1; lut[o + 2] = L2; lut[o + 3] = 1;
+      toScreen(lut, o, L0, L1, L2);
+      for (let c = 0; c < 3; c++) lut[o + c] *= warm[c];
+      lut[o + 3] = 1;
       const dAz = ((2 * x) / SKY_W) * Math.PI * 2; // both halves
       if (el > 0) {
         const el0 = skyElevation(j / SKY_H), el1 = skyElevation((j + 1) / SKY_H);
         const wgt = mu * st * (el1 - el0) * dAz;
-        ambient[0] += L0 * wgt; ambient[1] += L1 * wgt; ambient[2] += L2 * wgt;
+        for (let c = 0; c < 3; c++) ambient[c] += lut[o + c] * wgt;
       }
-      if (el > 0.01 && el < 0.2) { horizon[0] += L0 * dAz; horizon[1] += L1 * dAz; horizon[2] += L2 * dAz; hw += dAz; }
     }
   }
-  for (let c = 0; c < 3; c++) horizon[c] /= hw || 1;
   T.get(h0, sunY, ts);
-  return { lut, sun: [ts[0], ts[1], ts[2]], ambient, horizon, req };
+  const sun: [number, number, number] = [0, 0, 0];
+  toScreen(sun, 0, ts[0], ts[1], ts[2]);
+  return { lut, sun, ambient, req };
 }
 
 /** Direction to the sun (x east, y up, z south) for a place, day of year and local solar time in hours. */
