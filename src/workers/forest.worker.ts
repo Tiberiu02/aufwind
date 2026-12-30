@@ -85,14 +85,14 @@ async function picture(url: string, x: number, y: number, dz: number, size: numb
   const k = 2 ** Math.max(0, dz), cv = new OffscreenCanvas(size, size), g = cv.getContext('2d', { willReadFrequently: true })!;
   g.imageSmoothingEnabled = smooth;
   let any = false;
-  const jobs: Promise<void>[] = [];
+  const jobs: Promise<void>[] = [], used: ImageBitmap[] = [];
   if (dz >= 0) {
     for (let j = 0; j < k; j++) for (let i = 0; i < k; i++) jobs.push((async () => {
       const b = await blob(fill(url, 16 + dz, x * k + i, y * k + j));
       if (!b || b.size < 60) return;
       const m = await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
       g.drawImage(m, (i * size) / k, (j * size) / k, size / k, size / k);
-      m.close();
+      used.push(m);
       any = true;
     })().catch(() => {}));
   } else {
@@ -102,12 +102,14 @@ async function picture(url: string, x: number, y: number, dz: number, size: numb
       if (!b || b.size < 60) return;
       const m = await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }), s = m.width / f;
       g.drawImage(m, (x % f) * s, (y % f) * s, s, s, 0, 0, size, size);
-      m.close();
+      used.push(m);
       any = true;
     })().catch(() => {}));
   }
   await Promise.all(jobs);
-  return any ? g.getImageData(0, 0, size, size).data : null;
+  const px = any ? g.getImageData(0, 0, size, size).data : null;
+  for (const m of used) m.close();
+  return px;
 }
 
 /** Small Gaussian blur in place, `n` passes of [1 2 1]. */

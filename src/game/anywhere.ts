@@ -127,8 +127,8 @@ async function pictured(id: ImageryId, p: LatLon): Promise<boolean> {
     c.width = c.height = 16;
     const g = c.getContext('2d', { willReadFrequently: true })!;
     g.drawImage(b, 0, 0, 16, 16);
-    b.close();
     const d = g.getImageData(0, 0, 16, 16).data;
+    b.close();
     let lo = 255, hi = 0, blank = 0;
     for (let i = 0; i < d.length; i += 4) { lo = Math.min(lo, d[i + 1]); hi = Math.max(hi, d[i + 1]); if (d[i] > 250 && d[i + 1] > 250 && d[i + 2] > 250) blank++; }
     return hi - lo > 5 && blank < 60;

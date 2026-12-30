@@ -34,8 +34,9 @@ export async function vegetation(z: number, x: number, y: number, n: number, sig
   const g = new OffscreenCanvas(n, n).getContext('2d', { willReadFrequently: true })!;
   g.imageSmoothingEnabled = n < m.width;
   g.drawImage(m, 0, 0, n, n);
+  const d = g.getImageData(0, 0, n, n).data;
   m.close();
-  const d = g.getImageData(0, 0, n, n).data, T = heights(), out = new Uint8Array(n * n);
+  const T = heights(), out = new Uint8Array(n * n);
   for (let o = 0; o < out.length; o++) out[o] = d[o * 4 + 3] < 128 ? 0 : T[((d[o * 4] >> 3) << 10) | ((d[o * 4 + 1] >> 3) << 5) | (d[o * 4 + 2] >> 3)];
   return out;
 }

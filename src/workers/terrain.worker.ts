@@ -33,15 +33,29 @@ async function getBlob(url: string, signal?: AbortSignal): Promise<Blob | null> 
   }
 }
 
+/**
+ * WebKit on Linux, and perhaps Safari, now and then hands a worker the memory of another worker's
+ * picture: the heights then hold a piece of a photo, or the photo looks like coloured noise. What
+ * cannot be right is decoded once more.
+ */
 async function decodeDem(blob: Blob): Promise<Float32Array> {
-  const bmp = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-  if (!demCanvas) demCanvas = new OffscreenCanvas(DEM, DEM).getContext('2d', { willReadFrequently: true })!;
-  demCanvas.globalCompositeOperation = 'copy';
-  demCanvas.drawImage(bmp, 0, 0, DEM, DEM);
-  bmp.close();
-  const px = demCanvas.getImageData(0, 0, DEM, DEM).data;
   const h = new Float32Array(DEM * DEM);
-  for (let i = 0, j = 0; i < h.length; i++, j += 4) h[i] = px[j] * 256 + px[j + 1] + px[j + 2] / 256 - 32768;
+  for (let go = 0; go < 9; go++) {
+    if (go) await new Promise((f) => setTimeout(f, 15 * go));
+    let wrong = 0;
+    // at first all at once, later in slices of a height that no other picture has
+    for (let y = 0, high = go ? 200 - go * 7 : DEM; y < DEM; y += high) {
+      const n = Math.min(high, DEM - y), bmp = await createImageBitmap(blob, 0, y, DEM, n, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+      const g = go || !demCanvas ? new OffscreenCanvas(DEM, n).getContext('2d', { willReadFrequently: true })! : demCanvas;
+      if (!go) demCanvas = g;
+      g.globalCompositeOperation = 'copy';
+      g.drawImage(bmp, 0, 0);
+      const px = g.getImageData(0, 0, DEM, n).data;
+      bmp.close(); // not before the pixels are read
+      for (let i = y * DEM, j = 0; j < px.length; i++, j += 4) { const v = (h[i] = px[j] * 256 + px[j + 1] + px[j + 2] / 256 - 32768); if (px[j + 3] < 255 || v < -600 || v > 9000) wrong++; }
+    }
+    if (wrong < 40) break;
+  }
   despike(h);
   return h;
 }
@@ -238,21 +252,32 @@ function cubic(t: number, w: Float32Array) {
 const IMG = 512;
 let thumb: OffscreenCanvasRenderingContext2D | null = null;
 
-async function buildImage(m: NodeRequest, signal: AbortSignal) {
+/** Does a quarter of a small photo look like elevation data, with nearly no change in red and much in green? */
+function heightsInstead(c: Uint8Array) {
+  for (let q = 0; q < 4; q++) {
+    let r = 0, r2 = 0, g = 0, g2 = 0;
+    for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) { const o = (((q >> 1) * 32 + y) * 64 + (q & 1) * 32 + x) * 4; r += c[o]; r2 += c[o] * c[o]; g += c[o + 1]; g2 += c[o + 1] * c[o + 1]; }
+    if (r2 / 1024 - (r / 1024) ** 2 < 8 && g2 / 1024 - (g / 1024) ** 2 > 500) return true;
+  }
+  return false;
+}
+
+async function buildImage(m: NodeRequest, signal: AbortSignal, again = 0): Promise<{ canvas: OffscreenCanvas | null; colors: Uint8Array | null }> {
   // A 512 px node picture is four 256 px map tiles, one level deeper.
   const cv = new OffscreenCanvas(IMG, IMG);
   const g = cv.getContext('2d', { alpha: false })!;
   g.imageSmoothingQuality = 'high';
   const z = m.z + 1;
   let any = false;
+  const used: ImageBitmap[] = [];
   if (z <= cfg.imageryMax) {
     await Promise.all([0, 1, 2, 3].map(async (q) => {
       const x = m.x * 2 + (q & 1), y = m.y * 2 + (q >> 1);
-      const ok = await drawTile(g, z, x, y, (q & 1) * 256, (q >> 1) * 256, 256, signal);
+      const ok = await drawTile(g, z, x, y, (q & 1) * 256, (q >> 1) * 256, 256, signal, used);
       any ||= ok;
     }));
   } else {
-    any = await drawTile(g, z - 1, m.x, m.y, 0, 0, IMG, signal);
+    any = await drawTile(g, z - 1, m.x, m.y, 0, 0, IMG, signal, used);
   }
   if (!any) return { canvas: null, colors: null };
   if (cfg.paint) await paintMap(g, m.z, m.x, m.y, IMG, m.size);
@@ -262,41 +287,44 @@ async function buildImage(m: NodeRequest, signal: AbortSignal) {
   }
   thumb.drawImage(cv, 0, 0, 64, 64);
   const colors = new Uint8Array(thumb.getImageData(0, 0, 64, 64).data.buffer);
+  for (const b of used) b.close(); // everything is drawn now
+  if (again < 3 && heightsInstead(colors)) return buildImage(m, signal, again + 1);
   return { canvas: cv, colors };
 }
 
 /** Draws a map tile; if it does not exist, the matching part of the closest coarser one. */
-async function drawTile(g: OffscreenCanvasRenderingContext2D, z: number, x: number, y: number, dx: number, dy: number, ds: number, signal: AbortSignal): Promise<boolean> {
+async function drawTile(g: OffscreenCanvasRenderingContext2D, z: number, x: number, y: number, dx: number, dy: number, ds: number, signal: AbortSignal, used: ImageBitmap[]): Promise<boolean> {
   for (let up = 0; up < 6; up++) {
     const zz = z - up;
     if (zz < 1) return false;
     if (zz > cfg.imageryMax) continue;
     const blob = await getBlob(fill(cfg.imageryUrl, zz, x >> up, y >> up), signal);
     if (!blob || blob.size < 100) continue;
-    let bmp: ImageBitmap;
-    try {
-      bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none' });
-    } catch {
-      continue;
-    }
-    const f = 2 ** up, W = bmp.width, s = W / f, sx = (x % f) * s, sy = (y % f) * s;
-    if (cfg.paint && up > 0 && (sx < 1 || sy < 1 || sx + s > W - 1 || sy + s > W - 1)) {
+    const f = 2 ** up, edge = cfg.paint && up > 0, near = new Map<string, Blob>();
+    if (edge) {
       // Enlarged across the border of a map tile: without its neighbours a straight edge would show.
+      const l = x % f === 0 ? -1 : x % f === f - 1 ? 1 : 0, t = y % f === 0 ? -1 : y % f === f - 1 ? 1 : 0;
+      await Promise.all([[l, 0], [0, t], [l, t]].map(async ([i, j]) => {
+        if (!i && !j) return;
+        const b = await getBlob(fill(cfg.imageryUrl, zz, (x >> up) + i, (y >> up) + j), signal).catch(() => null);
+        if (b && b.size >= 100) near.set(`${i}/${j}`, b);
+      }));
+    }
+    const decode = (b: Blob) => createImageBitmap(b, { colorSpaceConversion: 'none' }).catch(() => null), bmp = await decode(blob);
+    if (!bmp) continue;
+    used.push(bmp);
+    const W = bmp.width, s = W / f, sx = (x % f) * s, sy = (y % f) * s;
+    if (!near.size) g.drawImage(bmp, sx, sy, s, s, dx, dy, ds, ds);
+    else {
       const M = 2, t = new OffscreenCanvas(s + 2 * M, s + 2 * M), q = t.getContext('2d')!;
-      const xs = [0, ...(sx < 1 ? [-1] : []), ...(sx + s > W - 1 ? [1] : [])], ys = [0, ...(sy < 1 ? [-1] : []), ...(sy + s > W - 1 ? [1] : [])];
       q.drawImage(bmp, sx, sy, s, s, 0, 0, t.width, t.height); // should a neighbour be missing
-      await Promise.all(xs.flatMap((i) => ys.map(async (j) => {
-        try {
-          const b = i || j ? await getBlob(fill(cfg.imageryUrl, zz, (x >> up) + i, (y >> up) + j), signal) : blob;
-          if (!b || b.size < 100) return;
-          const n = i || j ? await createImageBitmap(b, { colorSpaceConversion: 'none' }) : bmp;
-          q.drawImage(n, i * W - sx + M, j * W - sy + M);
-          if (n !== bmp) n.close();
-        } catch { /* the stretched picture stays */ }
-      })));
+      q.drawImage(bmp, M - sx, M - sy);
+      for (const [k, b] of near) {
+        const n = await decode(b), [i, j] = k.split('/').map(Number);
+        if (n) { used.push(n); q.drawImage(n, i * W - sx + M, j * W - sy + M); }
+      }
       g.drawImage(t, M, M, s, s, dx, dy, ds, ds);
-    } else g.drawImage(bmp, sx, sy, s, s, dx, dy, ds, ds);
-    bmp.close();
+    }
     return true;
   }
   return false;

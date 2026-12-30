@@ -26,8 +26,9 @@ function dem(z: number, x: number, y: number): Promise<Float32Array | null> {
     pad ??= new OffscreenCanvas(DEM, DEM).getContext('2d', { willReadFrequently: true })!;
     pad.globalCompositeOperation = 'copy';
     pad.drawImage(b, 0, 0, DEM, DEM);
+    const d = pad.getImageData(0, 0, DEM, DEM).data;
     b.close();
-    const d = pad.getImageData(0, 0, DEM, DEM).data, h = new Float32Array(DEM * DEM);
+    const h = new Float32Array(DEM * DEM);
     for (let i = 0, j = 0; i < h.length; i++, j += 4) h[i] = d[j] * 256 + d[j + 1] + d[j + 2] / 256 - 32768;
     return h;
   })().catch(() => { seen.delete(key); return null; });
