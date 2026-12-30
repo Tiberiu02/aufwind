@@ -383,7 +383,7 @@ export class Session {
     if (air) {
       const v = this.runSpeed;
       // Over an edge the pilot leaves the ground instead of following it down.
-      g.vel[0] = dx * v; g.vel[1] = this.offGround > 0 ? this.vy : Math.max(this.vy, v * rise); g.vel[2] = dz * v;
+      g.vel[0] = dx * v + this.slip.x; g.vel[1] = this.offGround > 0 ? this.vy : Math.max(this.vy, v * rise); g.vel[2] = dz * v + this.slip.z;
       const rx = g.vel[0] - g.windP[0], ry = g.vel[1] - g.windP[1], rz = g.vel[2] - g.windP[2];
       const fwd = rx * dx + rz * dz;
       const gamma = Math.atan2(-ry, Math.max(0.5, fwd)); // descent angle through the air
@@ -455,7 +455,7 @@ export class Session {
 
     const lifted = this.phase === 'run' ? this.offGround > 0.16 && f.y - gy > 0.12 : this.phase === 'runout' && this.offGround > (go ? 0.2 : 0.5) && f.y - gy > (go ? 0.15 : 0.7);
     if (lifted && support > 0.35 && this.dip < 0.06) {
-      g.vel[0] = dx * this.runSpeed; g.vel[1] = this.vy; g.vel[2] = dz * this.runSpeed;
+      g.vel[0] = dx * this.runSpeed + this.slip.x; g.vel[1] = this.vy; g.vel[2] = dz * this.runSpeed + this.slip.z;
       g.w.fill(0);
       const first = this.flightTime === 0;
       this.enter('fly');
