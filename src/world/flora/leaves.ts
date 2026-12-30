@@ -142,14 +142,16 @@ function brushes(g: G, cx: number, cy: number, r: number, R: Rand, o: { hue: num
 function palmLeaf(g: G, x: number, y: number, w: number, h: number, R: Rand) {
   const mid = y + h / 2;
   g.lineCap = 'round';
-  for (let t = 0.12; t < 0.99; t += 0.011) for (const s of [-1, 1]) {
-    const len = h * 0.47 * Math.sin(Math.PI * Math.min(1, 0.18 + t * 0.86)) ** 0.6, a = s * (1.05 - 0.55 * t), px = x + t * w;
-    g.strokeStyle = col(84 + 14 * R(), 38 + 12 * R(), 24 + 16 * R());
-    g.lineWidth = 2.6;
-    line(g, px, mid, Math.min(x + w - 1, px + Math.cos(a) * len), mid + Math.sin(a) * len);
+  // single leaflets with air between them, some broken by the wind
+  for (let t = 0.14; t < 0.985; t += 0.0165) for (const s of [-1, 1]) {
+    if (R() < 0.05) continue;
+    const len = h * 0.48 * Math.sin(Math.PI * Math.min(1, 0.2 + t * 0.84)) ** 0.7 * (0.82 + 0.18 * R()), a = s * (1.08 - 0.62 * t + 0.16 * (R() - 0.5)), px = x + t * w;
+    const x1 = Math.min(x + w - 1, px + Math.cos(a) * len), y1 = mid + Math.sin(a) * len, wide = 2.2 + 1.2 * R(), nx = -Math.sin(a) * wide, ny = Math.cos(a) * wide;
+    g.fillStyle = col(88 + 16 * R(), 34 + 12 * R(), 15 + 15 * R());
+    g.beginPath(); g.moveTo(px, mid); g.lineTo(px + (x1 - px) * 0.35 + nx, mid + (y1 - mid) * 0.35 + ny); g.lineTo(x1, y1); g.lineTo(px + (x1 - px) * 0.35 - nx, mid + (y1 - mid) * 0.35 - ny); g.closePath(); g.fill();
   }
-  g.strokeStyle = col(66, 34, 38);
-  g.lineWidth = 3.4;
+  g.strokeStyle = col(64, 30, 30);
+  g.lineWidth = 3;
   line(g, x, mid, x + w * 0.97, mid);
 }
 

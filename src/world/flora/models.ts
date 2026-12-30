@@ -164,13 +164,13 @@ function palm(): TreeModel {
   const trunk: [number, number, number][] = [];
   for (let k = 0; k <= 6; k++) trunk.push([bend(k / 6), (k / 6) * 0.86 - 0.02, 0]);
   b.tube(trunk, 0.022, 0.013, 7, 1, 0.9);
-  const N = 19;
+  const N = 24;
   for (let f = 0; f < N; f++) {
-    const a = f * 2.39996, c = Math.cos(a), s = Math.sin(a), up = lerp(-0.35, 1.15, f / N), len = 0.3 * (0.85 + 0.3 * R()), wid = 0.085, row = f & 1 ? 0.5 : 0, ids: number[] = [];
+    const a = f * 2.39996, c = Math.cos(a), s = Math.sin(a), up = lerp(-0.6, 1.25, f / N), len = 0.29 * (0.85 + 0.3 * R()), wid = 0.074, row = f & 1 ? 0.5 : 0, ids: number[] = [];
     for (let k = 0; k < 5; k++) {
       const q = k / 4, out = len * (Math.cos(up) * q + 0.12 * q * q), h = 0.845 + len * (Math.sin(up) * q - 0.95 * q * q);
       for (let j = -1; j <= 1; j++) {
-        const side = j * wid, dip = Math.abs(j) * wid * 0.45;
+        const side = j * wid, dip = Math.abs(j) * wid * (0.35 + 0.55 * q);
         ids.push(b.v(bend(0.86) + c * out - s * side, h - dip, s * out + c * side, c * 0.3 - s * j * 0.5, 0.85, s * 0.3 + c * j * 0.5, q, row + 0.25 + j * 0.245, 0.55 + 0.45 * q, 0, q));
       }
     }

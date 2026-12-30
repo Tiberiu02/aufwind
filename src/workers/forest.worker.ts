@@ -115,6 +115,12 @@ function blur(a: Float32Array, n: number) {
   }
 }
 
+/** Soft noise over the whole map, 0 to 1; `cell` in pixels of a tile. */
+function drift(m: ForestRequest, x: number, y: number, cell: number, s: number) {
+  const u = (m.x * N + x) / cell, v = (m.y * N + y) / cell, a = Math.floor(u), b = Math.floor(v), f = u - a, g = v - b, p = f * f * (3 - 2 * f), q = g * g * (3 - 2 * g);
+  return lerp(lerp(hash2(a, b, s), hash2(a + 1, b, s), p), lerp(hash2(a, b + 1, s), hash2(a + 1, b + 1, s), p), q);
+}
+
 interface Tree { x: number; y: number; h: number; r: number; wood: boolean }
 
 /** Tops of a relief: pixels higher than everything within a distance that grows with height. */
@@ -213,6 +219,8 @@ async function plant(m: ForestRequest): Promise<ForestReply> {
       if (dry && q > 0.75) return false;
       t.wood = w;
       t.h *= 0.7 + 0.6 * hash2(t.y, t.x, seed + 1);
+      // stands of different age, and single giants above the rest
+      if (m.coarse) t.h *= (0.72 + 0.5 * drift(m, t.x, t.y, 70 / mpp, 31)) * (w && hash2(t.x, t.y, seed + 3) < 0.045 ? 1.4 : 1);
       t.r = w ? 0.9 + t.h * 0.13 : 0.8 + t.h * 0.2;
       return true;
     });
@@ -234,7 +242,16 @@ async function plant(m: ForestRequest): Promise<ForestReply> {
       const o = clamp(t.y + j, 0, N - 1) * N + clamp(t.x + k, 0, N - 1), l = lum[o] * lum[o] * lum[o];
       r += photo[o * 4] * l; g += photo[o * 4 + 1] * l; b += photo[o * 4 + 2] * l; w += l;
     }
-    if (w > 0) { r /= w; g /= w; b /= w; } else { r = 74; g = 84; b = 56; }
+    if (w > 0) { r /= w; g /= w; b /= w; } else {
+      r = 74; g = 84; b = 56;
+      if (m.coarse) {
+        // a satellite does not see single crowns: stands lean to yellow or blue, and some trees flower, fruit or shed
+        const lush = drift(m, t.x, t.y, 150 / mpp, 7) * 0.6 + drift(m, t.x, t.y, 38 / mpp, 8) * 0.4 - 0.5, odd = hash2(t.x, t.y, seed + 11), own = hash2(t.y, t.x, seed + 12) - 0.5, light = Math.exp(0.7 * lush + 0.65 * own);
+        const warm = 0.35 * lush + 0.4 * (hash2(t.x, t.y, seed + 13) - 0.5);
+        r *= light * (1 + 0.55 * warm); g *= light * (1 + 0.12 * warm); b *= light * (1 - 0.5 * warm);
+        if (odd < 0.05) { r *= 1.5; g *= 1.4; b *= 0.9; } else if (odd < 0.085) { r *= 1.45; g *= 0.95; b *= 0.8; }
+      }
+    }
     let broad: number;
     if (mix) {
       const o = (Math.min(63, (t.y / 8) | 0) * 64 + Math.min(63, (t.x / 8) | 0)) * 4;
