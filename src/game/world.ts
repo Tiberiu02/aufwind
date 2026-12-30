@@ -86,7 +86,7 @@ export class World implements Ground {
       { ax: L.x - Math.sin(hd) * 8, az: L.z + Math.cos(hd) * 8, bx: L.x + Math.sin(hd) * 140, bz: L.z - Math.cos(hd) * 140, r: 24 },
       { ax: T.x, az: T.z, bx: T.x + Math.sin(a) * 60, bz: T.z + Math.cos(a) * 60, r: 32 },
     ];
-    this.scenery = new Scenery(this.geo, this.terrain, q, site.swiss || site.id === 'chamonix' || site.id === 'annecy' || (!!site.own && site.flora === 'alpine'), this.shadows, clear);
+    this.scenery = new Scenery(this.geo, this.terrain, q, site.swiss || site.id === 'chamonix' || site.id === 'annecy' || (!!site.own && site.flora === 'alpine'), this.shadows, clear, site.swiss);
     stage.scene.add(this.scenery.group);
     const u = this.terrain.uniforms;
     clear.forEach((c, i) => { u.uClear.value[i].set(c.ax, c.az, c.bx, c.bz); u.uClearR.value.setComponent(i, c.r); });
