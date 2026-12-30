@@ -72,6 +72,8 @@ class Node {
   kids: Node[] | null = null;
   used = 0;
   priority = 0;
+  /** Lowest and highest point are known, at least roughly. */
+  sure = false;
   tries = 0;
   born = 0;
   readonly ox: number;
@@ -108,6 +110,7 @@ export class Terrain {
   private fog = true;
   private readonly frustum = new THREE.Frustum();
   private readonly box = new THREE.Box3();
+  private readonly m4 = new THREE.Matrix4();
   private readonly want: Node[] = [];
   private started = false;
   private nextId = 1;
@@ -173,11 +176,14 @@ export class Terrain {
     for (let y = cy; y <= cy + 1; y++) for (let x = cx; x <= cx + 1; x++) this.roots.push(new Node(ROOT_Z, x, y, null, geo));
   }
 
+  /** The first grid asked for: the country around the site in outline, long before its pieces are there. */
+  private survey: { z: number; x0: number; y0: number; nx: number; ny: number; h: Float32Array } | null = null;
+
   /** Raw coarse elevation around the site for the weather model. */
   requestGrid(z: number, x0: number, y0: number, nx: number, ny: number): Promise<Float32Array> {
     const id = this.nextId++;
     return new Promise((res) => {
-      this.gridWaits.set(id, res);
+      this.gridWaits.set(id, (h) => { this.survey ??= { z, x0, y0, nx, ny, h: h.slice() }; res(h); });
       this.workers[0].postMessage({ type: 'grid', id, z, x0, y0, nx, ny } satisfies ToWorker);
     });
   }
@@ -200,11 +206,12 @@ export class Terrain {
       return;
     }
     n.data = m;
-    n.min = m.min; n.max = m.max;
+    n.min = m.min; n.max = m.max; n.sure = true;
     n.heights = m.heights;
     n.colors = m.colors;
     n.bare = m.groundColors;
     n.state = S.Loaded;
+    this.last = null;
     this.uploads.push(n);
   }
 
@@ -212,13 +219,15 @@ export class Terrain {
   sent = false;
 
   /** Pick nodes for this view, issue downloads, and hand finished nodes to the GPU. */
-  update(cam: THREE.PerspectiveCamera, viewportHeight: number, uploadsPerFrame = 2) {
+  update(cam: THREE.PerspectiveCamera, viewportHeight: number, uploadsPerFrame = 2, hidden = false) {
     this.frame++;
+    if (!hidden) this.hiddenAt = 0; else this.hiddenAt ||= performance.now();
+    this.ahead = hidden && performance.now() - this.hiddenAt < 8000;
     this.sent = this.uploads.length > 0;
     const p = cam.position;
     const focal = viewportHeight / (2 * Math.tan((cam.fov * Math.PI) / 360));
     // The frustum is tested in camera-relative space without curvature, with some slack.
-    this.frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    this.frustum.setFromProjectionMatrix(this.m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
     for (let i = 0; i < uploadsPerFrame && this.uploads.length; i++) {
       this.uploads.sort((a, b) => b.priority - a.priority);
       this.upload(this.uploads.shift()!);
@@ -249,7 +258,35 @@ export class Terrain {
     }
   }
 
-  private visit(n: Node, p: THREE.Vector3, focal: number) {
+  /** Lowest and highest ground of a piece that is not there yet, from the outline or from the piece it is part of. */
+  private guess(n: Node) {
+    const s = this.survey, N = 512;
+    if (!s) return false;
+    const k = (2 ** s.z * N) / 2 ** n.z, x0 = Math.max(0, Math.floor(n.x * k - s.x0) - 1), x1 = Math.min(s.nx - 1, Math.ceil((n.x + 1) * k - s.x0) + 1), y0 = Math.max(0, Math.floor(n.y * k - s.y0) - 1), y1 = Math.min(s.ny - 1, Math.ceil((n.y + 1) * k - s.y0) + 1);
+    if (x0 >= x1 || y0 >= y1) return false;
+    n.min = Infinity; n.max = -Infinity;
+    for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) { const v = s.h[j * s.nx + i]; if (v < n.min) n.min = v; if (v > n.max) n.max = v; }
+    return (n.sure = true);
+  }
+
+  private split(n: Node) {
+    n.kids = [];
+    for (let k = 0; k < 4; k++) n.kids.push(new Node(n.z + 1, n.x * 2 + (k & 1), n.y * 2 + (k >> 1), n, this.opt.geo));
+  }
+
+  /** Can this square be drawn without a gap, from its own piece or from finer ones? */
+  private whole(n: Node): boolean {
+    return n.state === S.Ready || (!!n.kids && n.kids.every((k) => this.whole(k)));
+  }
+  /**
+   * Nobody sees the picture yet: the finest pieces are fetched straight away, without the coarser ones that they
+   * would cover. On a slow line that does not come to an end, so after a while it goes from coarse to fine again.
+   */
+  private ahead = false;
+  private hiddenAt = 0;
+
+  /** @param ask may it be fetched, if it is missing? @returns whether its square is covered */
+  private visit(n: Node, p: THREE.Vector3, focal: number, ask = true): boolean {
     n.used = this.frame;
     const dx = Math.max(n.ox - p.x, 0, p.x - n.ox - n.size);
     const dz = Math.max(n.oz - p.z, 0, p.z - n.oz - n.size);
@@ -258,34 +295,36 @@ export class Terrain {
     this.box.min.set(n.ox, n.min - 60, n.oz);
     this.box.max.set(n.ox + n.size, n.max + 20, n.oz + n.size);
     const seen = this.frustum.intersectsBox(this.box);
-    const px = ((n.size / 512) * focal) / d;
+    const px = ((n.size / 512) * focal) / d, ready = n.state === S.Ready;
     // the base comes before everything else: nothing can start without it
-    n.priority = px * (seen ? 1 : 0.3) + (!n.parent && n.state !== S.Ready ? 1e6 : 0);
+    n.priority = px * (seen ? 1 : 0.3) + (!n.parent && !ready ? 1e6 : 0);
     n.d = d; n.px = px;
-    if (n.state === S.New) {
-      this.want.push(n);
-      return false;
-    }
-    if (n.state !== S.Ready) return false;
     // Behind the camera a coarser level will do until the view turns there.
-    if (px > this.opt.detail * (seen ? 1 : 2.2) && n.z < this.maxZ) {
-      if (!n.kids) {
-        n.kids = [];
-        for (let k = 0; k < 4; k++) n.kids.push(new Node(n.z + 1, n.x * 2 + (k & 1), n.y * 2 + (k >> 1), n, this.opt.geo));
-      }
-      let ok = true;
-      for (const k of n.kids) {
+    const split = px > this.opt.detail * (seen ? 1 : 2.2) && n.z < this.maxZ;
+    if (split && this.ahead && (ready || n.sure || this.guess(n))) {
+      if (!n.kids) this.split(n);
+      let all = true;
+      for (const k of n.kids!) if (!this.visit(k, p, focal)) all = false;
+      if (all) return true;
+      // the base is always needed, and so is a piece that has to stand in for a finer one, or lend it its picture
+      if (n.state === S.New && (!n.parent || n.kids!.some((k) => k.state === S.Failed || (k.state === S.Ready && !k.tex)))) this.want.push(n);
+      if (ready && seen) { this.show.push(n); this.drawn++; }
+      return ready;
+    }
+    const fine = !!n.kids && n.kids.every((k) => this.whole(k));
+    if (ask && n.state === S.New && !(split && fine)) this.want.push(n);
+    if (fine && (split || !ready)) {
+      for (const k of n.kids!) this.visit(k, p, focal, split);
+      return true;
+    }
+    if (!ready) return false;
+    if (split) {
+      if (!n.kids) this.split(n);
+      for (const k of n.kids!) {
         k.used = this.frame;
-        if (k.state === S.Ready) continue;
-        ok = false;
-        if (k.state === S.New) {
-          k.priority = px * (seen ? 1 : 0.3);
-          this.want.push(k);
-        }
-      }
-      if (ok) {
-        for (const k of n.kids) this.visit(k, p, focal);
-        return true;
+        if (k.state !== S.New || this.whole(k)) continue;
+        k.priority = px * (seen ? 1 : 0.3);
+        this.want.push(k);
       }
     }
     if (seen) {
@@ -346,6 +385,17 @@ export class Terrain {
     n.tex = tex;
     const R = this.opt.relief;
     n.maps = [picture(d.geo, R), picture(d.mask, R), picture(d.ground, 128, true)];
+    // Send the pictures now, one piece at a time, and not all at once when the piece is first drawn.
+    n.gl = [null, ...n.maps.map((t) => B.handle(t))];
+    this.borrow(n);
+    if (tex) for (const q of this.gpu) if (!q.tex) this.borrow(q); // a parent may arrive after its children
+    n.born = performance.now();
+    this.gpu.add(n);
+    n.state = S.Ready;
+  }
+
+  /** Its own photo, or its part of the closest parent's that has one. */
+  private borrow(n: Node) {
     n.uv[0] = n.uv[1] = 0; n.uv[2] = 1;
     let a: Node = n;
     while (!a.tex && a.parent) {
@@ -355,11 +405,7 @@ export class Terrain {
       a = a.parent;
     }
     n.map = a.tex;
-    // Send the pictures now, one piece at a time, and not all at once when the piece is first drawn.
-    n.gl = [n.map, ...n.maps].map((t) => (t ? B.handle(t) : null));
-    n.born = performance.now();
-    this.gpu.add(n);
-    n.state = S.Ready;
+    n.gl[0] = a.tex ? this.batch.handle(a.tex) : null;
   }
 
   private look(far: boolean) {
@@ -421,10 +467,16 @@ export class Terrain {
     for (const t of n.maps) t.dispose();
     n.part = null; n.map = null; n.gl = []; n.tex = null; n.maps = []; n.heights = null; n.colors = null; n.bare = null; n.kids = null;
     n.state = S.New;
+    this.last = null;
     this.gpu.delete(n);
   }
 
+  /** The piece found last, if nothing finer lies on any part of it: the next question is mostly about the same one. */
+  private last: Node | null = null;
+
   private find(x: number, z: number): Node | null {
+    const l = this.last;
+    if (l && x >= l.ox && z >= l.oz && x < l.ox + l.size && z < l.oz + l.size) return l;
     let best: Node | null = null;
     for (const r of this.roots) {
       if (x < r.ox || z < r.oz || x >= r.ox + r.size || z >= r.oz + r.size) continue;
@@ -436,6 +488,7 @@ export class Terrain {
         n = n.kids[i + j];
       }
     }
+    this.last = best && !best.kids?.some((k) => k.heights) ? best : null;
     return best;
   }
 
@@ -483,9 +536,12 @@ export class Terrain {
 
   /** The first pieces of terrain have arrived; stays true from then on. */
   get rootsReady() {
-    this.started ||= this.roots.every((r) => r.state === S.Ready || r.state === S.Failed);
+    if (!this.started && this.roots.every((r) => r.state === S.Ready || r.state === S.Failed)) { this.started = true; this.arrive(); }
     return this.started;
   }
+  private arrive!: () => void;
+  /** The same as a promise. */
+  readonly arrival = new Promise<void>((r) => { this.arrive = r; });
 
   get gpuNodes() {
     return this.gpu.size;

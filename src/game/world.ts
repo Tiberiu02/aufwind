@@ -109,6 +109,7 @@ export class World implements Ground {
     const space = site.imagery === 'sentinel';
     this.grass = site.id === 'pilat' ? null : new Grass(this.terrain, IMAGERY[site.imagery].grade, q.name, this.landing, site.flora === 'alpine' || site.flora === 'mixed' ? 0.13 : 0.03, (x, z) => this.scenery.waterAt(x, z) || this.crowd.covers(x, z), space ? (x, z) => this.forest.cleared(x, z) && this.scenery.kindAt(x, z) === COVER.wood : undefined);
     if (this.grass) stage.scene.add(this.grass.group);
+    void this.startWeather();
   }
 
   private makeWeather() {
@@ -202,7 +203,7 @@ export class World implements Ground {
   lightTime = 0;
 
   startWeather(): Promise<void> {
-    this.weatherReady ??= this.weather.init().then(() => this.dress({ x: (this.launch.x + this.landing.x) / 2, z: (this.launch.z + this.landing.z) / 2 }));
+    this.weatherReady ??= this.weather.init(this.terrain.arrival).then(() => this.dress({ x: (this.launch.x + this.landing.x) / 2, z: (this.launch.z + this.landing.z) / 2 }));
     return this.weatherReady;
   }
 
@@ -266,7 +267,7 @@ export class World implements Ground {
     shared.uFog.value.set(top, top - FOG_DEPTH, top ? 0.03 : 0, deep);
     stage.sky.under = deep;
     // at high frame rates one new piece per picture is plenty, and two would be felt
-    this.terrain.update(stage.camera, stage.pixels, stage.covered ? 6 : dt > 0.03 || stage.pace.target < 11 ? 1 : 2);
+    this.terrain.update(stage.camera, stage.pixels, stage.covered ? 6 : dt > 0.03 || stage.pace.target < 11 ? 1 : 2, stage.covered);
     this.scenery.update(dt, stage.camera.position, focus);
     const eye = stage.camera.position, under = this.terrain.heightAt(eye.x, eye.z), above = Math.max(0, eye.y - under);
     this.forest.update(eye, this.scenery);
@@ -301,7 +302,6 @@ export class World implements Ground {
       this.lift.mesh.visible = true;
       this.lift.update(dt, this.weather, focus);
     } else if (this.lift) this.lift.mesh.visible = false;
-    if (!this.weatherReady && this.terrain.rootsReady) void this.startWeather();
     if (stage.covered) this.missing = this.todo;
     this.followTimer -= dt;
     if (player && this.followTimer <= 0) { this.followTimer = 3; void this.follow(player); }
