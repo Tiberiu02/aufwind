@@ -51,6 +51,16 @@
     </script>
     <canvas id="view"></canvas>
     <div id="ui"></div>
+    <script>
+      // The program did not arrive, or this browser is too old to read it: say so instead of showing a picture for ever.
+      addEventListener('error', (e) => {
+        const part = e.target instanceof HTMLScriptElement;
+        if (window.aufwind || document.querySelector('.veil') || !(part || (e.filename || '').startsWith(location.origin))) return;
+        const box = Object.assign(document.createElement('div'), { className: 'veil', innerHTML: `<div class="box"><h2>The game did not start</h2><p>${part ? 'A part of it did not arrive. Check the connection and try again.' : 'This browser may be too old for it. Update the browser, or try another one.'}</p><button class="go">Try again</button></div>` });
+        box.querySelector('button').onclick = () => location.reload();
+        document.getElementById('ui').append(box);
+      }, true);
+    </script>
     <noscript>Aufwind needs JavaScript to run.</noscript>
     <script type="module" src="/src/main.ts"></script>
   </body>
