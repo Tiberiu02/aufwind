@@ -63,6 +63,7 @@ export class Ears {
   private readonly s = silence();
   private readonly wet = new Uint8Array(WAYS * SEA.length);
   private at = 0;
+  private look = 1;
   private timer = 0;
   private world: World | null = null;
   private brakes = 0;
@@ -77,7 +78,7 @@ export class Ears {
    */
   hear(dt: number, world: World, g: Session, cam: PerspectiveCamera, { presence, vario, head, steps }: { presence: number; vario: boolean; head: boolean; steps: number }): SoundScene {
     const { s } = this, q = g.g, e = cam.matrixWorld.elements, x = e[12], y = e[13], z = e[14], flat = Math.hypot(e[0], e[2]) || 1, rx = e[0] / flat, rz = e[2] / flat;
-    if (world !== this.world) { this.world = world; this.wet.fill(0); this.herd = []; this.timer = this.at = 0; }
+    if (world !== this.world) { this.world = world; this.wet.fill(0); this.herd = []; this.timer = this.at = 0; this.look = 1; }
     /** Side on which something lies, and less so when it is above or below. */
     const pan = (dx: number, dy: number, dz: number) => (dx * rx + dz * rz) / (Math.hypot(dx, dy, dz) + 2);
     s.presence = presence;
@@ -106,14 +107,20 @@ export class Ears {
     s.steps = steps;
     s.running = g.runSpeed;
     s.lift = clamp01((s.airspeed / 9.5) ** 2) * g.inflation;
-
-    // ---- the country, a few looks at a time
-    const t = world.terrain, over = Math.max(0, y - t.heightAt(x, z)), site = world.site;
     s.breeze = Math.hypot(g.wind[0], g.wind[2]);
+
+    // ---- the country, fifteen times a second: it changes slowly, and what is heard of it glides
+    this.look += dt;
+    if (this.look < 0.06) return s;
+    dt = this.look;
+    this.look = 0;
+    const t = world.terrain, over = Math.max(0, y - t.heightAt(x, z)), site = world.site;
     if (site.coastal && y < 900) {
-      this.at = (this.at + 1) % this.wet.length;
-      const a = ((this.at % WAYS) / WAYS) * 2 * Math.PI, r = SEA[Math.floor(this.at / WAYS)];
-      this.wet[this.at] = t.heightAt(x + Math.sin(a) * r, z - Math.cos(a) * r) < 0.3 ? 1 : 0;
+      for (let k = 0; k < 4; k++) {
+        this.at = (this.at + 1) % this.wet.length;
+        const a = ((this.at % WAYS) / WAYS) * 2 * Math.PI, r = SEA[Math.floor(this.at / WAYS)];
+        this.wet[this.at] = t.heightAt(x + Math.sin(a) * r, z - Math.cos(a) * r) < 0.3 ? 1 : 0;
+      }
       this.beach(s.shore, y, t.heightAt(x, z) < 0.3, rx, rz);
     } else s.shore.level = 0;
     const f = world.falls.roar(x, y, z);

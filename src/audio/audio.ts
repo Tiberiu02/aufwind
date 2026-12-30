@@ -74,6 +74,7 @@ export class Sound {
   private t = 0;
   private wanted = false;
   private off = 0;
+  private lag = 0;
   private clock = 0;
   private stuck = 0;
   /** Airspeed without the gusts. */
@@ -183,14 +184,14 @@ export class Sound {
     this.beeper = beep.gain; this.buzzer = new Knob(buzz.gain); this.pitch = new Knob(voice.frequency); this.varioOut = new Knob(out.gain);
   }
 
-  private sound(key: string, make: () => Float32Array | Float32Array[]) {
+  private sound(key: string, make: () => Float32Array) {
     let b = this.baked.get(key);
-    if (!b) {
-      const m = make(), ch = Array.isArray(m) ? m : [m];
-      b = this.ctx!.createBuffer(ch.length, ch[0].length, RATE);
-      ch.forEach((d, i) => b!.getChannelData(i).set(d));
-      this.baked.set(key, b);
-    }
+    if (!b) this.baked.set(key, (b = this.buffer(make())));
+    return b;
+  }
+  private buffer(...sides: Float32Array[]) {
+    const b = this.ctx!.createBuffer(sides.length, sides[0].length, RATE);
+    sides.forEach((d, i) => b.getChannelData(i).set(d));
     return b;
   }
 
@@ -198,8 +199,13 @@ export class Sound {
   update(dt: number, s: SoundScene | null) {
     const c = this.ctx;
     if (!c || c.state !== 'running') return;
-    const now = c.currentTime;
     if (this.off || !this.wanted) return;
+    // sixty times a second is enough, on fast screens too
+    this.lag += dt;
+    if (this.lag < 0.0135) return;
+    dt = this.lag;
+    this.lag = 0;
+    const now = c.currentTime;
     // Some phones claim to play while their clock stands still, after headphones were pulled out for example.
     this.stuck = now === this.clock ? this.stuck + dt : 0;
     this.clock = now;
@@ -231,12 +237,12 @@ export class Sound {
     L.lineL.set(dt, now, sing, 176 * v * (1 + 0.05 * noise3(t * 1.1, 4.5, 6.5) + 0.03 * s.side), lerp(s.at, -0.65, own), 0.1);
     L.lineR.set(dt, now, sing, 193 * v * (1 + 0.05 * noise3(t * 1.1, 9.5, 2.5) - 0.03 * s.side), lerp(s.at, 0.65, own), 0.1);
     // cloth: the wing coming up or down, lines and sail when it is slow, hands and harness
-    const slow = s.flying ? 0.1 * smoothstep(11.5, 6.5, v) : 0, stir = Math.max(slow, 0.27 * s.rise, 0.07 * s.handling);
+    const slow = s.flying ? 0.1 * smoothstep(11.5, 6.5, v) : 0, stir = Math.max(slow, 0.27 * s.rise, 0.14 * s.handling);
     L.cloth.set(dt, now, stir * own * (1 + 0.5 * noise3(t * 1.9, 5.5, 5.5)), 2200 + 5200 * clamp01(s.rise * 1.4), s.at, 0.06);
     this.clothRate?.to(0.85 + 0.3 * clamp01(s.rise), now);
     const beat = clamp01(v / 9) * own;
-    L.flapL.set(dt, now, 1.5 * s.looseL * beat, 900 + 260 * v, lerp(s.at, -0.55, own), 0.05);
-    L.flapR.set(dt, now, 1.5 * s.looseR * beat, 900 + 260 * v, lerp(s.at, 0.55, own), 0.05);
+    L.flapL.set(dt, now, 1.2 * s.looseL * beat, 900 + 260 * v, lerp(s.at, -0.55, own), 0.05);
+    L.flapR.set(dt, now, 1.2 * s.looseR * beat, 900 + 260 * v, lerp(s.at, 0.55, own), 0.05);
     this.flapRate?.to(clamp(0.45 + 0.055 * v, 0.6, 1.7), now, 0.15);
   }
 
@@ -246,7 +252,7 @@ export class Sound {
     if (climb === null) return;
     this.pitch.to(note(climb), now, 0.035);
     this.buzzer.to(0.065 * this.vario.sink(climb, dt), now, 0.12);
-    const b = this.vario.beep(climb, now, now + 0.11), p = this.beeper;
+    const b = this.vario.beep(climb, now, now + 0.15), p = this.beeper;
     if (!b) return;
     const g = 0.095 * b.loud, end = b.at + b.len;
     p.setValueAtTime(0, b.at);
@@ -384,9 +390,7 @@ export class Sound {
   /** The onlookers clap. */
   applause(people: number) {
     if (!this.audible) return;
-    const c = this.ctx!, [l, r] = applause(RATE, Math.min(7, people + 1), Math.floor(Math.random() * 1e6)), b = c.createBuffer(2, l.length, RATE);
-    b.getChannelData(0).set(l); b.getChannelData(1).set(r);
-    this.play(b, 0.9);
+    this.play(this.buffer(...applause(RATE, Math.min(7, people + 1), Math.floor(Math.random() * 1e6))), 0.9);
   }
 
   private get audible() {

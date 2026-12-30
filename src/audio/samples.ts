@@ -45,12 +45,12 @@ function tick(d: Float32Array, rate: number, at: number, f: number, decay: numbe
 
 /** Filtered noise with a soft start, `rise` and `decay` in seconds; `lo` and `hi` bound the band. */
 function puff(d: Float32Array, rate: number, R: Rnd, at: number, rise: number, decay: number, lo: number, hi: number, g: number) {
-  const o = Math.round(at * rate), n = Math.min(d.length - o, Math.round((rise + decay * 6) * rate)), kh = 1 - Math.exp((-TAU * hi) / rate), kl = 1 - Math.exp((-TAU * lo) / rate);
-  let a = 0, a2 = 0, b = 0;
+  const o = Math.round(at * rate), up = Math.max(1, Math.round(rise * rate)), n = Math.min(d.length - o, up + Math.round(decay * 6 * rate)), end = 0.004 * rate, kh = 1 - Math.exp((-TAU * hi) / rate), kl = 1 - Math.exp((-TAU * lo) / rate), kd = Math.exp(-1 / (decay * rate));
+  let a = 0, a2 = 0, b = 0, e = 0;
   for (let i = 0; i < n; i++) {
-    const t = i / rate, e = t < rise ? Math.sin((t / rise) * (Math.PI / 2)) : Math.exp((rise - t) / decay) * Math.min(1, (n - i) / (0.004 * rate));
+    if (i <= up) { const u = i / up; e = g * u * (2 - u); } else e *= kd;
     a += kh * (R() * 2 - 1 - a); a2 += kh * (a - a2); b += kl * (a2 - b);
-    d[o + i] += (a2 - b) * e * g;
+    d[o + i] += (a2 - b) * (n - i < end ? (e * (n - i)) / end : e);
   }
 }
 
