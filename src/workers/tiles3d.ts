@@ -27,7 +27,7 @@ interface Gltf {
   materials?: { pbrMetallicRoughness?: { baseColorFactor?: number[] } }[];
   bufferViews: { byteOffset?: number; byteLength: number }[];
 }
-export interface SolidTile { parts: Part[]; /** Height of the ground at every building. */ ground: number[] }
+export interface SolidTile { parts: Part[]; /** Height of the ground at every building, NaN where the survey does not say. */ ground: number[] }
 
 const AXIS = 6378137, E2 = 0.0066943799901413165;
 
@@ -53,11 +53,13 @@ export function readTile(file: ArrayBuffer, draco: Draco, geo: GeoFrame, ox: num
     };
   };
   const parts: Part[] = [];
+  let T0: number[] | null = null; // the first node says where the middle is
   for (const node of g.nodes) {
     if (node.mesh === undefined) continue;
     const [qx, qy, qz, qw] = node.rotation ?? [0, 0, 0, 1], T = node.translation ?? [0, 0, 0], S = node.scale ?? [1, 1, 1];
     const R = [1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw), 2 * (qx * qy + qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qx * qw), 2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), 1 - 2 * (qx * qx + qy * qy)];
-    if (!frame) place(C[0] + T[0], C[1] - T[2], C[2] + T[1]);
+    if (!T0) { T0 = T; place(C[0] + T[0], C[1] - T[2], C[2] + T[1]); }
+    const dx = T[0] - T0[0], dy = T[1] - T0[1], dz = T[2] - T0[2];
     for (const p of g.meshes[node.mesh].primitives) {
       const x = p.extensions.KHR_draco_mesh_compression, view = g.bufferViews[x.bufferView];
       const { points, index, id } = unpack(draco, new Int8Array(file, bin + (view.byteOffset ?? 0), view.byteLength), x.attributes);
@@ -66,14 +68,14 @@ export function readTile(file: ArrayBuffer, draco: Draco, geo: GeoFrame, ox: num
         const a = points[i * 3] * S[0], b = points[i * 3 + 1] * S[1], c = points[i * 3 + 2] * S[2];
         // glTF has y up; relative to the middle of the tile
         const gx = R[0] * a + R[1] * b + R[2] * c, gy = R[3] * a + R[4] * b + R[5] * c, gz = R[6] * a + R[7] * b + R[8] * c;
-        frame!(gx, -gz, gy, out, i * 3);
+        frame!(gx + dx, -gz - dz, gy + dy, out, i * 3);
       }
       const col = g.materials?.[p.material ?? 0]?.pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1];
       parts.push({ roof: col[0] > 0.5 && col[1] < 0.5 * col[0], p: out, index, id });
     }
   }
   const low = (batch.GELAENDEPUNKT ?? []) as number[], ground: number[] = [];
-  for (let i = 0; i < feature.BATCH_LENGTH; i++) ground.push(Number(low[i]));
+  for (let i = 0; i < feature.BATCH_LENGTH; i++) ground.push(Number(low[i] ?? NaN));
   return { parts, ground };
 }
 

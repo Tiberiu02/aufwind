@@ -46,14 +46,13 @@ void main() {
   vec3 n = normalize(vN), v = normalize(vRel), world = vRel + uCam;
   float k = vKind.x, seed = vKind.y, dist = length(vRel), ao = 1.0, gloss = 0.0;
   vec3 base = vCol;
-  if (!gl_FrontFacing && k > 1.5 && k < 4.5) { n = -n; k = 6.0; base = vec3(0.20, 0.15, 0.10); } // boards under the eaves
   if (k > 0.5 && k < 1.5 && vWall.y < 2.45 && vWall.w > 4.0) { k = 0.0; base = vec3(0.46, 0.42, 0.36) * (0.9 + 0.2 * fract(seed * 9.1)); } // chalets stand on a plastered ground floor
   vec4 noise = texture(uDetail, vec2(world.x + world.z, world.y * 1.3) * 0.11);
   vec2 w = fwidth(vWall.xy) * 0.75 + 1e-3;
   float near = 1.0 - smoothstep(0.35, 1.1, max(w.x, w.y)); // 1 while windows can be told apart
   vec3 lamp = vec3(0.0);
   if (k < 1.5) {
-    float u = vWall.x, y = vWall.y, len = vWall.z, top = vWall.w;
+    float u = vWall.x, y = vWall.y, len = abs(vWall.z), top = vWall.w;
     base *= 0.90 + 0.20 * noise.b;
     if (k > 0.5) {
       // planks, each with its own tone
@@ -92,7 +91,7 @@ void main() {
       }
       ao *= 1.0 - 0.22 * band(h, lo - 0.22, lo - 0.09, w.y) * band(ax, -1.0, half_ + 0.09, w.x) * has * near;
     }
-    float under = top - y;
+    float under = vWall.z < 0.0 ? 1.0 : top - y;
     ao *= mix(0.62, 1.0, smoothstep(0.0, 1.0, under)) * mix(0.66, 1.0, smoothstep(-0.2, 1.4, y));
   } else if (k < 3.5) {
     float u = vWall.x, d = vWall.y, moss = texture(uDetail, world.xz * 0.045).b;
@@ -139,4 +138,4 @@ void main() {
 }
 `;
 
-export const houseMaterial = () => sharedMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide });
+export const houseMaterial = () => sharedMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.FrontSide });

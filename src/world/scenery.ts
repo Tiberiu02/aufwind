@@ -570,6 +570,20 @@ export class Scenery {
     return new Float32Array(out);
   }
 
+  /** Outlines of the houses of a level 14 tile that touch a square: number of corners, then x, z of each, in metres from its corner. */
+  housesIn(x: number, y: number, ox: number, oz: number, size: number): Float32Array {
+    const t = this.tiles.get(`${x}/${y}`), out: number[] = [];
+    if (!t?.data) return new Float32Array(0);
+    const { outline: o, outlineAt: at } = t.data, dx = t.ox - ox, dz = t.oz - oz;
+    for (let i = 0; i + 1 < at.length; i++) {
+      const px = o[at[i] * 2] + dx, pz = o[at[i] * 2 + 1] + dz;
+      if (px < -60 || pz < -60 || px > size + 60 || pz > size + 60) continue;
+      out.push(at[i + 1] - at[i]);
+      for (let k = at[i]; k < at[i + 1]; k++) out.push(o[k * 2] + dx, o[k * 2 + 1] + dz);
+    }
+    return new Float32Array(out);
+  }
+
   dispose() {
     this.closed = true;
     this.worker.terminate();
