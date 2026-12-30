@@ -30,6 +30,11 @@ interface Mover {
   plan?: Turn | null;
   /** Speed that keeps a distance to the car in front. */
   room: number;
+  /** Place last drawn, and how far it is still off its new lane: roads that meet differ in width. */
+  at: number[];
+  off: number[];
+  /** Has just come onto another line. */
+  hop: boolean;
 }
 interface Turn { line: Line; dir: 1 | -1; s: number; turn: number }
 
@@ -235,7 +240,7 @@ export class Roads {
       if (this.movers.filter((m) => m.shape === shape).length >= this.shapes[shape].instanceMatrix.count) continue;
       const dir = l.flags & Way.OneWay || Math.random() < 0.5 ? 1 : -1;
       if (this.movers.some((m) => m.line === l && Math.abs(m.s - s) < 14)) continue;
-      this.movers.push({ line: l, dir, s, v: SPEED[l.kind] * 0.8, room: Infinity, pace: 0.88 + 0.24 * Math.random(), shape, tint: shape === BUS ? [0.85, 0.58, 0.0] : shape === VAN && Math.random() < 0.6 ? [0.8, 0.8, 0.8] : PAINTS[(Math.random() * PAINTS.length) | 0], heading: this.q.a + (dir > 0 ? 0 : Math.PI), pitch: 0, trail: null, cars: 1, gone: false });
+      this.movers.push({ line: l, dir, s, v: SPEED[l.kind] * 0.8, room: Infinity, at: [], off: [0, 0], hop: false, pace: 0.88 + 0.24 * Math.random(), shape, tint: shape === BUS ? [0.85, 0.58, 0.0] : shape === VAN && Math.random() < 0.6 ? [0.8, 0.8, 0.8] : PAINTS[(Math.random() * PAINTS.length) | 0], heading: this.q.a + (dir > 0 ? 0 : Math.PI), pitch: 0, trail: null, cars: 1, gone: false });
       k++;
     }
     // ---- trains: a few, on lines long enough
@@ -248,7 +253,7 @@ export class Roads {
       const d = Math.hypot(this.q.x - cam.x, this.q.z - cam.z);
       if (d > R * 1.4 || d < near) continue;
       if (this.movers.some((m) => m.trail && Math.hypot(m.trail[0] - this.q.x, m.trail[2] - this.q.z) < 900)) continue;
-      const m: Mover = { line: l, dir: Math.random() < 0.5 ? 1 : -1, s: l.s[l.n - 1] / 2, v: SPEED[7], pace: 0.8 + 0.3 * Math.random(), shape: WAGON, tint: this.o.train, heading: 0, pitch: 0, room: Infinity, trail: [], cars: 3 + ((Math.random() * 3) | 0), gone: false };
+      const m: Mover = { line: l, dir: Math.random() < 0.5 ? 1 : -1, s: l.s[l.n - 1] / 2, v: SPEED[7], pace: 0.8 + 0.3 * Math.random(), shape: WAGON, tint: this.o.train, heading: 0, pitch: 0, room: Infinity, at: [], off: [0, 0], hop: false, trail: [], cars: 3 + ((Math.random() * 3) | 0), gone: false };
       // it must have come from somewhere: run it forward until all of it is on the rails
       for (let k = 0; k < 90 && !m.gone && m.trail!.length < (m.cars * 18.6 + 6) * 2; k++) this.advance(m, 0.1);
       if (!m.gone && m.trail!.length >= m.cars * 18.6 * 2) this.movers.push(m);
@@ -277,6 +282,7 @@ export class Roads {
       if (left <= 1e-4) break;
       const t = m.plan === undefined ? this.next(m) : m.plan;
       m.plan = undefined;
+      m.hop = true;
       if (t) { m.line = t.line; m.dir = t.dir; m.s = t.s; continue; }
       // the end of the road: turn round
       if (rail || m.line.flags & Way.OneWay) m.gone = true; else m.dir = m.dir > 0 ? -1 : 1;
@@ -343,7 +349,12 @@ export class Roads {
       m.heading += clamp(wrapPi(a - m.heading) * (1 - Math.exp(-5 * Math.max(dt, 0.001))), -1.9 * dt, 1.9 * dt);
       if (m.line.flags & Way.Tunnel) continue;
       const lane = m.line.flags & Way.OneWay ? (m.line.kind < 2 ? 1.9 * side : 0) : HALF_WIDTH[m.line.kind] * 0.48 * side;
-      const x = this.q.x + Math.cos(m.heading) * lane, z = this.q.z + Math.sin(m.heading) * lane, fx = Math.sin(m.heading) * 2, fz = -Math.cos(m.heading) * 2;
+      let x = this.q.x + Math.cos(m.heading) * lane, z = this.q.z + Math.sin(m.heading) * lane;
+      if (m.hop) { m.hop = false; if (m.at.length && Math.hypot(m.at[0] - x, m.at[1] - z) < 9) { m.off[0] = m.at[0] - x; m.off[1] = m.at[1] - z; } }
+      const ease = Math.exp(-1.8 * dt);
+      x += m.off[0] *= ease; z += m.off[1] *= ease;
+      m.at[0] = x; m.at[1] = z;
+      const fx = Math.sin(m.heading) * 2, fz = -Math.cos(m.heading) * 2;
       const y0 = this.height(m.line, m.s + m.dir * 2, x + fx, z + fz), y1 = this.height(m.line, m.s - m.dir * 2, x - fx, z - fz);
       m.pitch = damp(m.pitch, Math.atan2(y0 - y1, 4), 8, Math.max(dt, 0.001));
       put(m.shape, x, (y0 + y1) / 2 + 0.02, z, m.heading, m.pitch, m.tint, 1, m.shape === BUS ? 3.2 : 2.35, m.shape === BUS ? 13 : 5.2);

@@ -20,23 +20,24 @@ describe('cars on the roads', () => {
   it('slow down, turn round at the end of a lane and keep their distance', () => {
     const r = new Roads(terrain, { moving: 14, parked: 0, reach: 2000, leftHand: false, train: null, postbus: false }), cam = new THREE.Vector3(0, 80, 0);
     r.add('a', village());
-    const cars = (r as unknown as { movers: { s: number; v: number; dir: number; heading: number; gone: boolean; line: { p: Float32Array } }[] }).movers;
-    const dt = 1 / 30, before = new Map<object, { v: number; h: number }>();
-    let brake = 0, spin = 0, gone = 0, close = 0, n = 0, all = cars;
+    const cars = (r as unknown as { movers: { at: number[]; s: number; v: number; dir: number; heading: number; gone: boolean; line: { p: Float32Array } }[] }).movers;
+    const dt = 1 / 30, before = new Map<object, { v: number; h: number; x: number; z: number }>();
+    let jump = 0, brake = 0, spin = 0, gone = 0, close = 0, n = 0, all = cars;
     for (let k = 0; k < 30 * 240; k++) {
       r.update(dt, cam);
       all = (r as unknown as { movers: typeof cars }).movers;
-      if (k < 90) { for (const m of all) before.set(m, { v: m.v, h: m.heading }); continue; }
+      if (k < 90) { for (const m of all) before.set(m, { v: m.v, h: m.heading, x: m.at[0], z: m.at[1] }); continue; }
       for (const m of all) {
         const o = before.get(m);
         if (m.gone) gone++;
-        if (o) { brake = Math.max(brake, (o.v - m.v) / dt); const t = Math.abs(Math.atan2(Math.sin(m.heading - o.h), Math.cos(m.heading - o.h))) / dt; if (m.v > 7) spin = Math.max(spin, t); }
-        before.set(m, { v: m.v, h: m.heading });
+        if (o) { jump = Math.max(jump, Math.hypot(m.at[0] - o.x, m.at[1] - o.z) - m.v * dt); brake = Math.max(brake, (o.v - m.v) / dt); const t = Math.abs(Math.atan2(Math.sin(m.heading - o.h), Math.cos(m.heading - o.h))) / dt; if (m.v > 7) spin = Math.max(spin, t); }
+        before.set(m, { v: m.v, h: m.heading, x: m.at[0], z: m.at[1] });
         for (const q of all) if (q !== m && q.line === m.line && q.dir === m.dir) { n++; if (Math.abs(q.s - m.s) < 4) close++; }
       }
     }
     expect(all.length).toBeGreaterThan(5);
     expect(gone).toBe(0);
+    expect(jump).toBeLessThan(0.25);
     expect(brake).toBeLessThan(6.5);
     expect(spin).toBeLessThan(2);
     expect(close / Math.max(1, n)).toBeLessThan(0.02);
