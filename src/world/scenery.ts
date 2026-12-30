@@ -16,7 +16,7 @@ import type { GeoFrame } from './geo';
 import type { Falls } from './falls';
 import type { Forest } from './forest';
 import type { Roads } from './roads';
-import { VECTOR } from './sources';
+import { vectorUrl } from './sources';
 import type { Terrain } from './terrain';
 import { chair, gondola, tram } from './vehicles';
 
@@ -106,7 +106,8 @@ export class Scenery {
       this.waits.delete(d.id);
     };
     this.group.add(this.cableGroup);
-    void fetch(VECTOR.tilejson, { credentials: 'omit' }).then((r) => r.json()).then((j: { tiles: string[] }) => { this.url = j.tiles[0]; }).catch(() => {});
+    const ask = () => { if (!this.closed) vectorUrl().then((u) => { this.url = u; }, () => setTimeout(ask, 8000)); };
+    ask();
   }
 
   private ask(z: number, x: number, y: number, labelsOnly: boolean): Promise<VectorReply> {

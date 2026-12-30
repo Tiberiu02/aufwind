@@ -3,6 +3,7 @@
  * Builds terrain nodes off the main thread: downloads and decodes elevation and imagery,
  * samples heights with exact tile-to-tile continuity, computes normals and finds water.
  */
+import { blobOf, download } from '../core/net';
 import { fill } from '../world/sources';
 import { EXT, LEVEL, paintMap, shapes, type Shapes } from './mapPaint';
 import { vegetation } from './lidar';
@@ -19,19 +20,7 @@ const demCache = new Map<string, Promise<Dem>>();
 const DEM_KEEP = 56;
 let demCanvas: OffscreenCanvasRenderingContext2D | null = null;
 
-async function getBlob(url: string, signal?: AbortSignal): Promise<Blob | null> {
-  for (let i = 0; ; i++) {
-    try {
-      const r = await fetch(url, { signal, mode: 'cors', credentials: 'omit' });
-      if (r.ok) return await r.blob();
-      if (r.status < 500 && r.status !== 429) return null;
-    } catch (e) {
-      if (signal?.aborted) throw e;
-    }
-    if (i >= 3) throw new Error('network');
-    await new Promise((f) => setTimeout(f, 350 * 2 ** i));
-  }
-}
+const getBlob = (url: string, signal?: AbortSignal) => download(url, blobOf, signal);
 
 /**
  * WebKit on Linux, and perhaps Safari, now and then hands a worker the memory of another worker's
@@ -298,7 +287,8 @@ async function drawTile(g: OffscreenCanvasRenderingContext2D, z: number, x: numb
     const zz = z - up;
     if (zz < 1) return false;
     if (zz > cfg.imageryMax) continue;
-    const blob = await getBlob(fill(cfg.imageryUrl, zz, x >> up, y >> up), signal);
+    // no answer for a long time: a coarser picture is better than none
+    const blob = await download(fill(cfg.imageryUrl, zz, x >> up, y >> up), blobOf, signal, 3).catch((e) => { if (signal.aborted) throw e; return null; });
     if (!blob || blob.size < 100) continue;
     const f = 2 ** up, edge = cfg.paint && up > 0, near = new Map<string, Blob>();
     if (edge) {

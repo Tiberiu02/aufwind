@@ -7,6 +7,7 @@
  * says whether conifers or broadleaves grow there. Elsewhere the aerial photo has to do: crowns are
  * the bright spots inside mapped woods, and single trees are dark green blobs on lighter ground.
  */
+import { blobOf, download } from '../core/net';
 import { clamp, hash2, lerp, smoothstep } from '../core/math';
 import { fill } from '../world/sources';
 import { HALF, LIDAR, SCALE, heights } from './lidar';
@@ -68,17 +69,7 @@ const N = 512;
 const MIX = 'https://wmts.geo.admin.ch/1.0.0/ch.bafu.landesforstinventar-waldmischungsgrad/default/current/3857/{z}/{x}/{y}.png';
 const WOOD = 1, WATER = 5, ICE = 4, ROCK = 3;
 
-async function blob(url: string): Promise<Blob | null> {
-  for (let i = 0; i < 3; i++) {
-    try {
-      const r = await fetch(url, { mode: 'cors', credentials: 'omit' });
-      if (r.ok) return await r.blob();
-      if (r.status < 500 && r.status !== 429) return null;
-    } catch { /* try again */ }
-    await new Promise((f) => setTimeout(f, 500 * 2 ** i));
-  }
-  return null;
-}
+const blob = (url: string) => download(url, blobOf, undefined, 3).catch(() => null);
 
 /** The part of the world covered by this tile, drawn from map tiles `dz` levels deeper. */
 async function picture(url: string, x: number, y: number, dz: number, size: number, smooth: boolean): Promise<Uint8ClampedArray | null> {

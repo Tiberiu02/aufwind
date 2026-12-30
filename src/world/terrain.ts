@@ -259,7 +259,8 @@ export class Terrain {
     this.box.max.set(n.ox + n.size, n.max + 20, n.oz + n.size);
     const seen = this.frustum.intersectsBox(this.box);
     const px = ((n.size / 512) * focal) / d;
-    n.priority = px * (seen ? 1 : 0.3);
+    // the base comes before everything else: nothing can start without it
+    n.priority = px * (seen ? 1 : 0.3) + (!n.parent && n.state !== S.Ready ? 1e6 : 0);
     n.d = d; n.px = px;
     if (n.state === S.New) {
       this.want.push(n);

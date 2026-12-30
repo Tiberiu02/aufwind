@@ -3,6 +3,7 @@
  * Draws topographic map tiles for places whose survey publishes none: contour lines and shading
  * from the elevation tiles; woods, water, roads and houses from OpenStreetMap.
  */
+import { blobOf, download } from '../core/net';
 import { ELEVATION, fill } from '../world/sources';
 import { EXT, LEVEL, shapes } from './mapPaint';
 
@@ -20,9 +21,9 @@ function dem(z: number, x: number, y: number): Promise<Float32Array | null> {
   let p = seen.get(key);
   if (p) { seen.delete(key); seen.set(key, p); return p; }
   p = (async () => {
-    const r = await fetch(fill(ELEVATION.url, z, ((x % n) + n) % n, y), { credentials: 'omit' });
-    if (!r.ok) return null;
-    const b = await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    const f = await download(fill(ELEVATION.url, z, ((x % n) + n) % n, y), blobOf);
+    if (!f) return null;
+    const b = await createImageBitmap(f, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
     pad ??= new OffscreenCanvas(DEM, DEM).getContext('2d', { willReadFrequently: true })!;
     pad.globalCompositeOperation = 'copy';
     pad.drawImage(b, 0, 0, DEM, DEM);

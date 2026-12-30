@@ -1,4 +1,5 @@
 /** Vegetation heights of Switzerland, read from the colours of the national forest inventory's map. */
+import { blobOf, download } from '../core/net';
 import { clamp, lerp } from '../core/math';
 import { fill } from '../world/sources';
 
@@ -28,9 +29,9 @@ export function heights(): Uint8Array {
 
 /** Heights in 0.2 m steps for one map tile, `n` pixels a side. */
 export async function vegetation(z: number, x: number, y: number, n: number, signal?: AbortSignal): Promise<Uint8Array | null> {
-  const r = await fetch(fill(LIDAR, z, x, y), { signal, mode: 'cors', credentials: 'omit' });
-  if (!r.ok) return null;
-  const m = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  const b = await download(fill(LIDAR, z, x, y), blobOf, signal, 2);
+  if (!b) return null;
+  const m = await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const g = new OffscreenCanvas(n, n).getContext('2d', { willReadFrequently: true })!;
   g.imageSmoothingEnabled = n < m.width;
   g.drawImage(m, 0, 0, n, n);

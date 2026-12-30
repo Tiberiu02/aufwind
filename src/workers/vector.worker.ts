@@ -3,6 +3,7 @@
  * Reads OpenStreetMap vector tiles and turns them into what the scenery needs: houses as
  * oriented boxes, a land-cover grid, cableway lines, and named peaks and places.
  */
+import { download } from '../core/net';
 import { VectorTile, type VectorTileFeature } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { fill } from '../world/sources';
@@ -115,12 +116,9 @@ ctx.onmessage = async (e: MessageEvent<VectorRequest | RaiseRequest | ForgetRequ
   }
   const out: VectorReply = { id: m.id, ok: false, houses: new Float32Array(0), outline: new Float32Array(0), outlineAt: new Uint32Array(1), cover: new Uint8Array(COVER_N * COVER_N), lines: [], roads: noRoads(), streams: { at: new Uint32Array(1), pts: new Float32Array(0), big: new Uint8Array(0) }, labels: [] };
   try {
-    const r = await fetch(fill(m.url, m.z, m.x, m.y), { credentials: 'omit' });
-    if (r.ok) {
-      const vt = new VectorTile(new PbfReader(new Uint8Array(await r.arrayBuffer())));
-      out.ok = true;
-      read(vt, m, out);
-    } else out.ok = r.status === 404 || r.status === 204;
+    const b = await download(fill(m.url, m.z, m.x, m.y), (r) => r.arrayBuffer());
+    out.ok = true;
+    if (b) read(new VectorTile(new PbfReader(new Uint8Array(b))), m, out);
   } catch { /* reported through ok = false */ }
   ctx.postMessage(out, [out.houses.buffer, out.outline.buffer, out.outlineAt.buffer, out.cover.buffer, out.roads.info.buffer, out.roads.at.buffer, out.roads.pts.buffer, out.roads.parked.buffer, out.streams.at.buffer, out.streams.pts.buffer, out.streams.big.buffer]);
 };

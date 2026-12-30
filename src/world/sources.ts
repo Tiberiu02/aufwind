@@ -1,4 +1,5 @@
 /** Public map services the game reads from. All of them allow direct use from a web page. */
+import { download } from '../core/net';
 
 export interface ImagerySource {
   id: string;
@@ -81,6 +82,12 @@ export const VECTOR = {
   credit: '© OpenStreetMap contributors, OpenMapTiles, OpenFreeMap',
   link: 'https://www.openstreetmap.org/copyright', // houses, roads, railways, streams, forests, cableways and names
 };
+let tiles: Promise<string> | null = null;
+/** Where the map tiles are at the moment: the address changes with every new edition of the map. */
+export const vectorUrl = (): Promise<string> => (tiles ??= download(VECTOR.tilejson, (r) => r.json() as Promise<{ tiles: string[] }>, undefined, 5).then((j) => {
+  if (!j?.tiles?.[0]) throw new Error('no map');
+  return j.tiles[0];
+}).catch((e) => { tiles = null; throw e; }));
 
 /** Short line shown over the view; the full credits are in the About panel. */
 export const attribution = (id: ImageryId) => `© ${{ swisstopo: 'swisstopo, BAFU', ign: 'IGN France', pnoa: 'IGN España', gsi: 'GSI Japan', usgs: 'USGS', sentinel: 'EOX, Copernicus Sentinel 2020' }[id]}, Mapterhorn, OpenStreetMap contributors`;

@@ -3,9 +3,10 @@
  * woods, fields and beaches from OpenStreetMap over them, so the ground stays readable when
  * flying low. Everything is drawn half transparent: the colours remain those of the photo.
  */
+import { download } from '../core/net';
 import { VectorTile, type VectorTileFeature } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
-import { VECTOR, fill } from '../world/sources';
+import { fill, vectorUrl } from '../world/sources';
 
 export const EXT = 4096, LEVEL = 14;
 
@@ -16,7 +17,6 @@ export interface Shapes {
   roofs: Path2D[];
 }
 
-let url: Promise<string> | null = null;
 const cache = new Map<string, Promise<Shapes | null>>();
 
 const ROADS: [RegExp, number, string, string][] = [
@@ -41,10 +41,9 @@ export function shapes(x: number, y: number, z = LEVEL): Promise<Shapes | null> 
   const key = `${z}/${x}/${y}`;
   let s = cache.get(key);
   if (s) return s;
-  url ??= fetch(VECTOR.tilejson, { credentials: 'omit' }).then((r) => r.json()).then((j: { tiles: string[] }) => j.tiles[0]);
-  s = url.then((u) => fetch(fill(u, z, x, y), { credentials: 'omit' })).then(async (r) => {
-    if (!r.ok) return null;
-    const vt = new VectorTile(new PbfReader(new Uint8Array(await r.arrayBuffer())));
+  s = vectorUrl().then((u) => download(fill(u, z, x, y), (r) => r.arrayBuffer())).then((b) => {
+    if (!b) return null;
+    const vt = new VectorTile(new PbfReader(new Uint8Array(b)));
     const P = () => new Path2D();
     const o: Shapes = { wood: P(), grass: P(), farm: P(), sand: P(), rock: P(), town: P(), lake: P(), sea: P(), streams: P(), roads: ROADS.map(([, width, casing, fl]) => ({ width, casing, fill: fl, path: P() })), roofs: ROOFS.map(P) };
     const each = (name: string, fn: (f: VectorTileFeature, i: number) => void) => { const l = vt.layers[name]; if (l) for (let i = 0; i < l.length; i++) fn(l.feature(i), i); };

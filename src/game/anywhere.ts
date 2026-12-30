@@ -2,10 +2,11 @@
  * A flying site made from any point on Earth: looks for a slope to run down near the point, for
  * the wind and the hour that suit it, and for a flat field in gliding distance to land on.
  */
+import { blobOf, download } from '../core/net';
 import { DEG, clamp, lerp } from '../core/math';
 import type { FromWorker, ToWorker } from '../workers/protocol';
 import { EARTH, mercX, mercY, type LatLon } from '../world/geo';
-import { ELEVATION, IMAGERY, VECTOR, fill, type ImageryId } from '../world/sources';
+import { ELEVATION, IMAGERY, fill, vectorUrl, type ImageryId } from '../world/sources';
 import type { Site } from './sites';
 
 /** A window of real elevation: north-west corner in Mercator metres, ground metres per cell. */
@@ -121,9 +122,9 @@ const SURVEYS: { id: ImageryId; box: readonly number[]; swiss?: boolean; elevati
 async function pictured(id: ImageryId, p: LatLon): Promise<boolean> {
   const z = Math.min(16, IMAGERY[id].maxZoom), s = EARTH / 2 ** z;
   try {
-    const r = await fetch(fill(IMAGERY[id].url, z, Math.floor(mercX(p.lon) / s), Math.floor(mercY(p.lat) / s)), { credentials: 'omit' });
-    if (!r.ok) return false;
-    const b = await createImageBitmap(await r.blob()), c = document.createElement('canvas');
+    const f = await download(fill(IMAGERY[id].url, z, Math.floor(mercX(p.lon) / s), Math.floor(mercY(p.lat) / s)), blobOf, undefined, 2);
+    if (!f) return false;
+    const b = await createImageBitmap(f), c = document.createElement('canvas');
     c.width = c.height = 16;
     const g = c.getContext('2d', { willReadFrequently: true })!;
     g.drawImage(b, 0, 0, 16, 16);
@@ -142,20 +143,17 @@ export async function surveyAt(p: LatLon, q?: LatLon): Promise<{ id: ImageryId; 
 
 export interface Name { name: string; kind: 'peak' | 'place'; cls: string; lat: number; lon: number; ele: number; rank: number }
 
-let tiles: Promise<string> | null = null;
 const named = new Map<string, Promise<Name[]>>();
 /** Peaks and places in one tile of the vector map. */
 export function names(z: number, x: number, y: number): Promise<Name[]> {
   const key = `${z}/${x}/${y}`;
   let r = named.get(key);
   if (r) return r;
-  tiles ??= fetch(VECTOR.tilejson, { credentials: 'omit' }).then((a) => a.json()).then((j: { tiles: string[] }) => j.tiles[0]);
-  tiles.catch(() => { tiles = null; });
   r = (async () => {
-    const [{ VectorTile }, { PbfReader }, u] = await Promise.all([import('@mapbox/vector-tile'), import('pbf'), tiles!]);
-    const a = await fetch(fill(u, z, x, y), { credentials: 'omit' });
-    if (!a.ok) return [];
-    const vt = new VectorTile(new PbfReader(new Uint8Array(await a.arrayBuffer()))), out: Name[] = [], s = EARTH / 2 ** z;
+    const [{ VectorTile }, { PbfReader }, u] = await Promise.all([import('@mapbox/vector-tile'), import('pbf'), vectorUrl()]);
+    const a = await download(fill(u, z, x, y), (q) => q.arrayBuffer());
+    if (!a) return [];
+    const vt = new VectorTile(new PbfReader(new Uint8Array(a))), out: Name[] = [], s = EARTH / 2 ** z;
     for (const kind of ['peak', 'place'] as const) {
       const l = vt.layers[kind === 'peak' ? 'mountain_peak' : 'place'];
       if (l) for (let i = 0; i < l.length; i++) {
