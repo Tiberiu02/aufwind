@@ -113,6 +113,8 @@ export class GliderView {
     }
     this.shade = this.shade < 0 ? k : damp(this.shade, k, 18, dt);
     const L = shared.uSunLight.value, col = this.canopy.color, q = 0.16 * this.shade * Math.max(0, s.y);
+    // a reflecting screen is as bright as the day, but always to be read
+    this.pilot.screen.material.color.setScalar(clamp(0.45 + 0.55 * (L.y * Math.max(0, s.y) + shared.uAmbient.value.y) * shared.uExposure.value, 0.5, 1));
     this.pilot.setLight(1 - 0.86 * this.shade, L.x * col.x * q, L.y * col.y * q, L.z * col.z * q);
   }
 

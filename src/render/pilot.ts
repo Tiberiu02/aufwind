@@ -197,7 +197,7 @@ export class PilotView {
   private headYaw = 0;
   private headPitch = 0;
   private readonly hasPod: boolean;
-  readonly screen: THREE.Mesh;
+  readonly screen: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   private readonly passenger: PilotView | null;
   private firstPerson = false;
 
@@ -205,7 +205,7 @@ export class PilotView {
     const c = colors ?? { jacket: '#3a6c9e', accent: spec.colors.accent, helmet: '#f2f2ee', harness: '#363b43', trousers: '#4a525b' };
     this.mat.uniforms.uTrim.value.set(...lin(c.accent));
     this.hasPod = !isPassenger && !spec.tandem && (spec.id === 'kite' || spec.id === 'swift');
-    const look = `${JSON.stringify(c)}${this.hasPod}`;
+    const look = `${JSON.stringify(c)}${this.hasPod}${!!spec.tandem}`;
     const add = (name: string, make: () => THREE.BufferGeometry, parent: THREE.Object3D = this.group, like = name) => {
       const key = like + look, far = shape(key + ' far', () => coarsely(2.2, make)), m = new THREE.Mesh(far, this.mat);
       this.looks.push({ m, far, near: shapes.get(key) ?? null, make: () => shape(key, make) });
@@ -215,7 +215,8 @@ export class PilotView {
       return m;
     };
     this.group.add(this.body);
-    const front = (inside: boolean) => join([torso(c, inside), straps(c, !isPassenger, inside), ...(isPassenger ? [] : [deck(c.accent).rotateX(DECK[2]).translate(0, DECK[0], DECK[1])])]);
+    // with a passenger in front the flight deck would stick in their back: only the pilot sees it
+    const front = (inside: boolean, desk = inside || !spec.tandem) => join([torso(c, inside), straps(c, desk, inside), ...(!desk ? [] : [deck(c.accent).rotateX(DECK[2]).translate(0, DECK[0], DECK[1])])]);
     add('front', () => front(false), this.body);
     add('harness', () => (this.hasPod ? pod(c) : harness(c)), this.body);
     if (!isPassenger) add('frontIn', () => front(true), this.body).visible = false;
@@ -239,7 +240,7 @@ export class PilotView {
     const sg = new THREE.PlaneGeometry(0.136, 0.082);
     sg.rotateX(-Math.PI / 2).translate(0, 0.0672, -0.032).rotateX(DECK[2]).translate(0, DECK[0], DECK[1]);
     this.screen = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ map: screenTexture, toneMapped: false }));
-    this.screen.visible = !isPassenger;
+    this.screen.visible = !spec.tandem;
     this.body.add(this.screen);
     this.passenger = spec.tandem && !isPassenger ? new PilotView(spec, screenTexture, { jacket: '#b3343f', accent: '#f4d35e', helmet: '#3d7ea6', harness: '#33383f', trousers: '#4a5058' }, true) : null;
     if (this.passenger) {
@@ -269,6 +270,7 @@ export class PilotView {
     this.parts.head.visible = !v;
     this.parts.front.visible = !v;
     this.parts.frontIn.visible = v;
+    this.screen.visible = v || !this.passenger;
     this.mat.uniforms.uClip.value = v ? 0.19 : 0;
   }
 
@@ -364,8 +366,8 @@ export class PilotView {
       shoe.quaternion.copy(shin.quaternion).multiply(FLEX).slerp(sole, u);
       this.parts['thigh' + n].visible = shin.visible = shoe.visible = !(this.hasPod && u < 0.25);
     }
-    // what is missing now comes on top of what is bent already; after a crash the pilot sits on the ground, in a lake the water reaches to the chest
-    drop = sits ? 0.6 : p === 'afloat' ? 0.95 : clamp(this.drop + drop, 0, 0.35) * u;
+    // what is missing now comes on top of what is bent already; after a crash the pilot sits on the ground
+    drop = sits && on ? Math.max(0, c.y + this.drop - on.ground(c.x, c.z) - 0.72) : p === 'afloat' ? 0 : clamp(this.drop + drop, 0, 0.35) * u;
     this.drop = this.fresh ? drop : damp(this.drop, drop, 5, dt);
     this.fresh = false;
     if (this.passenger) {
@@ -378,7 +380,7 @@ export class PilotView {
   /** Moves the feet. They step where the ground is, however steep, and never slide. */
   private walk(p: Pose, speed: number, dt: number, on: Footing) {
     const c = this.here, f = new V(0, 0, -1).transformDirection(on.place).setY(0).normalize(), r = new V(-f.z, 0, f.x);
-    const sole = c.y + this.drop - STAND, hang = p === 'fly' || (p === 'stand' && sole > on.ground(c.x, c.z) + 0.2);
+    const sole = c.y + this.drop - STAND, hang = p === 'fly' || p === 'afloat' || (p === 'stand' && sole > on.ground(c.x, c.z) + 0.2);
     // on a slope one foot reaches further down, in the air neither does
     const below = 0.45 * smoothstep(0.15, 0.03, sole - on.ground(c.x, c.z));
     const { rate, down } = gait(speed), go = speed > 0.3 && !hang, reach = (speed * down) / rate;
@@ -404,7 +406,7 @@ export class PilotView {
       }
       if (F.step >= 1) { F.at.copy(home); F.step = -1; this.steps++; }
       if (F.step >= 0) F.at.lerpVectors(F.from, home, smoothstep(0, 1, F.step));
-      F.at.y = Math.max(on.ground(F.at.x, F.at.z), sole - below) + (F.step < 0 ? 0 : lift * Math.sin(Math.PI * Math.pow(F.step, 0.8)));
+      F.at.y = (hang ? sole : Math.max(on.ground(F.at.x, F.at.z), sole - below)) + (F.step < 0 ? 0 : lift * Math.sin(Math.PI * Math.pow(F.step, 0.8)));
       const e = 0.12;
       F.rise = damp(F.rise, below > 0.1 ? clamp((on.ground(F.at.x + f.x * e, F.at.z + f.z * e) - on.ground(F.at.x - f.x * e, F.at.z - f.z * e)) / (2 * e), -1, 1) : 0, this.fresh ? 1e3 : 14, dt);
     }
@@ -466,7 +468,7 @@ export class PilotView {
     for (const l of this.looks) { l.far.dispose(); l.near?.dispose(); }
     this.screen.geometry.dispose();
     this.mat.dispose();
-    (this.screen.material as THREE.Material).dispose();
+    this.screen.material.dispose();
     this.passenger?.dispose();
   }
 }
