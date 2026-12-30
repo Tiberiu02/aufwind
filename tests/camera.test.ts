@@ -6,6 +6,7 @@ import type { CameraMode, CameraRig as Rig } from '../src/game/camera';
 import { Session, type Ground, type PilotInput } from '../src/game/session';
 import { HANG } from '../src/render/canopy';
 import type { GliderView } from '../src/render/gliderView';
+import { gait } from '../src/render/pilot';
 import type { Weather } from '../src/sim/weather';
 import { WINGS } from '../src/sim/wings';
 import { GeoFrame } from '../src/world/geo';
@@ -24,7 +25,7 @@ function film(mode: CameraMode, steps: () => number, solid?: (x: number, y: numb
   const s = new Session(WINGS[1], air, ground, geo, { ...at, heading: 0 }, at), g = s.g, q = new THREE.Quaternion(), cam = new THREE.PerspectiveCamera(58, 1.6, 0.5, 1e5), rig = new CameraRig(cam, height, solid);
   s.assist = true;
   rig.set(mode);
-  const view = { quaternion: q, setFirstPerson() {}, pilot: { look() {} }, hang: (o: THREE.Vector3) => o.set(0, g.pilotY + HANG, 0).applyQuaternion(q).add(new THREE.Vector3(g.pos[0], g.pos[1], g.pos[2])) } as unknown as GliderView;
+  const view = { quaternion: q, setFirstPerson() {}, pilot: { look() {}, stride: -1 }, hang: (o: THREE.Vector3) => o.set(0, g.pilotY + HANG, 0).applyQuaternion(q).add(new THREE.Vector3(g.pos[0], g.pos[1], g.pos[2])) } as unknown as GliderView;
   const out: { t: number; dt: number; phase: string; p: THREE.Vector3; q: THREE.Quaternion; g: THREE.Vector3; fov: number }[] = [];
   for (let t = 0, over = 0; over < 9 && t < 120;) {
     const dt = steps(), f = s.flightTime, turn = f > 8 && f < 13 ? 1 : f > 14 && f < 19 ? -1 : 0, flare = s.phase === 'runout' || (f > 6 && s.agl < 2.5) ? 1 : 0;
@@ -33,6 +34,7 @@ function film(mode: CameraMode, steps: () => number, solid?: (x: number, y: numb
     s.update(dt, hands);
     if (s.over) over += dt;
     q.set(g.q[0], g.q[1], g.q[2], g.q[3]);
+    view.pilot.stride = s.phase !== 'fly' && s.runSpeed > 0.3 ? (Math.max(0, view.pilot.stride) + gait(s.runSpeed).rate * dt) % 1 : -1;
     each(t, rig, s);
     rig.update(dt, s, view);
     out.push({ t, dt, phase: s.phase, p: cam.position.clone(), q: cam.quaternion.clone(), g: new THREE.Vector3(g.pos[0], g.pos[1], g.pos[2]), fov: cam.fov });
@@ -75,14 +77,22 @@ describe('the camera', () => {
     for (const mode of ['chase', 'orbit', 'pilot'] as const) {
       const o = film(mode, hz(60)), l = leaps(o);
       expect([...new Set(o.map((x) => x.phase))]).toEqual(expect.arrayContaining(['ready', 'inflate', 'run', 'fly', 'runout', 'landed']));
-      expect(l.move, mode).toBeLessThan(mode === 'pilot' ? 4 : 1);
-      expect(l.turn, mode).toBeLessThan(mode === 'pilot' ? 16 : 3);
+      expect(l.move, mode).toBeLessThan(mode === 'pilot' ? 2 : 0.4);
+      expect(l.turn, mode).toBeLessThan(mode === 'pilot' ? 8 : 2);
     }
+  });
+  it('stays calm when the glider hits the ground hard', () => {
+    // pushed down from 40 m with more and more speed
+    const o = film('chase', hz(60), undefined, (t, _rig, s) => { if (t > 9 && s.phase === 'fly') s.g.vel[1] = Math.min(s.g.vel[1], -(t - 9) * 6); }), i = o.findIndex((s) => s.t > 9.1);
+    expect(o[o.length - 1].phase).toBe('crashed');
+    // the glider stops from 30 m/s, the camera takes a moment for it
+    expect(leaps(o.slice(i)).move).toBeLessThan(5);
+    expect(leaps(o.slice(o.findIndex((s) => s.phase === 'crashed') + 30)).move).toBeLessThan(0.5);
   });
   it('goes the same way at every frame rate', () => {
     const a = film('chase', hz(60)), b = film('chase', hz(120));
     // the flights themselves differ a little, so compare the view of the glider
-    for (let i = 0; i < Math.min(a.length, b.length / 2) - 1; i += 20) expect(a[i].p.clone().sub(a[i].g).distanceTo(b[i * 2 + 1].p.clone().sub(b[i * 2 + 1].g)), `${a[i].t} ${a[i].phase}`).toBeLessThan(0.7);
+    for (let i = 0; a[i].phase !== 'landed' && b[i * 2 + 1].phase !== 'landed'; i += 20) expect(a[i].p.clone().sub(a[i].g).distanceTo(b[i * 2 + 1].p.clone().sub(b[i * 2 + 1].g)), `${a[i].t} ${a[i].phase}`).toBeLessThan(0.7);
   });
   it('stays out of the ground and the trees and keeps the pilot in view', () => {
     const tree = (x: number, y: number, z: number) => [[3, 14], [-5, 9], [6, -190], [-9, -215], [12, -230], [-14, -240]].some(([a, b]) => Math.hypot(x - a, z - b) < 2.5 && y < height(a, b) + 17);

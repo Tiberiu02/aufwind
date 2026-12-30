@@ -52,8 +52,19 @@ export const cut = (a: Sdf, b: Sdf, k = 0.01): Sdf => (x, y, z) => {
 };
 export const shell = (a: Sdf, t: number): Sdf => (x, y, z) => Math.abs(a(x, y, z)) - t;
 
+let grain = 1;
+/** Everything modelled in `make` gets cells that are k times larger: for a look from further away, and k^3 times faster to make. */
+export function coarsely<T>(k: number, make: () => T): T {
+  grain = k;
+  try { return make(); } finally { grain = 1; }
+}
+
+/** Segments of a round thing at this grain. */
+export const facets = (n: number) => Math.max(4, Math.round(n / grain));
+
 /** Turn a distance function into an indexed mesh with smooth normals and vertex colours. */
 export function mesh(f: Sdf, min: V3, max: V3, res: number, paint: Paint): THREE.BufferGeometry {
+  if (grain > 1) { res *= grain; min = min.map((v) => v - res) as V3; max = max.map((v) => v + res) as V3; }
   const nx = Math.ceil((max[0] - min[0]) / res) + 1, ny = Math.ceil((max[1] - min[1]) / res) + 1, nz = Math.ceil((max[2] - min[2]) / res) + 1;
   const v = new Float32Array(nx * ny * nz);
   const at = (i: number, j: number, k: number) => (k * ny + j) * nx + i;

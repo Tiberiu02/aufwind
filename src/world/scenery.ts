@@ -46,6 +46,8 @@ interface Tile {
   from: Uint32Array | null;
   whole: Uint32Array | null;
   gone: Uint8Array | null;
+  /** Rectangle around every house: x and z from and to, m from the corner. */
+  rects: Float32Array | null;
 }
 
 interface Solid {
@@ -149,7 +151,8 @@ export class Scenery {
     this.time += dt;
     this.eye.copy(cam);
     if (!this.url) return;
-    if (this.frame % 60 === 1 || !this.labelTiles.size) this.loadLabels(focus.x, focus.z);
+    // names come last: half a megabyte that nothing waits for
+    if ((this.frame % 60 === 1 || !this.labelTiles.size) && !(hidden && this.todo)) this.loadLabels(focus.x, focus.z);
     const size = this.geo.tileSize(Z);
     if (this.frame % (hidden ? 3 : 12) === 1 || this.due) {
       this.due = false;
@@ -173,7 +176,7 @@ export class Scenery {
       for (const [k, t] of this.tiles) if (t.state !== 'loading' && this.frame - t.used > 900) { this.dropTile(t); this.tiles.delete(k); }
       for (const t of this.tiles.values()) if (t.state === 'ready' && t.data) this.refreshHouses(t, cam);
     }
-    this.real?.update(dt, cam);
+    this.real?.update(dt, cam, hidden);
     this.moveCabins(cam);
   }
 
@@ -186,7 +189,7 @@ export class Scenery {
 
   private loadTile(x: number, y: number) {
     const o = this.geo.tileOrigin(Z, x, y), key = `${x}/${y}`;
-    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size: this.geo.tileSize(Z), data: null, houses: null, caster: null, raising: false, ground: null, raised: 0, look: 0, used: this.frame, from: null, whole: null, gone: null };
+    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size: this.geo.tileSize(Z), data: null, houses: null, caster: null, raising: false, ground: null, raised: 0, look: 0, used: this.frame, from: null, whole: null, gone: null, rects: null };
     this.tiles.set(key, t);
     void this.ask(Z, x, y, false).then((r) => {
       t.state = r.ok ? 'ready' : 'failed';
@@ -198,7 +201,12 @@ export class Scenery {
       this.roads?.add(key, r.roads);
       this.falls?.add(key, x, y, t.ox, t.oz, t.size, r.streams);
       if (this.real) {
-        const n = r.outlineAt.length - 1, mid = new Float32Array(n * 2);
+        const n = r.outlineAt.length - 1, mid = new Float32Array(n * 2), rects = (t.rects = new Float32Array(n * 4));
+        for (let i = 0; i < n; i++) {
+          let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+          for (let k = r.outlineAt[i]; k < r.outlineAt[i + 1]; k++) { const x = r.outline[k * 2], z = r.outline[k * 2 + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+          rects.set([x0, z0, x1, z1], i * 4);
+        }
         for (let i = 0; i < n; i++) { mid[i * 2] = t.ox + r.outline[r.outlineAt[i] * 2]; mid[i * 2 + 1] = t.oz + r.outline[r.outlineAt[i] * 2 + 1]; }
         this.real.expect(mid);
       }
@@ -278,9 +286,9 @@ export class Scenery {
   private houseAt(x: number, z: number): Known | null {
     for (const t of this.tiles.values()) {
       if (!t.data || x < t.ox - 40 || z < t.oz - 40 || x > t.ox + t.size + 40 || z > t.oz + t.size + 40) continue;
-      const { outline: o, outlineAt: at, look } = t.data, px = x - t.ox, pz = z - t.oz;
+      const { outline: o, outlineAt: at, look } = t.data, px = x - t.ox, pz = z - t.oz, b = t.rects!;
       for (let i = 0; i + 1 < at.length; i++) {
-        if (Math.abs(o[at[i] * 2] - px) > 150 || Math.abs(o[at[i] * 2 + 1] - pz) > 150) continue;
+        if (px < b[i * 4] || pz < b[i * 4 + 1] || px > b[i * 4 + 2] || pz > b[i * 4 + 3]) continue;
         let inside = false;
         for (let k = at[i], j = at[i + 1] - 1; k < at[i + 1]; j = k++) if (o[k * 2 + 1] > pz !== o[j * 2 + 1] > pz && px < ((o[j * 2] - o[k * 2]) * (pz - o[k * 2 + 1])) / (o[j * 2 + 1] - o[k * 2 + 1]) + o[k * 2]) inside = !inside;
         if (inside) return { seed: look[i * 3], colour: look[i * 3 + 1] };
@@ -566,6 +574,20 @@ export class Scenery {
         if (Math.max(ax, bx) < -8 || Math.max(az, bz) < -8 || Math.min(ax, bx) > size + 8 || Math.min(az, bz) > size + 8) continue;
         out.push(ax, az, bx, bz, w);
       }
+    }
+    return new Float32Array(out);
+  }
+
+  /** Outlines of the houses of a level 14 tile that touch a square: number of corners, then x, z of each, in metres from its corner. */
+  housesIn(x: number, y: number, ox: number, oz: number, size: number): Float32Array {
+    const t = this.tiles.get(`${x}/${y}`), out: number[] = [];
+    if (!t?.data) return new Float32Array(0);
+    const { outline: o, outlineAt: at } = t.data, dx = t.ox - ox, dz = t.oz - oz;
+    for (let i = 0; i + 1 < at.length; i++) {
+      const px = o[at[i] * 2] + dx, pz = o[at[i] * 2 + 1] + dz;
+      if (px < -60 || pz < -60 || px > size + 60 || pz > size + 60) continue;
+      out.push(at[i + 1] - at[i]);
+      for (let k = at[i]; k < at[i + 1]; k++) out.push(o[k * 2] + dx, o[k * 2 + 1] + dz);
     }
     return new Float32Array(out);
   }

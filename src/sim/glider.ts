@@ -67,6 +67,11 @@ export const TUNE = {
   foldDrag: 0.3,
   /** With one side folded the open half carries everything: the pilot drops to the folded side and the wing banks towards it. Lever, m. */
   foldRoll: 0.8,
+  /**
+   * A soft wing that flies into rising air is held back for a moment and falls behind the pilot, and
+   * it shoots ahead where the lift ends. Drag per radian by which a fresh gust turns the airflow.
+   */
+  gust: 0.25,
   /** Braking of fast pitching, as when the canopy shoots forward: cloth deforms, lines go slack. */
   pitchDamp2: 0.15,
   /** How much earlier the flow lets go at full brake, rad. */
@@ -97,6 +102,8 @@ export class Glider {
   /** Actual control positions, lagging behind the hands. */
   brakeL = 0;
   brakeR = 0;
+  /** Speed of both arms and of the legs on the bar. */
+  private readonly limbs = [0, 0, 0];
   shift = 0;
   bar = 0;
   ears = 0;
@@ -113,6 +120,8 @@ export class Glider {
   forgiving = false;
   /** Builds up, for each half, when its brake is released in a stall: the wing pitches forward and flies again. */
   private readonly surge = [0, 0];
+  /** Rising air the wing has got used to, m/s. */
+  private calm = NaN;
   /** 0..1, how much of the canopy is up and flying. Used while launching and landing. */
   power = 1;
 
@@ -265,9 +274,12 @@ export class Glider {
     const load = Math.max(0, this.gLoad - 1);
     const spec = this.spec;
     let aMid = 0, foldL = 0, foldR = 0;
-    let heave = 0;
+    let heave = 0, gust = 0;
     if (dt > 0) {
       const wm = STRIPS * 1.5 | 0, q = this.q; // wind at mid span
+      const up = this.windS[wm + 1];
+      this.calm = this.calm === this.calm ? damp(this.calm, up, 1.1, dt) : up;
+      gust = TUNE.gust * clamp((up - this.calm) / Math.max(6, this.airspeed), -0.1, 0.12);
       const rx = this.vel[0] - this.windS[wm], ry = this.vel[1] - this.windS[wm + 1], rz = this.vel[2] - this.windS[wm + 2];
       const upY = clamp(1 - 2 * (q[0] * q[0] + q[2] * q[2]), 0.45, 1);
       const dev = Math.atan2(-ry, Math.hypot(rx, rz) + 0.5) - Math.atan(this.steadySlope() / upY);
@@ -309,7 +321,7 @@ export class Glider {
       this.section(al, brake, this.att[i], this.infl[i], this.bar, cc, this.ears > 0.01 && this.ear(i));
       const qS = 0.5 * rho * v2 * this.sA[i] * this.power;
       if (side < 0) foldL += (1 - this.infl[i]) * this.sA[i]; else foldR += (1 - this.infl[i]) * this.sA[i];
-      const L = cc[0] * qS, D = (cc[1] + load * TUNE.loadDrag) * qS;
+      const L = cc[0] * qS, D = (cc[1] + load * TUNE.loadDrag + gust) * qS;
       const ca = Math.cos(flow), sa = Math.sin(flow);
       const fc = L * sa - D * ca; // along the chord, forward
       const fn = L * ca + D * sa; // along the normal
@@ -408,12 +420,18 @@ export class Glider {
   updateControls(input: GliderInput, dt: number) {
     // Brakes pull harder the faster the wing flies; in a spiral no arm holds them deep.
     const q = 0.5 * RHO_REF * this.airspeed * this.airspeed, lim = Math.min(this.forgiving ? 0.86 : 1, 1.15 * Math.pow(100 / Math.max(20, q), 0.8));
-    this.brakeL = approach(this.brakeL, clamp01(input.brakeL) * lim, 3.4 * dt);
-    this.brakeR = approach(this.brakeR, clamp01(input.brakeR) * lim, 3.4 * dt);
+    this.brakeL = this.reach(0, this.brakeL, clamp01(input.brakeL) * lim, 3.8, dt);
+    this.brakeR = this.reach(1, this.brakeR, clamp01(input.brakeR) * lim, 3.8, dt);
     this.shift = damp(this.shift, clamp(input.shift, -1, 1), 3.2, dt);
-    this.bar = approach(this.bar, clamp01(input.bar), 0.9 * dt);
+    this.bar = this.reach(2, this.bar, clamp01(input.bar), 1.1, dt);
     const ears = input.ears ?? 0;
     this.ears = approach(this.ears, ears, (ears > this.ears ? 1.6 : 0.8) * dt);
+  }
+
+  /** Arms and legs speed up, move, and slow down before they get there. */
+  private reach(k: number, from: number, to: number, top: number, dt: number) {
+    const want = clamp((to - from) * top * 4.2, -top, top), v = (this.limbs[k] = approach(this.limbs[k], want, top * 12 * dt));
+    return clamp01(from + v * dt);
   }
 
   /** Advance the free-flying glider by dt seconds (use small steps, ~1/240 s). */
@@ -509,6 +527,8 @@ export class Glider {
     this.infl.fill(1);
     this.att.fill(1);
     this.ears = this.brakeL = this.brakeR = this.shift = this.bar = this.surge[0] = this.surge[1] = 0;
+    this.calm = NaN;
+    this.limbs.fill(0);
     this.windS.fill(0);
     this.windP.fill(0);
   }
