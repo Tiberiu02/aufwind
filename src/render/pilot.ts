@@ -144,7 +144,7 @@ export interface Footing {
 /** How one runs at a speed: strides a second, and the share of a stride that a foot is on the ground. */
 export function gait(speed: number) {
   const rate = 0.75 + (0.9 * speed) / (speed + 2.2);
-  return { rate, down: Math.min(0.62, (0.8 * rate) / Math.max(speed, 0.01)) };
+  return { rate, down: Math.min(0.62, (0.9 * rate) / Math.max(speed, 0.01)) };
 }
 
 /** A foot stays where it came down until its next step; everything in world coordinates. */
@@ -416,7 +416,7 @@ export class PilotView {
           if (F.step < 0) { F.from.copy(F.at); F.begun = step; }
           F.step = step;
           home.addScaledVector(f, (speed * (1 - F.step) * (1 - down)) / rate + reach / 2);
-          lift = 0.07 + 0.045 * Math.min(6, speed);
+          lift = 0.05 + 0.03 * Math.min(6, speed);
         }
       } else {
         // come to rest side by side, one foot after the other

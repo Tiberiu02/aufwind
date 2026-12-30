@@ -27,7 +27,7 @@ float inflAt(float s) {
 }
 float chordAt(float s) { return uGeo.w * sqrt(max(0.004, 1.0 - pow(0.955 * abs(s), 2.5))); }
 
-vec3 canopy(float s, float c, float side, float bulge) {
+vec3 canopy(float s, float c, float side) {
   float phi = s * uGeo.z, full = pow(uCtl.w, 1.0 + 1.6 * s * s), infl = inflAt(s) * full; // it fills from the middle
   vec3 n0 = vec3(sin(phi), cos(phi), 0.0);
   float ch = chordAt(s);
@@ -40,7 +40,7 @@ vec3 canopy(float s, float c, float side, float bulge) {
   float te = smoothstep(0.55, 1.0, c);
   f.y -= b * w * te * te * 0.27;
   f.x -= b * w * te * te * 0.06;
-  f.y = f.y * mix(0.3, 1.0, infl) + side * bulge * infl;
+  f.y *= mix(0.3, 1.0, infl);
   // cloth is never quite still
   f.y += (0.004 + 0.012 * uLife.y) * te * sin(uLife.x * 9.0 + s * 21.0 + c * 6.0);
   float ci = cos(uCtl.z), si = sin(uCtl.z);
@@ -100,13 +100,12 @@ float past(vec3 p) {
 void main() {
   float s = position.x, c = position.y, side = position.z;
   float cell = (s * 0.5 + 0.5) * uCells;
-  float bul = 0.012 * sin(PI * fract(cell)) * smoothstep(0.0, 0.05, c) * (1.0 - smoothstep(0.55, 1.0, c));
-  vec3 p = canopy(s, c, side, bul);
+  float bulge = 0.012 * sin(PI * fract(cell)) * smoothstep(0.0, 0.05, c) * (1.0 - smoothstep(0.55, 1.0, c));
   float e = 0.006;
   float s1 = s > 0.0 ? s - e : s + e, c1 = c > 0.5 ? c - e : c + e;
-  vec3 ds = (canopy(s1, c, side, 0.0) - canopy(s, c, side, 0.0)) * (s > 0.0 ? -1.0 : 1.0);
-  vec3 dc = (canopy(s, c1, side, 0.0) - canopy(s, c, side, 0.0)) * (c > 0.5 ? -1.0 : 1.0);
+  vec3 p = canopy(s, c, side), ds = (canopy(s1, c, side) - p) * (s > 0.0 ? -1.0 : 1.0), dc = (canopy(s, c1, side) - p) * (c > 0.5 ? -1.0 : 1.0);
   vec3 n = normalize(cross(dc, ds)) * side;
+  p += n * bulge * chordAt(s) * uCtl.w;
   mat3 m = mat3(modelMatrix);
   vN = m * n;
   vT = m * normalize(ds);
@@ -252,7 +251,7 @@ out vec3 vExt;
 out vec3 vIns;
 vec3 end(vec4 k) {
   int row = int(k.w + 0.5), sd = k.x < 0.0 ? 0 : 1;
-  vec3 p = mix(uRiser[sd * 4 + row], canopy(k.x, k.y, -1.0, 0.0), k.z);
+  vec3 p = mix(uRiser[sd * 4 + row], canopy(k.x, k.y, -1.0), k.z);
   p.z += uLie * uLie * 1.3 * k.z * (1.0 - k.z); // they hang through while nothing pulls at them
   return (modelViewMatrix * vec4(p, 1.0)).xyz * mat3(viewMatrix);
 }
@@ -283,7 +282,7 @@ void main() {
 /** Depth-only version for the shadow on the ground. */
 const SHADOW_VERT = SHAPE + /* glsl */ `
 in vec3 position;
-void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(canopy(position.x, position.y, position.z, 0.0), 1.0); }
+void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(canopy(position.x, position.y, position.z), 1.0); }
 `;
 const SHADOW_FRAG = /* glsl */ `
 out vec4 fragColor;

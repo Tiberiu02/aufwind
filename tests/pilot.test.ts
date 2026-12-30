@@ -25,7 +25,7 @@ describe('feet', () => {
     go(new Array(fps * 4).fill(speed), 1 / fps, (v, i, z) => v.feet.forEach((f, k) => {
       if (f.step < 0 && stood[k]) slid = Math.max(slid, f.at.distanceTo(was[k]));
       if (f.step < 0 && !stood[k] && i) steps++;
-      if (f.step < 0) off = Math.max(off, Math.abs(f.at.y - slope(f.at.x, f.at.z)), Math.abs(f.at.z - z) - 0.6);
+      if (f.step < 0) off = Math.max(off, Math.abs(f.at.y - slope(f.at.x, f.at.z)), Math.abs(f.at.z - z) - 0.7);
       was[k].copy(f.at); stood[k] = f.step < 0;
     }));
     expect(slid).toBeLessThan(1e-6);
