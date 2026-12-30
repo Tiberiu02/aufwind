@@ -8,7 +8,7 @@ const terrain = { heightAt: () => 0, resolutionAt: () => 1, colorAt: () => false
 
 /** A small village: two streets that cross, and lanes that end in a field. */
 function village(): RoadSet {
-  const lines: [number, number[]][] = [[2, [-600, 0, 0, 0]], [2, [0, 0, 600, 0]], [2, [0, 0, 0, 300, 60, 420]], [2, [0, 0, 0, -350]], [4, [300.9, 0.8, 300, 160]]];
+  const lines: [number, number[]][] = [[2, [-600, 0, 0, 0]], [2, [0, 0, 600, 0]], [2, [0, 0, 0, 300, 60, 420]], [2, [0, 0, 0, -350]], [2, [300.9, 0.8, 300, 160]]];
   const info: number[] = [], at = [0], pts: number[] = [];
   // the lane at x = 300 starts at a point of the street
   lines[1][1] = [0, 0, 300, 0, 600, 0];
