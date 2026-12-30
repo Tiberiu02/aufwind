@@ -95,7 +95,7 @@ export class Mirror {
   }
 }
 
-/** Needs `world`, `gDx`, `gDy` from the ground shader, and MIRROR: steps to look for mountains. */
+/** Needs `world`, `gDx`, `gDy`, `gFoot` from the ground shader, and MIRROR: steps to look for mountains. */
 export const WATER_GLSL = /* glsl */ `
 uniform sampler2D uWaves;
 uniform vec4 uWind;
@@ -105,6 +105,7 @@ uniform vec4 uReliefRect;
 
 /** Adds one size of waves: slope x, slope z, and the variance that is too fine to be drawn. */
 void waves(vec2 p, float size, float speed, float share, float turn, inout vec3 s, inout float crest) {
+  if (gFoot > log2(size) - 0.7) { s.z += share; return; } // far away only the glitter is left of them
   float c = cos(turn), q = sin(turn);
   vec2 a = vec2(uWind.x * c - uWind.y * q, uWind.x * q + uWind.y * c), b = vec2(-a.y, a.x);
   vec2 uv = vec2(dot(p, a) - speed * uTime, dot(p, b)) / size;
@@ -127,12 +128,12 @@ vec3 mirrored(vec3 p, vec3 r, float spread) {
     float up_ = uWind.w - p.y, white = 0.0;
     vec2 to = p.xz - uSunDir.xz / uSunDir.y * (uWind.w - uCloudAlt.x) - uCloudRect.xy;
     // waves draw a cloud out into a long soft glimmer
-    for (int i = -1; i <= 1; i++) {
-      float e = max(el + float(i) * spread, 0.04);
+    for (int i = 0; i < 2; i++) {
+      float e = max(el + (float(i) * 1.4 - 0.7) * spread, 0.04);
       vec2 uv = (to + d * up_ / e) * uCloudRect.z + 0.5, in_ = step(abs(uv - 0.5), vec2(0.5));
       white += textureLod(uCloudMap, uv, log2(1.0 + up_ / e * spread * 2.0 * uCloudRect.z * 128.0)).r * in_.x * in_.y * smoothstep(0.05, 0.2, e);
     }
-    sky = mix(sky, uSunLight * 0.52 + uAmbient, 0.28 * white);
+    sky = mix(sky, uSunLight * 0.52 + uAmbient, 0.42 * white);
   }
 #if MIRROR > 0
   if (uReliefRect.w > 0.5) {
