@@ -284,7 +284,7 @@ export class Session {
       e.brakeL = Math.max(inp.brakeL, this.liftOff); e.brakeR = Math.max(inp.brakeR, this.liftOff); e.shift = inp.shift; e.bar = inp.bar; e.ears = inp.ears;
       return e;
     }
-    if (m < 0.3 || this.agl > 8 || this.flightTime < 4) { this.flare = m; return inp; }
+    if (m < 0.3 || this.agl > 8 || this.flightTime < 4) { this.flare = Math.min(m, g.brakeL, g.brakeR); return inp; }
     const v = g.vel, gs = Math.hypot(v[0], v[2]) + 0.01, k = 5 / gs, x = g.pos[0] + v[0] * k, z = g.pos[2] + v[2] * k;
     const rise = clamp((this.ground.heightAt(x, z) - this.ground.heightAt(g.pos[0], g.pos[2])) / 5, 0, 0.4) * gs; // uphill the ground comes up as well
     const hold = lerp(-0.5, 0.3, smoothstep(0.6, 0.8, (g.airspeed * 3.6) / g.spec.trimSpeed));

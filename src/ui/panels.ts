@@ -372,7 +372,7 @@ export class Menu {
         h('button', { class: 'plain', onclick: () => this.hooks.fly('race') }, 'Race'),
         this.hooks.group() ? null : h('button', { class: 'plain', onclick: () => this.hooks.friends() }, 'Fly with friends'),
         s.own ? h('button', { class: 'plain', onclick: (e: Event) => void share(`Fly with me from ${s.name}: ${location.origin}${location.pathname}?at=${s.launch.lat.toFixed(5)},${s.launch.lon.toFixed(5)}`, e.currentTarget as HTMLButtonElement) }, 'Send to a friend') : null,
-        s.own ? h('button', { class: 'plain', onclick: () => this.removeOwn(s) }, 'Remove') : null,
+        s.own ? h('button', { class: 'plain', onclick: () => this.removeOwn(s) }, 'Remove this launch') : null,
         this.status));
   }
 
@@ -403,7 +403,7 @@ export class Menu {
       const w = await fetchLive(s), t = u.altUnit === 'ft' ? `${Math.round(w.temperature * 1.8 + 32)} °F` : `${Math.round(w.temperature)} °C`;
       if (this.site !== s || this.day) return;
       this.cond = w.cond;
-      this.note = { site: s, cond: { ...w.cond }, text: `At ${s.launch.name.split(',')[0]} now: ${t}, wind ${compass(w.cond.windDir)} ${u.speed(w.wind / 3.6)} ${u.speedUnit}, ${Math.round(w.cloud)} % cloud.${w.wind > 40 ? ' Nobody would fly there; the game stops at a wind of ' + u.speed(40 / 3.6) + ` ${u.speedUnit}.` : ''}${w.dark ? ' It is night there, so you fly at the edge of the day.' : ''} Weather data by Open-Meteo.com.` };
+      this.note = { site: s, cond: { ...w.cond }, text: `At ${s.launch.name.split(',')[0]} now: ${t}, wind ${compass(w.cond.windDir)} ${u.speed(w.wind / 3.6)} ${u.speedUnit}, ${Math.round(w.cloud)}% cloud.${w.wind > 40 ? ' Nobody would fly there; the game stops at a wind of ' + u.speed(40 / 3.6) + ` ${u.speedUnit}.` : ''}${w.dark ? ' It is night there, so you fly at the edge of the day.' : ''} Weather data by Open-Meteo.com.` };
       this.changed();
     } catch {
       if (this.site !== s) return;
@@ -476,10 +476,14 @@ export function settingsPanel(parent: HTMLElement, store: Store, tiltSupported: 
   const s = store.settings;
   const save = (k: keyof Settings) => { store.save(); void apply(k); };
   const toggle = (k: 'vario' | 'labels' | 'lift' | 'tilt' | 'traffic' | 'counter', label: string, note: string) => {
-    const i = h('input', { type: 'checkbox', role: 'switch' });
+    const i = h('input', { type: 'checkbox', role: 'switch' }), line = h('small', { role: 'status' }, note);
     i.checked = s[k];
-    i.addEventListener('change', () => { s[k] = i.checked; save(k); });
-    return h('label', { class: 'row' }, h('span', {}, label, h('small', {}, note)), i);
+    i.addEventListener('change', () => {
+      const on = (s[k] = i.checked);
+      store.save();
+      void Promise.resolve(apply(k)).then(() => { i.checked = s[k]; line.textContent = on && !s[k] ? 'The browser did not allow it. Look for motion access in its settings for this page' : note; });
+    });
+    return h('label', { class: 'row' }, h('span', {}, label, line), i);
   };
   const select = <K extends 'quality' | 'units' | 'rate'>(k: K, label: string, opts: [Settings[K], string][]) => {
     const e = h('select', {}, ...opts.map(([v, t]) => h('option', { value: String(v) }, t)));

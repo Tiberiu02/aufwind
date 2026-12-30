@@ -303,6 +303,7 @@ export class World implements Ground {
     stage.glare.clear = (this.clouds ? this.clouds.sunThrough(eye) : 1) * (1 - deep);
     stage.glare.update(dt, stage.camera);
     if (!stage.covered || (this.missing < 3 && !stage.building)) stage.volume?.render(this.clouds, stage.camera, { x: this.breeze[0], z: this.breeze[2] }, dt, stage.renderer.domElement.width, stage.pixels, stage.pace.target < 11);
+    else if (stage.volume) stage.volume.mesh.visible = false; // its last picture was made for another view
     if (this.terrain.rootsReady) { this.props.update(dt, stage.camera.position); this.crowd.update(dt, stage.camera.position, this.showTraffic, player ?? eye); }
     if (this.terrain.rootsReady && this.weather.ready) {
       this.weather.windAt(eye.x, eye.y, eye.z, this.breeze, false);

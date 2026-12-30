@@ -354,7 +354,7 @@ export class PilotView {
     }
 
     // ---- legs
-    if (on) this.walk(p, speed, dt, on);
+    if (on && (dt > 0 || this.fresh)) this.walk(p, speed, dt, on);
     const hip = new V(), foot = new V(), sole = new THREE.Quaternion(), away = on && new THREE.Matrix4().copy(on.place).invert();
     let drop = -0.06;
     for (let i = 0; i < 2; i++) {

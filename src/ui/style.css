@@ -307,7 +307,7 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
 
 /* ---------------------------------------------------------------- smaller screens */
 
-@media (max-width: 1320px) {
+@media (max-width: 1400px) {
   .minimap { bottom: calc(118px + var(--safe-b)); }
 }
 @media (max-width: 1160px) {
@@ -328,6 +328,8 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
   .f.vario b { font-size: 25px; }
   .f span { font-size: 11.5px; }
   .f.wind, .f.nav { padding-left: 36px; min-width: 96px; }
+  .f.alt b { min-width: 52px; }
+  .f.nav span { min-width: 87px; }
   .arrow { left: 7px; transform-origin: center; scale: .82; }
   .vbar { width: 15px; }
   .lcd { bottom: auto; top: calc(10px + var(--safe-t)); }

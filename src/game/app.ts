@@ -902,7 +902,7 @@ export class App {
       if (s && this.auto && this.curtain.up && this.menuTime > 1.5) { /* wait */ }
       else if (s && this.auto) {
         s.update(dt, this.auto.update(dt));
-        if (s.over || s.phase !== 'fly' || s.agl < 25) { this.cover(); this.demo(); } // the next flight fades in over the last picture of this one
+        if (s.over || s.phase !== 'fly' || s.agl < 25) { this.cover(); this.demo(); s = this.session!; } // the next flight fades in over the last picture of this one
         this.menuTime += dt;
         this.rig.yaw = wrapPi(this.menuYaw - this.menuTime * 0.035);
         this.rig.pitch = 0.05 + 0.04 * Math.sin(this.menuTime * 0.11);
@@ -913,10 +913,11 @@ export class App {
       s.settle();
       this.friends?.seat(s);
       this.view?.pilot.refine(); // while nobody waits for a picture
-      if (world.ready) { this.ready(); s.update(dt, this.idle); this.hud.update(dt, s, world); }
-      const res = world.terrain.resolutionAt(world.launch.x, world.launch.z), wait = performance.now() - this.loadingSince, done = this.look();
+      // the pilot settles in double time: nobody sees it, and whoever starts again is waiting for it
+      if (world.ready) { for (let k = 0; k < 2; k++) { this.ready(); s.update(dt, this.idle); } this.hud.update(dt, s, world); }
+      const res = world.terrain.resolutionAt(world.launch.x, world.launch.z), wait = performance.now() - this.loadingSince, done = this.look(), late = (performance.now() - this.curtain.since) / 1000 - this.readyAt; // seconds since the base has been there
       this.curtain.announce(world.site.name, world.ready ? 'Laying out the wing' : this.trouble ?? 'Loading the terrain', world.ready ? 0.25 + 0.75 * (1 - world.missing / this.most) : 0.2 * (1 - Math.exp(-wait / 4000)));
-      if (world.ready && (!this.rings || this.rings.ready || this.rings.failed) && ((done && res < 0.9 && this.laid > 40) || (wait > 7000 && res < 1.5) || (wait > 10000 && res < 4) || wait > 15000)) { this.begin(); }
+      if (world.ready && (!this.rings || this.rings.ready || this.rings.failed) && ((done && res < 0.9 && this.laid > 40) || (late > 10 && res < 1.5) || (late > 14 && res < 4) || late > 20)) this.begin();
     } else if (mode === 'flying' && s) {
       s.settle();
       steps = s.phase === 'fly' && s.agl > 60 && !this.friends?.company ? this.warp : 1;
@@ -948,7 +949,8 @@ export class App {
       const v = this.view, g = s.g;
       const still = mode === 'paused' || mode === 'photo';
       if (mode === 'replay' && this.replay) { this.replay.update(dt); this.retell(s, this.replay.t); this.smoke?.replay(this.replay.t, this.rec, s, world.weather); }
-      if (!still) v.update(this.time, dt, s, this.overGround);
+      const tape = mode === 'replay' ? this.replay : null;
+      if (!still) v.update(tape ? tape.t : this.time, dt * (tape ? tape.pace : steps), s, this.overGround); // in slow motion cloth and legs are slow too
       const film = mode === 'replay' && this.replay?.view === 'film' ? this.replay : null;
       if (this.photo) this.photo.apply(dt); else if (film) film.film.update(dt, film.t, film.pace, s, stage.camera); else this.rig.update(still ? 0 : dt, s, v, mode === 'flying' ? steps : mode === 'replay' && this.replay ? this.replay.pace : 1);
       if (!this.photo) this.shiftView(dt);
@@ -996,7 +998,7 @@ export class App {
 
   /** What the player should know when the map servers stay silent. */
   private get trouble() {
-    return this.waiting > 9 && this.world.terrain.failures > 3 ? 'The map servers do not answer. Check the connection and reload the page.' : null;
+    return this.waiting > 9 && this.world.terrain.failures > 3 ? 'The map servers do not answer. Check the connection' : null;
   }
 
   /** Numbers for tests and bug reports. */
