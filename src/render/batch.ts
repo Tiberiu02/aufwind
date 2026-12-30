@@ -45,12 +45,14 @@ export class Batch {
       const p = (renderer.properties.get(m) as { currentProgram?: { program: WebGLProgram } }).currentProgram?.program;
       if (!p) return;
       this.program = p;
-      const vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING) as WebGLVertexArrayObject | null, unit = gl.getParameter(gl.ACTIVE_TEXTURE) as number;
+      const vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING) as WebGLVertexArrayObject | null; // the browser knows this one itself
       this.saved.length = 0;
       draw(this, camera);
       // leave everything as three.js believes it to be
       for (const [u, t] of this.saved) { gl.activeTexture(u); gl.bindTexture(gl.TEXTURE_2D, t); }
-      gl.activeTexture(unit);
+      // asking which unit was active would make Safari wait for the graphics card, so both are told
+      renderer.state.activeTexture(gl.TEXTURE0);
+      gl.activeTexture(gl.TEXTURE0);
       gl.bindVertexArray(vao);
     };
   }

@@ -75,6 +75,8 @@ export class Stage {
   /** Size on the page. On phones that is the whole screen, the part under the browser's bar too. */
   width = 1;
   height = 1;
+  /** The part of the window that can be seen. Kept, because asking the page makes it lay itself out again. */
+  readonly seen = { width: innerWidth, height: innerHeight };
   /** Something lies over the picture while the country is being built: loading comes before smooth motion. */
   covered = true;
   private stretched = true;
@@ -96,7 +98,7 @@ export class Stage {
     this.makeVolume();
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.onContextLost(); });
     new ResizeObserver(() => this.fit()).observe(canvas);
-    addEventListener('resize', () => this.fit()); // the pixel ratio may change without the size
+    addEventListener('resize', () => { this.seen.width = innerWidth; this.seen.height = innerHeight; this.fit(); }); // the pixel ratio may change without the size
     this.apply();
   }
 

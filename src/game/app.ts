@@ -856,19 +856,19 @@ export class App {
     // what nobody sees is drawn only now and then, to get everything onto the graphics card
     if (!this.curtain.up || this.calm > 6 || this.hidden++ % 3 === 0) stage.render(this.time);
     const p = s?.g.pos;
-    const edge = mode !== 'menu' ? { left: 0, right: 0 } : innerWidth < 760 ? { left: innerWidth, right: 0 } : this.menu.covered();
+    const edge = mode !== 'menu' ? { left: 0, right: 0 } : stage.seen.width < 760 ? { left: stage.seen.width, right: 0 } : this.menu.covered();
     this.labels.update(dt, stage.camera, stage.width, stage.height, p && this.rig.mode !== 'pilot' ? s!.phase === 'fly' ? { x: p[0], y: p[1] + 2.6, z: p[2], r: 5.4 } : { x: p[0], y: p[1], z: p[2], r: 1.6 } : undefined, edge.left, edge.right, mode === 'menu' ? [] : this.hud.covers());
   }
 
   /** Height of the browser's own bars that lie over the lower end of the picture, on phones. */
   private get bar() {
-    return Math.max(0, this.stage.height - innerHeight);
+    return Math.max(0, this.stage.height - this.stage.seen.height);
   }
 
   /** Centre the picture on what can be seen of it: the part the menu leaves free, above the browser's bar. */
   private shiftView(dt: number) {
-    const { width: W, height: H, camera: cam } = this.stage, o = this.menuOffset, menu = this.mode === 'menu', c = menu ? this.menu.covered() : { left: 0, right: 0 };
-    const tx = (c.right - c.left) / 2, ty = (menu && innerWidth < 760 ? H * 0.16 : 0) + this.bar / 2, k = this.curtain.up ? 60 : 4;
+    const { width: W, height: H, camera: cam, seen } = this.stage, o = this.menuOffset, menu = this.mode === 'menu', c = menu && seen.width >= 760 ? this.menu.covered() : { left: 0, right: 0 };
+    const tx = (c.right - c.left) / 2, ty = (menu && seen.width < 760 ? H * 0.16 : 0) + this.bar / 2, k = this.curtain.up ? 60 : 4;
     o.x = damp(o.x, tx, k, dt);
     o.y = damp(o.y, ty, k, dt);
     if (menu && this.curtain.up) this.curtain.align(o.x, o.y);

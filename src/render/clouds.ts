@@ -219,7 +219,7 @@ export class Clouds {
       if (c.life < 0.05) continue;
       const g = 0.45 + 0.55 * c.life, t = (c.y + c.h * 0.6 * g - p.y) / s.y;
       if (t < 0) continue;
-      const d = Math.hypot(p.x + s.x * t - c.x, p.z + s.z * t - c.z) / (c.w * g);
+      const d = Math.sqrt((p.x + s.x * t - c.x) ** 2 + (p.z + s.z * t - c.z) ** 2) / (c.w * g);
       if (d < 1.1) left = Math.min(left, smoothstep(0.55, 1.1, d));
     }
     return left;
@@ -236,8 +236,9 @@ export class Clouds {
       const r = (c.w * (0.5 + 0.5 * c.life) * 1.05) / E * N;
       if (x < -r || z < -r || x > N + r || z > N + r) continue;
       const i0 = Math.max(0, Math.floor(x - r - 1)), i1 = Math.min(N - 1, Math.ceil(x + r + 1)), j0 = Math.max(0, Math.floor(z - r - 1)), j1 = Math.min(N - 1, Math.ceil(z + r + 1));
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-        const d = Math.hypot(i + 0.5 - x, j + 0.5 - z) / r, v = (1 - smoothstep(0.45, 1.1, d)) * c.life * 235, k = j * N + i;
+      const dark = c.life * 235;
+      for (let j = j0; j <= j1; j++) for (let i = i0, dz = (j + 0.5 - z) ** 2; i <= i1; i++) {
+        const v = (1 - smoothstep(0.45, 1.1, Math.sqrt((i + 0.5 - x) ** 2 + dz) / r)) * dark, k = j * N + i;
         if (v > m[k]) m[k] = v;
       }
     }
