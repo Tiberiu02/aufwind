@@ -67,6 +67,11 @@ export const TUNE = {
   foldDrag: 0.3,
   /** With one side folded the open half carries everything: the pilot drops to the folded side and the wing banks towards it. Lever, m. */
   foldRoll: 0.8,
+  /**
+   * A soft wing that flies into rising air is held back for a moment and falls behind the pilot, and
+   * it shoots ahead where the lift ends. Drag per radian by which a fresh gust turns the airflow.
+   */
+  gust: 0.25,
   /** Braking of fast pitching, as when the canopy shoots forward: cloth deforms, lines go slack. */
   pitchDamp2: 0.15,
   /** How much earlier the flow lets go at full brake, rad. */
@@ -115,6 +120,8 @@ export class Glider {
   forgiving = false;
   /** Builds up, for each half, when its brake is released in a stall: the wing pitches forward and flies again. */
   private readonly surge = [0, 0];
+  /** Rising air the wing has got used to, m/s. */
+  private calm = NaN;
   /** 0..1, how much of the canopy is up and flying. Used while launching and landing. */
   power = 1;
 
@@ -267,9 +274,12 @@ export class Glider {
     const load = Math.max(0, this.gLoad - 1);
     const spec = this.spec;
     let aMid = 0, foldL = 0, foldR = 0;
-    let heave = 0;
+    let heave = 0, gust = 0;
     if (dt > 0) {
       const wm = STRIPS * 1.5 | 0, q = this.q; // wind at mid span
+      const up = this.windS[wm + 1];
+      this.calm = this.calm === this.calm ? damp(this.calm, up, 1.1, dt) : up;
+      gust = TUNE.gust * clamp((up - this.calm) / Math.max(6, this.airspeed), -0.1, 0.12);
       const rx = this.vel[0] - this.windS[wm], ry = this.vel[1] - this.windS[wm + 1], rz = this.vel[2] - this.windS[wm + 2];
       const upY = clamp(1 - 2 * (q[0] * q[0] + q[2] * q[2]), 0.45, 1);
       const dev = Math.atan2(-ry, Math.hypot(rx, rz) + 0.5) - Math.atan(this.steadySlope() / upY);
@@ -311,7 +321,7 @@ export class Glider {
       this.section(al, brake, this.att[i], this.infl[i], this.bar, cc, this.ears > 0.01 && this.ear(i));
       const qS = 0.5 * rho * v2 * this.sA[i] * this.power;
       if (side < 0) foldL += (1 - this.infl[i]) * this.sA[i]; else foldR += (1 - this.infl[i]) * this.sA[i];
-      const L = cc[0] * qS, D = (cc[1] + load * TUNE.loadDrag) * qS;
+      const L = cc[0] * qS, D = (cc[1] + load * TUNE.loadDrag + gust) * qS;
       const ca = Math.cos(flow), sa = Math.sin(flow);
       const fc = L * sa - D * ca; // along the chord, forward
       const fn = L * ca + D * sa; // along the normal
@@ -517,6 +527,7 @@ export class Glider {
     this.infl.fill(1);
     this.att.fill(1);
     this.ears = this.brakeL = this.brakeR = this.shift = this.bar = this.surge[0] = this.surge[1] = 0;
+    this.calm = NaN;
     this.limbs.fill(0);
     this.windS.fill(0);
     this.windP.fill(0);

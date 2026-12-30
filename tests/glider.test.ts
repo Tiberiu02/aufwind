@@ -125,4 +125,24 @@ describe('behaviour in flight', () => {
     expect(kick).toBeLessThan(2.5); // and nor does the load, g per second
     expect(t).toBeLessThan(0.5);
   });
+
+  it('falls behind the pilot on flying into rising air and dives where it ends', () => {
+    const g = new Glider(wingById('kite'));
+    g.reset(0, 1000, 0, 0);
+    settle(g, input, 12);
+    const level = g.pitch, z0 = g.pos[2];
+    let back = 0, dive = 0, i = 0;
+    for (let d = 0; d < 260; d = z0 - g.pos[2], i++) {
+      const up = 2 * Math.min(1, Math.max(0, d / 15)) * Math.min(1, Math.max(0, (130 - d) / 15));
+      for (let k = 0; k < g.windS.length; k += 3) g.windS[k + 1] = up;
+      g.windP[1] = up;
+      g.step(1 / 240, RHO);
+      const p = (g.pitch - level) * DEG;
+      if (d < 45) back = Math.max(back, p); else if (d > 120) dive = Math.min(dive, p);
+    }
+    expect(back).toBeGreaterThan(2);
+    expect(back).toBeLessThan(10);
+    expect(dive).toBeLessThan(-4);
+    expect(dive).toBeGreaterThan(-15);
+  });
 });
