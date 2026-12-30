@@ -293,7 +293,7 @@ export class World implements Ground {
     }
     if (this.grass && this.terrain.rootsReady && this.weather.ready) {
       const c = stage.camera.position;
-      this.grass.update(dt, c, { x: this.breeze[0], z: this.breeze[2] });
+      this.grass.update(dt, c, { x: this.breeze[0], z: this.breeze[2] }, !stage.covered);
     }
     if (this.terrain.rootsReady) { this.roads.update(dt, eye); this.boats.update(dt, eye); }
     this.traffic.group.visible = this.showTraffic;
