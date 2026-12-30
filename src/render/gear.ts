@@ -9,17 +9,20 @@ import { box, ellipsoid, limb, lin, mesh, tint, union, type Sdf, type V3 } from 
 
 const V = THREE.Vector3;
 
-/** Merge parts and keep the extra attribute that tells the shader what is webbing (u, v in metres, 1 webbing or 2 padded strap). */
+/**
+ * Merge parts and keep the extra attribute that tells the shader what a surface is: webbing has u, v in metres and 1, padded
+ * straps 2; see `trim` for the others.
+ */
 export function join(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
   let nv = 0, ni = 0;
   for (const g of list) { nv += g.attributes.position.count; ni += g.index!.count; }
-  const p = new Float32Array(nv * 3), n = new Float32Array(nv * 3), c = new Uint8Array(nv * 4), d = new Float32Array(nv * 3), ix = new Uint32Array(ni);
+  const p = new Float32Array(nv * 3), n = new Float32Array(nv * 3), c = new Uint8Array(nv * 4), d = new Float32Array(nv * 4), ix = new Uint32Array(ni);
   let a = 0, b = 0;
   for (const g of list) {
     p.set(g.attributes.position.array as Float32Array, a * 3);
     n.set(g.attributes.normal.array as Float32Array, a * 3);
     c.set(g.attributes.color.array as Uint8Array, a * 4);
-    if (g.attributes.detail) d.set(g.attributes.detail.array as Float32Array, a * 3);
+    if (g.attributes.detail) d.set(g.attributes.detail.array as Float32Array, a * 4);
     const src = g.index!.array;
     for (let i = 0; i < src.length; i++) ix[b + i] = src[i] + a;
     a += g.attributes.position.count; b += src.length;
@@ -28,13 +31,28 @@ export function join(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
   o.setAttribute('position', new THREE.BufferAttribute(p, 3));
   o.setAttribute('normal', new THREE.BufferAttribute(n, 3));
   o.setAttribute('color', new THREE.BufferAttribute(c, 4, true));
-  o.setAttribute('detail', new THREE.BufferAttribute(d, 3));
+  o.setAttribute('detail', new THREE.BufferAttribute(d, 4));
   o.setIndex(new THREE.BufferAttribute(ix, 1));
   return o;
 }
 
+/**
+ * Panels in the accent colour with clean edges: painted into the vertices they would be torn along the triangles. `edge` is the
+ * distance to the border in metres, positive inside; or with `half` the distance to the middle of a stripe that is twice as wide.
+ * `zip`: distance to a zip. Kind 5, the pod, and 6, the seat, fold down when the pilot stands.
+ */
+export function trim(g: THREE.BufferGeometry, edge: Sdf, half?: Sdf, zip?: Sdf, kind = half ? 4 : 3): THREE.BufferGeometry {
+  const p = g.attributes.position.array, n = p.length / 3, d = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2];
+    d.set([edge(x, y, z), half ? half(x, y, z) : 0, kind, zip ? zip(x, y, z) : 1], i * 4);
+  }
+  g.setAttribute('detail', new THREE.BufferAttribute(d, 4));
+  return g;
+}
+
 /** Folds of cloth round a limb along y: deep where it bends, faint elsewhere. */
-const folds = (f: Sdf, amp: number, len: number, phase: number): Sdf => (x, y, z) => {
+export const folds = (f: Sdf, amp: number, len: number, phase: number): Sdf => (x, y, z) => {
   const a = Math.atan2(z, x), t = y / len, bend = 0.35 + 0.65 * (smoothstep(0.35, 0, t) + smoothstep(0.7, 1, t));
   const w = Math.sin(y * 88 + 1.9 * Math.sin(a + phase) + phase) * 0.6 + Math.sin(y * 141 - 2.6 * Math.sin(a * 2 + phase * 1.7)) * 0.4;
   return f(x, y, z) - amp * w * bend;
@@ -70,13 +88,13 @@ export function glove(left: boolean, accent: string): THREE.BufferGeometry {
   });
 }
 
-export function sleeve(jacket: string, accent: string, upper: boolean): THREE.BufferGeometry {
-  const j = lin(jacket), a = lin(accent), L = upper ? 0.27 : 0.205;
+export function sleeve(jacket: string, upper: boolean): THREE.BufferGeometry {
+  const j = lin(jacket), L = upper ? 0.27 : 0.205;
   const f = folds(limb([0, 0, 0], [0, L, 0], upper ? 0.066 : 0.056, upper ? 0.055 : 0.0415), 0.0042, L, upper ? 0.4 : 1.6);
-  return mesh(f, [-0.09, -0.085, -0.09], [0.09, L + 0.07, 0.09], 0.0105, (x, y, z) => {
-    const s = Math.atan2(z, x), k = Math.abs(Math.sin(s)) < 0.17 ? a : j, d = upper ? 1 : 1 - 0.3 * smoothstep(L - 0.012, L + 0.004, y);
-    return [k[0] * d, k[1] * d, k[2] * d, 0.05];
-  });
+  return trim(mesh(f, [-0.09, -0.085, -0.09], [0.09, L + 0.07, 0.09], 0.0105, (_x, y) => {
+    const d = upper ? 1 : 1 - 0.3 * smoothstep(L - 0.012, L + 0.004, y);
+    return [j[0] * d, j[1] * d, j[2] * d, 0.05];
+  }), (_x, _y, z) => z, () => 0.009);
 }
 
 /** A flat strap from a to b that shows its broad side towards `face`. */
@@ -90,7 +108,7 @@ export function strap(a: THREE.Vector3, b: THREE.Vector3, wide: number, thick: n
     const o = pos.length / 3;
     for (let i = 0; i <= n; i++) for (const u of [-1, 0, 1]) {
       const p = a.clone().addScaledVector(y, (i / n) * L).addScaledVector(x, u * wide * 0.5).addScaledVector(z, s * thick * (u ? 0.32 : 0.5)), q = z.clone().multiplyScalar(s).addScaledVector(x, u * 0.45).normalize();
-      pos.push(p.x, p.y, p.z); nor.push(q.x, q.y, q.z); det.push(u, (i / n) * L, kind);
+      pos.push(p.x, p.y, p.z); nor.push(q.x, q.y, q.z); det.push(u, (i / n) * L, kind, 0);
     }
     for (let i = 0; i < n; i++) for (let k = 0; k < 2; k++) {
       const q = o + i * 3 + k;
@@ -102,7 +120,7 @@ export function strap(a: THREE.Vector3, b: THREE.Vector3, wide: number, thick: n
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
   g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3));
   g.setAttribute('color', new THREE.BufferAttribute(col, 4, true));
-  g.setAttribute('detail', new THREE.BufferAttribute(new Float32Array(det), 3));
+  g.setAttribute('detail', new THREE.BufferAttribute(new Float32Array(det), 4));
   g.setIndex(idx);
   return g;
 }
@@ -172,11 +190,8 @@ export function handle(accent: string): THREE.BufferGeometry {
 /** Flight deck: padded cloth with piping, a zip, and the instrument with its buttons. */
 export function deck(accent: string): THREE.BufferGeometry {
   const cloth = lin('#30343a'), pipe = lin(accent), body = box([0, 0, 0], [0.172, 0.030, 0.118], 0.026), dome = ellipsoid([0, 0.004, 0.0], [0.165, 0.040, 0.125]);
-  const g = mesh(union(0.03, body, dome), [-0.2, -0.05, -0.15], [0.2, 0.07, 0.15], 0.0095, (x, y, z) => {
-    const e = Math.max(Math.abs(x) - 0.150, Math.abs(z) - 0.096), edge = y > 0.004 && Math.abs(e) < 0.0052, zip = Math.abs(z - 0.082) < 0.004 && Math.abs(x) < 0.13;
-    const c: V3 = edge ? pipe : zip ? [0.02, 0.02, 0.022] : cloth;
-    return [c[0], c[1], c[2], zip ? 0.3 : 0.05];
-  });
+  const g = trim(mesh(union(0.03, body, dome), [-0.2, -0.05, -0.15], [0.2, 0.07, 0.15], 0.0095, () => [cloth[0], cloth[1], cloth[2], 0.05]),
+    (x, _y, z) => Math.max(Math.abs(x) - 0.150, Math.abs(z) - 0.096), (_x, y) => 0.0032 * smoothstep(0, 0.008, y), (x, _y, z) => Math.max(Math.abs(z - 0.080), Math.abs(x) - 0.13));
   const shell = mesh(box([0, 0.054, -0.026], [0.083, 0.0125, 0.058], 0.011), [-0.1, 0.03, -0.1], [0.1, 0.08, 0.05], 0.0055, () => [0.022, 0.023, 0.026, 0.35]);
   const list = [g, shell];
   for (const [x, w] of [[-0.045, 0.012], [0, 0.015], [0.045, 0.012]]) list.push(mesh(box([x, 0.066, 0.0235], [w, 0.0035, 0.0035], 0.003), [x - 0.02, 0.058, 0.014], [x + 0.02, 0.074, 0.033], 0.0032, () => [pipe[0], pipe[1], pipe[2], 0.25]));

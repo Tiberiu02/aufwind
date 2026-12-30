@@ -306,30 +306,33 @@ export function makeDetailTexture(size = 256): THREE.DataTexture {
     h = Math.imul(h ^ (h >>> 13), 1103515245);
     return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
   };
-  const value = (x: number, y: number, p: number, s: number) => {
-    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
-    const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
-    const h = (a: number, b: number) => hash(((a % p) + p) % p, ((b % p) + p) % p, s);
-    return (h(xi, yi) * (1 - u) + h(xi + 1, yi) * u) * (1 - v) + (h(xi, yi + 1) * (1 - u) + h(xi + 1, yi + 1) * u) * v;
-  };
-  const fbm = (x: number, y: number, p: number, o: number, s: number, ridge = false) => {
-    let a = 0, w = 0.5, t = 0;
-    for (let i = 0; i < o; i++) {
-      let n = value(x * p, y * p, p, s + i);
-      if (ridge) n = 1 - Math.abs(n * 2 - 1);
-      a += n * w; t += w; w *= 0.55; p *= 2;
+  /** Noise in octaves over the whole picture, from lattices worked out once; `warp` shifts it to the side, point by point. */
+  const fbm = (p: number, octaves: number, s: number, ridge = false, warp?: Float64Array) => {
+    const out = new Float64Array(size * size);
+    let w = 0.5, t = 0;
+    for (let i = 0; i < octaves; i++, p *= 2) {
+      const l = new Float64Array(p * p);
+      for (let y = 0; y < p; y++) for (let x = 0; x < p; x++) l[y * p + x] = hash(x, y, s + i);
+      for (let y = 0, o = 0; y < size; y++) {
+        const q = (y / size) * p, yi = Math.floor(q), fy = q - yi, v = fy * fy * (3 - 2 * fy), a = yi * p, b = ((yi + 1) % p) * p;
+        for (let x = 0; x < size; x++, o++) {
+          const r = (x / size + (warp ? 0.03 * warp[o] : 0)) * p, xi = Math.floor(r), fx = r - xi, u = fx * fx * (3 - 2 * fx), c = xi % p, d = (xi + 1) % p;
+          const n = (l[a + c] * (1 - u) + l[a + d] * u) * (1 - v) + (l[b + c] * (1 - u) + l[b + d] * u) * v;
+          out[o] += (ridge ? 1 - Math.abs(n * 2 - 1) : n) * w;
+        }
+      }
+      t += w; w *= 0.55;
     }
-    return a / t;
+    for (let o = 0; o < out.length; o++) out[o] /= t;
+    return out;
   };
   const d = new Uint8Array(size * size * 4);
-  const norm: number[][] = [[], [], [], []];
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    const u = x / size, v = y / size;
-    norm[0].push(fbm(u, v, 32, 3, 11)); // grass
-    norm[1].push(fbm(u + 0.03 * fbm(u, v, 8, 2, 5), v, 8, 5, 23, true)); // rock
-    norm[2].push(fbm(u, v, 6, 5, 47)); // broad mottling
-    norm[3].push(fbm(u, v, 14, 4, 71)); // waves
-  }
+  const norm = [
+    fbm(32, 3, 11), // grass
+    fbm(8, 5, 23, true, fbm(8, 2, 5)), // rock
+    fbm(6, 5, 47), // broad mottling
+    fbm(14, 4, 71), // waves
+  ];
   for (let c = 0; c < 4; c++) {
     let lo = 9, hi = -9, sum = 0;
     for (const v of norm[c]) { if (v < lo) lo = v; if (v > hi) hi = v; sum += v; }
