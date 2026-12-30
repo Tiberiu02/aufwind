@@ -331,7 +331,13 @@ export class Terrain {
     const s = Math.log2(512 / this.opt.cells);
     const h = Math.imul(n.x >> s, 73856093) ^ Math.imul(n.y >> s, 19349663) ^ n.z;
     const w = this.workers[(h >>> 0) % this.workers.length];
-    w.postMessage({ type: 'node', id: n.id, z: n.z, x: n.x, y: n.y, size: n.size } satisfies ToWorker);
+    const from = n.parent;
+    let bare: Uint8Array | undefined;
+    if (from?.bare) {
+      bare = new Uint8Array(32 * 32 * 4);
+      for (let j = 0, o = ((n.y & 1) * 64 + (n.x & 1)) * 128; j < 32; j++, o += 256) bare.set(from.bare.subarray(o, o + 128), j * 128);
+    }
+    w.postMessage({ type: 'node', id: n.id, z: n.z, x: n.x, y: n.y, size: n.size, bare } satisfies ToWorker);
   }
 
   private upload(n: Node) {

@@ -195,7 +195,8 @@ void main() {
       if (w2 > 0.04) layer(5.0, pos, 3.0, w2);
       if (w3 > 0.04) layer(6.0, pos, 2.0, w3);
       if (paved > 0.04) layer(7.0, pos, 2.0, paved);
-      vec3 tone = mix(base, bare, 0.55 * (1.0 - wood));
+      // right in front the photo is only blots; further away it is sharper than anything else
+      vec3 tone = mix(base, bare, 0.55 * (1.0 - wood) * smoothstep(260.0, 60.0, dist));
       tone = mix(tone, mix(bare, vec3(0.115, 0.115, 0.12), 0.7), paved);
       tone = mix(tone, mix(bare, vec3(0.30, 0.27, 0.22), 0.45), path);
       vec4 k = gMat / gSum;
