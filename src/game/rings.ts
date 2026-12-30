@@ -231,7 +231,7 @@ export class RingCourse {
     this.rings.forEach((q, i) => {
       const m = this.meshes[i], ahead = i - this.index, far = Math.hypot(q.x - px, q.z - pz);
       if (q.state === 'ahead' && far > (ahead ? 60 : 105)) {
-        const want = Math.max(q.ground + (this.world.site.coastal ? 16 : 40), q.plan + this.shift);
+        const want = Math.max(q.ground + (soaring(this.world.site) ? 16 : 40), q.plan + this.shift);
         q.y = damp(q.y, want, ahead ? 0.9 : 0.35, dt);
         m.mesh.position.y = q.y;
       }

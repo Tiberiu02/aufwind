@@ -313,7 +313,7 @@ export class App {
     if (this.task) {
       const w = this.world, levels = (this.challenges.find((c) => c.id === 'race')!.levels = raceLevels(this.task.length));
       if (this.store.settings.traffic) {
-        this.rivals = new Rivals({ launch: w.launch, heading: w.site.launch.heading * DEG, h0: w.heightAt(w.launch.x, w.launch.z), goal: w.heightAt(w.landing.x, w.landing.z), points: this.task.points, ground: (x, z) => w.heightAt(x, z), soar: !!w.site.coastal || soaring(w.site) }, levels);
+        this.rivals = new Rivals({ launch: w.launch, heading: w.site.launch.heading * DEG, h0: w.heightAt(w.launch.x, w.launch.z), goal: w.heightAt(w.landing.x, w.landing.z), points: this.task.points, ground: (x, z) => w.heightAt(x, z), soar: soaring(w.site) }, levels);
         this.stage.scene.add(this.rivals.mesh);
       }
     }

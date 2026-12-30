@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { DEG } from '../core/math';
 import { sharedMaterial } from '../render/shared';
+import { soaring } from './challenges';
 import type { Session } from './session';
 import type { World } from './world';
 
@@ -26,7 +27,7 @@ export class Task {
   private readonly geo = new THREE.CylinderGeometry(1, 1, 1, 72, 1, true).translate(0, 0.5, 0);
 
   constructor(private readonly world: World) {
-    const { a, b, length } = layOut(world), T = world.landing, r = world.site.coastal ? 70 : 150;
+    const { a, b, length } = layOut(world), T = world.landing, r = soaring(world.site) ? 70 : 150;
     this.length = length;
     this.points = [{ ...a, r, name: 'turnpoint 1' }, { ...b, r, name: 'turnpoint 2' }, { x: T.x, z: T.z, r: Math.min(r, 120), name: 'goal' }];
     for (const p of this.points) {
@@ -90,7 +91,7 @@ function layOut(world: World): { a: { x: number; z: number }; b: { x: number; z:
   const H = (x: number, z: number) => { const h = f.height(x, z); return h === h ? h : world.heightAt(x, z); };
   const at = (o: { x: number; z: number }, ang: number, d: number) => ({ x: o.x + Math.sin(ang) * d, z: o.z - Math.cos(ang) * d });
   const dist = (p: { x: number; z: number }, q: { x: number; z: number }) => Math.hypot(p.x - q.x, p.z - q.z);
-  if (site.coastal) {
+  if (soaring(site)) {
     // Up and down the lift band in front of the slope.
     const front = at(L, hd, 60), a = at(front, hd + Math.PI / 2, 480), b = at(front, hd - Math.PI / 2, 480);
     const swap = dist(a, T) < dist(b, T) ? [b, a] : [a, b];
