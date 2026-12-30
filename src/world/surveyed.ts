@@ -203,18 +203,22 @@ export class Surveyed {
     p.data = null;
   }
 
-  /** Does a surveyed house stand on most of these places (x, z in local metres)? */
+  /** Does a surveyed house stand where this outline is (corners `from` to `to` of x, z pairs)? */
   covers(pts: ArrayLike<number>, from: number, to: number, ox: number, oz: number): boolean {
-    let on = 0;
-    for (const p of this.pieces.values()) {
-      const k = p.mesh && p.data?.mask;
-      if (!k) continue;
-      for (let i = from; i < to; i++) {
-        const x = Math.round((pts[i * 2] + ox - p.ox - k.x) / MASK), z = Math.round((pts[i * 2 + 1] + oz - p.oz - k.z) / MASK);
-        if (x >= 0 && z >= 0 && x < k.w && z < k.h && k.on[z * k.w + x]) on++;
+    let cx = 0, cz = 0, on = 0;
+    const n = to - from;
+    for (let i = from; i < to; i++) { cx += pts[i * 2] / n; cz += pts[i * 2 + 1] / n; }
+    // half-way and most of the way to every corner: maps rarely agree about the walls themselves
+    for (let i = from; i < to; i++) for (const t of [0.45, 0.8]) {
+      const x = cx + (pts[i * 2] - cx) * t + ox, z = cz + (pts[i * 2 + 1] - cz) * t + oz;
+      for (const p of this.pieces.values()) {
+        const k = p.mesh && p.data?.mask;
+        if (!k) continue;
+        const u = Math.round((x - p.ox - k.x) / MASK), v = Math.round((z - p.oz - k.z) / MASK);
+        if (u >= 0 && v >= 0 && u < k.w && v < k.h && k.on[v * k.w + u]) { on++; break; }
       }
     }
-    return on >= (to - from) * 0.4;
+    return on > n * 0.6; // of two per corner
   }
 
   /** Rectangles around the houses here that the map does not know, for collisions. */
