@@ -95,6 +95,35 @@ describe('pace', () => {
       expect(r.fps).toBeLessThan(76);
     }
   });
+  /** Pictures that are ready at the given times and get onto the screen with the refresh after that; returns how much the speed on the screen strays. */
+  const judder = (times: number[], stepOf: (ms: number) => number, shown: (t: number) => number) => {
+    let at = 0, worst = 0, sum = 0;
+    for (let i = 1; i < times.length; i++) {
+      const move = stepOf(times[i] - times[i - 1]), gap = shown(times[i]) - shown(times[i - 1]);
+      if (i > 60) { at += move; worst = Math.max(worst, Math.abs(move - gap)); sum += (move - gap) ** 2; }
+    }
+    return { worst, rms: Math.sqrt(sum / times.length), at };
+  };
+  it('moves everything on evenly although the clock is coarse', () => {
+    for (const hz of [60, 90, 120, 144]) {
+      const T = 1000 / hz, times = Array.from({ length: 2000 }, (_, i) => Math.floor(i * T)), p = new Pace();
+      const raw = judder(times, (ms) => ms, (t) => Math.round(t / T + 0.3) * T), even = judder(times, (ms) => p.step(ms), (t) => Math.round(t / T + 0.3) * T);
+      expect(even.worst).toBeLessThan(0.12);
+      expect(even.worst).toBeLessThan(raw.worst / 3);
+      expect(Math.abs(even.at - times[times.length - 1] + times[60])).toBeLessThan(3); // and no time gets lost
+    }
+  });
+  it('does not leap when a picture comes late', () => {
+    const p = new Pace(), T = 1000 / 60, steps: number[] = [];
+    for (let i = 0; i < 200; i++) steps.push(p.step(i === 100 ? 100 : i % 50 === 20 ? 30 : T));
+    expect(Math.max(...steps)).toBeLessThan(T * 1.35);
+    expect(p.step(5000)).toBeLessThan(T * 1.1); // back from another tab
+    // a machine that draws every second refresh only
+    for (let i = 0; i < 40; i++) p.step(2 * T);
+    expect(p.step(2 * T)).toBeCloseTo(2 * T, 1);
+    for (let i = 0; i < 3; i++) p.step(400);
+    expect(p.step(400)).toBe(100);
+  });
   it('notices another screen', () => {
     const p = new Pace();
     play(p, { hz: 144, pixels: 1, fixed: 1 }, 10);

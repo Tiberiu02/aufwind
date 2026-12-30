@@ -21,6 +21,8 @@ export interface HouseMesh {
   color: Uint8Array;
   index: Uint32Array;
 }
+/** Where in `index` every house begins, and the end. */
+export interface Row extends HouseMesh { from: Uint32Array }
 
 /** 0 plaster, 1 timber, 2 clay tiles, 3 slate and sheet metal, 4 flat roof, 5 planks, 6 masonry. */
 export const KIND = { plaster: 0, timber: 1, tiles: 2, sheet: 3, flat: 4, planks: 5, stone: 6 } as const;
@@ -28,7 +30,7 @@ export const KIND = { plaster: 0, timber: 1, tiles: 2, sheet: 3, flat: 4, planks
 export const area = (r: Pt[]) => { let a = 0; for (let i = 0, j = r.length - 1; i < r.length; j = i++) a += (r[j][0] - r[i][0]) * (r[i][1] + r[j][1]); return a / 2; };
 
 /** Smallest rectangle around points, tried along every edge. */
-function box(r: Pt[]): Box & { area: number } {
+export function box(r: Pt[]): Box & { area: number } {
   let best: Box & { area: number } = { cx: 0, cz: 0, hl: 0, hw: 0, a: 0, area: Infinity };
   for (let i = 0; i < r.length; i++) {
     const p = r[i], q = r[(i + 1) % r.length], dx = q[0] - p[0], dz = q[1] - p[1], l = Math.hypot(dx, dz);
@@ -156,25 +158,37 @@ const store = (c: [number, number, number], k = 1) => c.map((v) => clamp(Math.sq
 const PLASTER = [0xf1ece0, 0xe9e2d0, 0xf4f2ec, 0xe4d9c0, 0xded8cc, 0xefe3c9, 0xe8d3b8, 0xd9d6cf, 0xf0e6da].map(lin);
 const TIMBER = [0x6b4429, 0x7d5535, 0x57361f, 0x8a6442, 0x4a2f1e, 0x725038].map(lin);
 
+/** What the walls of a house are made of. The same house always looks the same. */
+export function dress(seed: number, A: number, flat: boolean, colour: number, alpine: boolean) {
+  const q = (k: number) => hash2(seed, k, 77), timber = alpine && !flat && A < 420 && q(3) < (A < 42 ? 0.95 : 0.6);
+  let wall = timber ? TIMBER[(q(4) * TIMBER.length) | 0] : PLASTER[(q(4) * PLASTER.length) | 0];
+  if (colour >= 0 && !timber) { const c = lin(colour), k = Math.max(...c) < 0.2 ? 0.7 : 0.35; wall = [lerp(c[0], wall[0], k), lerp(c[1], wall[1], k), lerp(c[2], wall[2], k)]; }
+  return { seed: q(1) * 254 - 127, timber, wall: store(wall, 0.88 + 0.2 * q(5)), stone: store(lin(0xb9b2a6), 0.9 + 0.2 * q(5)) };
+}
+
+/** Roof colour as the photo shows it, kept to what roofs are made of. */
+export function roofing(R: number, G: number, B: number) {
+  let r = Math.pow(R / 255, 2.2) * 1.2, g = Math.pow(G / 255, 2.2) * 1.2, b = Math.pow(B / 255, 2.2) * 1.2;
+  if (g > r * 0.98 && g > b) { const l = (r + g + b) / 3; r = l * 1.35; g = l * 0.92; b = l * 0.72; } // a tree over the roof
+  const l = Math.max(0.02, 0.3 * r + 0.6 * g + 0.1 * b), fix = clamp(l, 0.045, 0.32) / l;
+  return { colour: store([r * fix, g * fix, b * fix]), clay: r / Math.max(b, 0.01) > 1.35 };
+}
+/** Boards along the eaves. */
+export const boards = (alpine: boolean) => store(alpine ? lin(0x6a4a30) : lin(0xb8b0a4));
+export const CHIMNEY = store(lin(0xa89f92), 0.8);
+
 /**
  * @param ground per building: height at its middle, height at its lowest corner
  * @param roofs per building: colour of the roof in the photo, sRGB
  */
-export function raise(plans: Plan[], ground: Float32Array, roofs: Uint8Array, alpine: boolean): HouseMesh {
-  const m = new Mesh();
+export function raise(plans: Plan[], ground: Float32Array, roofs: Uint8Array, alpine: boolean): Row {
+  const m = new Mesh(), from = new Uint32Array(plans.length + 1);
   plans.forEach((b, i) => {
+    from[i] = m.i.length;
     const q = (k: number) => hash2(b.seed, k, 77), y0 = ground[i * 2], low = ground[i * 2 + 1] - 0.8;
-    m.seed = q(1) * 254 - 127;
-    const shed = b.area < 42, eave = b.eave;
-    const timber = alpine && !b.flat && b.area < 420 && q(3) < (shed ? 0.95 : 0.6);
-    let wall = timber ? TIMBER[(q(4) * TIMBER.length) | 0] : PLASTER[(q(4) * PLASTER.length) | 0];
-    if (b.colour >= 0 && !timber) { const c = lin(b.colour), k = Math.max(...c) < 0.2 ? 0.7 : 0.35; wall = [lerp(c[0], wall[0], k), lerp(c[1], wall[1], k), lerp(c[2], wall[2], k)]; }
-    const wallCol = store(wall, 0.88 + 0.2 * q(5)), stone = store(lin(0xb9b2a6), 0.9 + 0.2 * q(5)), y = y0 + 0.12, H = eave;
-    // ---- roof colour as the photo shows it, kept to what roofs are made of
-    let r = Math.pow(roofs[i * 3] / 255, 2.2) * 1.2, g = Math.pow(roofs[i * 3 + 1] / 255, 2.2) * 1.2, bl = Math.pow(roofs[i * 3 + 2] / 255, 2.2) * 1.2;
-    if (g > r * 0.98 && g > bl) { const l = (r + g + bl) / 3; r = l * 1.35; g = l * 0.92; bl = l * 0.72; } // a tree over the roof
-    const l = Math.max(0.02, 0.3 * r + 0.6 * g + 0.1 * bl), fix = clamp(l, 0.045, 0.32) / l, clay = r / Math.max(bl, 0.01) > 1.35;
-    const roofCol = store([r * fix, g * fix, bl * fix]), roofKind = b.flat ? KIND.flat : clay ? KIND.tiles : KIND.sheet;
+    const look = dress(b.seed, b.area, b.flat, b.colour, alpine), { timber, wall: wallCol, stone } = look, y = y0 + 0.12, H = b.eave, shed = b.area < 42;
+    m.seed = look.seed;
+    const { colour: roofCol, clay } = roofing(roofs[i * 3], roofs[i * 3 + 1], roofs[i * 3 + 2]), roofKind = b.flat ? KIND.flat : clay ? KIND.tiles : KIND.sheet;
 
     const ring = b.ring, n = ring.length;
     // ---- walls; on the uphill side they start in the slope
@@ -238,7 +252,8 @@ export function raise(plans: Plan[], ground: Float32Array, roofs: Uint8Array, al
       }
     });
   });
-  return { position: new Float32Array(m.p), normal: new Int8Array(m.n), wall: new Float32Array(m.w), color: new Uint8Array(m.c), index: new Uint32Array(m.i) };
+  from[plans.length] = m.i.length;
+  return { position: new Float32Array(m.p), normal: new Int8Array(m.n), wall: new Float32Array(m.w), color: new Uint8Array(m.c), index: new Uint32Array(m.i), from };
 }
 
 /** An upright box: middle of its foot, half sizes, turned by `a`. */

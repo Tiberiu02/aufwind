@@ -157,14 +157,17 @@ export class Weather {
   /** Base wind right now, with slow gusts and shifts. */
   private ux = 0;
   private uz = 0;
+  /** How far the wind has carried the eddies along, m. */
+  private readonly drift = { x: 0, z: 0 };
   /** The same without gusts; thermals and their clouds lean with this. */
   private readonly mean: { x: number; z: number };
   /** Thermals close to the player. */
   private near: Thermal[] = [];
   private nearTimer = 0;
-  /** Shelter behind terrain at the player's position. */
+  /** Shelter behind terrain at the player's position, and what it is heading for: looked up four times a second, eased in between. */
   private shelter = 0;
   private rotor = 0;
+  private readonly lee = { shelter: 0, rotor: 0 };
   /** Level of roughness at the player, m/s, for the interface and sound. */
   roughness = 0;
   ready = false;
@@ -211,14 +214,18 @@ export class Weather {
     return new FlowField(n, cell, o.x + (x0 + 0.5) * cell, o.z + (y0 + 0.5) * cell, h);
   }
 
-  /** Load the terrain grids, solve the flow and place the thermals. */
-  async init() {
+  /**
+   * Load the terrain grids, solve the flow and place the thermals.
+   * @param land when the colours of the ground are known, which decide where thermals rise
+   */
+  async init(land?: Promise<void>) {
     const { centre } = this.s;
     const c = await this.loadField(100, 256, centre.x, centre.z);
     this.coarse = c;
     const r = await this.solve(c.heights, c.n, c.cell, true);
     c.fields = r.fields;
     this.maps = r.maps;
+    await land;
     this.placeThermals();
     this.tickThermals(0);
     this.ready = true;
@@ -378,6 +385,8 @@ export class Weather {
   update(dt: number, px: number, py: number, pz: number) {
     this.t += dt;
     this.gust(this.t);
+    this.drift.x += this.ux * 0.8 * dt;
+    this.drift.z += this.uz * 0.8 * dt;
     this.nearTimer -= dt;
     if (this.nearTimer <= 0) {
       this.nearTimer = 0.25;
@@ -390,6 +399,8 @@ export class Weather {
       const f = this.fine;
       if (this.coarse?.fields && !this.solvingFine && (!f || !f.inside(px, pz, f.n * f.cell * 0.27))) void this.refine(px, pz);
     }
+    this.shelter = damp(this.shelter, this.lee.shelter, 2, dt);
+    this.rotor = damp(this.rotor, this.lee.rotor, 2, dt);
   }
 
   private ground(x: number, z: number) {
@@ -414,8 +425,8 @@ export class Weather {
         if (w > rot) rot = w;
       }
     }
-    this.shelter = sh;
-    this.rotor = smoothstep(0.03, 0.32, rot) * smoothstep(3.2, 9, u);
+    this.lee.shelter = sh;
+    this.lee.rotor = smoothstep(0.03, 0.32, rot) * smoothstep(3.2, 9, u);
   }
 
   // ------------------------------------------------------------------ sampling
@@ -443,19 +454,24 @@ export class Weather {
     const h = (y - q.ground) / span;
     this.core = 0;
     if (h > 1.04) return 0;
-    const l = this.lean(q, y);
+    const k = Math.max(0, Math.min(y, q.top) - q.ground) * this.slant(q), ax = q.x + this.mean.x * k, az = q.z + this.mean.z * k;
+    if ((x - ax) ** 2 + (z - az) ** 2 > 18 * q.radius * q.radius) return 0; // most are far away, further than the edge below can lie
     const wob = 0.14 * q.radius;
-    const cx = q.x + l.x + wob * noise3(this.t / 45, y / 220, q.seed), cz = q.z + l.z + wob * noise3(this.t / 45, y / 220, q.seed + 31.7);
+    const cx = ax + wob * noise3(this.t / 45, y / 220, q.seed), cz = az + wob * noise3(this.t / 45, y / 220, q.seed + 31.7);
     const hh = clamp(h, 0.02, 1);
-    const r = q.radius * (0.55 + 0.75 * Math.pow(hh, 0.45));
-    const d2 = ((x - cx) ** 2 + (z - cz) ** 2) / (r * r);
-    if (d2 > 9) return 0;
+    let r = q.radius * (0.55 + 0.75 * Math.pow(hh, 0.45));
+    let d2 = ((x - cx) ** 2 + (z - cz) ** 2) / (r * r);
+    if (d2 > 6) return 0;
+    // No thermal is a round column: the edge bulges in and out as bubbles rise past.
+    r *= 1 + 0.3 * noise3((x - ax + q.x) / 75, y / 110 - this.t * 0.02, (z - az + q.z) / 75 + q.seed);
+    d2 = ((x - cx) ** 2 + (z - cz) ** 2) / (r * r);
     // strongest in the lower middle, easing off below cloud base
     const prof = Math.pow(hh, 0.22) * (1.18 - 0.62 * hh) * (1 - smoothstep(0.97, 1.04, h));
     const w = q.strength * q.active * prof * smoothstep(0, 35, agl);
-    const e = Math.exp(-d2);
-    this.core = e * q.active * (1 - smoothstep(0.9, 1.04, h));
-    return w * e * (1 - 0.92 * d2);
+    this.core = Math.exp(-d2) * q.active * (1 - smoothstep(0.9, 1.04, h));
+    // An even core, an edge one flies through in a few seconds, and a ring of sinking air around it.
+    const d = Math.sqrt(d2);
+    return 0.93 * w * (1 - smoothstep(0.3, 1, d) - 0.13 * Math.exp(-(((d - 1.4) / 0.4) ** 2)));
   }
 
   /**
@@ -528,9 +544,9 @@ export class Weather {
       out[0] = lerp(out[0], this.mean.x * k, e);
       out[2] = lerp(out[2], this.mean.z * k, e);
     }
-    // What goes up comes down: gentle sink between the thermals.
+    // What goes up comes down: gentle sink between the thermals, with weak bubbles in it.
     const top = this.cond.base + 100;
-    lift -= 0.32 * this.cond.thermals * this.heating() * smoothstep(60, 400, agl) * (1 - smoothstep(top - 300, top, y));
+    if (heat > 0) lift += ((player ? 1.1 * noise3((x - this.drift.x) / 140, y / 190 + this.t / 150, (z - this.drift.z) / 140) : 0) - 0.32) * heat * smoothstep(60, 400, agl) * (1 - smoothstep(top - 300, top, y));
     out[1] += lift;
     return out;
   }
@@ -549,12 +565,12 @@ export class Weather {
 
   /** Fluctuation at a point, to be added to `windAt`. Smaller eddies reach only part of the wing. */
   turbulenceAt(x: number, y: number, z: number, sigma: number, out: Float64Array) {
-    const px = x - this.ux * this.t * 0.8, pz = z - this.uz * this.t * 0.8, t = this.t;
+    const px = x - this.drift.x, pz = z - this.drift.z, t = this.t;
     const a = 1 / 38, b = 1 / 11;
     const s1 = sigma * 1.5, s2 = sigma * 0.95;
-    out[0] = s1 * noise3(px * a, y * a, pz * a + t * 0.04) + s2 * noise3(px * b + 40, y * b, pz * b + t * 0.09);
-    out[1] = s1 * noise3(px * a + 17.3, y * a + t * 0.05, pz * a) + s2 * noise3(px * b, y * b + 60 + t * 0.1, pz * b);
-    out[2] = s1 * noise3(px * a, y * a + 31.1, pz * a - t * 0.04) + s2 * noise3(px * b, y * b, pz * b + 80 - t * 0.09);
+    out[0] = s1 * noise3(px * a, y * a, pz * a + t * 0.04) + s2 * noise3(px * b + 40.37, y * b, pz * b + t * 0.09);
+    out[1] = s1 * noise3(px * a + 17.3, y * a + t * 0.05, pz * a) + s2 * noise3(px * b, y * b + 60.71 + t * 0.1, pz * b);
+    out[2] = s1 * noise3(px * a, y * a + 31.1, pz * a - t * 0.04) + s2 * noise3(px * b, y * b + 0.43, pz * b + 80.53 - t * 0.09);
   }
 
   /** How rough the air is at the player, m/s (standard deviation of gusts). */

@@ -245,7 +245,7 @@ export class Clouds {
     for (const c of this.clouds) {
       if (c.life < 0.05 || hidden > 0.99) continue;
       const H = c.h * 2.5 * (0.45 + 0.55 * c.life), mid = (c.y + H * 0.4 - p.y) / s.y;
-      if (mid < 0 || Math.hypot(p.x + s.x * mid - c.x, p.z + s.z * mid - c.z) > c.w * 1.6 + H * 0.5 / s.y) continue;
+      if (mid < 0 || Math.sqrt((p.x + s.x * mid - c.x) ** 2 + (p.z + s.z * mid - c.z) ** 2) > c.w * 1.6 + H * 0.5 / s.y) continue;
       lobes(c, (x, z, r, top) => {
         for (const h of [0.1, 0.35, 0.6]) {
           const t = (c.y + H * h - p.y) / s.y, q = 1 - ((p.x + s.x * t - x) ** 2 + (p.z + s.z * t - z) ** 2) / (r * r);

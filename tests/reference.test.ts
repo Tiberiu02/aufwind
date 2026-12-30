@@ -48,6 +48,13 @@ describe('an EN B wing next to published figures', () => {
     expect(t).toBeLessThan(20);
   });
 
+  it('is turned more easily than a tandem, less easily than a mini wing', () => {
+    const circle = (id: string) => { const g = ready(id); fly(g, { brakeR: 0.3, shift: 1 }, 18); return (2 * Math.PI) / Math.hypot(g.w[0], g.w[1], g.w[2]); };
+    const b = circle('kite');
+    expect(circle('pelican')).toBeGreaterThan(b * 1.02);
+    expect(circle('falcon')).toBeLessThan(b * 0.9);
+  });
+
   it('swings back and forth in 5 to 7 seconds and calms down by itself', () => {
     const g = ready('kite'), level = g.pitch;
     fly(g, { brakeL: 0.3, brakeR: 0.3 }, 0.8);
