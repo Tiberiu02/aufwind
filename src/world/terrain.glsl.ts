@@ -153,7 +153,7 @@ void main() {
 
   // ---- what the ground is made of, from its colour, height and slope
   float gr = bare.g / max(bare.r, 0.003), rb = bare.r / max(bare.b, 0.003);
-  float green = smoothstep(1.22, 1.7, gr * rb) * smoothstep(0.66, 0.82, gr) * mix(1.0, smoothstep(0.86, 0.98, gr), smoothstep(0.2, 0.4, L));
+  float green = smoothstep(1.22, 1.7, gr * rb) * smoothstep(0.66, 0.82, gr) * mix(1.0, smoothstep(0.86, 0.98, gr), smoothstep(0.2, 0.4, L)) * smoothstep(0.56, 0.42, L); // no grass is as bright as a beach
   float snow = smoothstep(0.40, 0.60, L) * (1.0 - smoothstep(1.05, 1.32, rb)) * smoothstep(uFirn - 800.0, uFirn, world.y);
   // the brightest limestone reflects less than half of the light
   if (L > 0.34) { float calm = mix((0.34 + (L - 0.34) * 0.35) / L, 1.0, max(snow, lake)); base *= calm; bare *= calm; }
@@ -161,8 +161,10 @@ void main() {
   float inland = (1.0 - uDune) * smoothstep(40.0, 90.0, world.y);
   green = max(green, 0.9 * inland * smoothstep(1.30, 1.50, rb) * smoothstep(0.72, 0.80, gr) * smoothstep(0.14, 0.24, L) * (1.0 - snow));
   float sand = smoothstep(1.35, 1.65, rb) * smoothstep(0.26, 0.42, L) * (1.0 - snow) * (1.0 - green) * (1.0 - inland);
+  float beach = 0.85 * sand * dry; // whatever cast the photo has
+  base = mix(base, lumOf(base) * vec3(1.16, 0.985, 0.74), beach); bare = mix(bare, lumOf(bare) * vec3(1.16, 0.985, 0.74), beach);
   sand = max(sand, uDune * (1.0 - green) * smoothstep(0.10, 0.22, L));
-  float wall = (1.0 - uDune) * smoothstep(0.80, 0.60, n.y) * (1.0 - 0.7 * green * smoothstep(0.56, 0.68, n.y)) * (1.0 - 0.6 * snow);
+  float wall = (1.0 - uDune) * smoothstep(0.80, 0.60, n.y) * (1.0 - 0.7 * green * smoothstep(0.56, 0.68, n.y)) * (1.0 - 0.6 * snow) * (1.0 - 0.9 * grove);
   float paved = m.g, path = m.b * (1.0 - m.g);
 
 #ifdef FAR
@@ -198,7 +200,7 @@ void main() {
       if (w5 * (1.0 - scree) > 0.04) layer(7.0, pos, 2.0, w5 * (1.0 - scree));
       if (path > 0.04) layer(3.0, pos, 1.0, path);
       if (w2 > 0.04) layer(5.0, pos, 3.0, w2);
-      if (w3 > 0.04) layer(6.0, pos, 2.0, w3);
+      if (w3 > 0.04) layer(6.0, pos, 1.0, w3);
       if (paved > 0.04) layer(7.0, pos, 2.0, paved);
       // right in front the photo is only blots; further away it is sharper than anything else
       vec3 tone = mix(base, bare, 0.55 * (1.0 - wood) * smoothstep(260.0, 60.0, dist));
@@ -328,12 +330,14 @@ void main() {
   float level = smoothstep(0.03, 0.25, vWater.x) * smoothstep(0.980, 0.997, slope0.y);
   float wet = max(max(smoothstep(0.75, 0.98, vWater.x) * max(blue, dark), level * blue), smoothstep(0.35, 0.65, lake));
   wet *= 1.0 - ice;
-  // At sea level everything is water, except surf and beaches, which are bright.
-  float sea = smoothstep(0.3, 0.95, vWater.y);
+  // At sea level everything is water, except surf and beaches, which are bright. Close by the map draws the coast, not the corners of the grid.
+  float coast = m.r * step(12.5, uDepthOfMap) * smoothstep(3.0, 1.2, world.y), sea = max(smoothstep(0.3, 0.95, vWater.y), smoothstep(0.3, 0.7, coast)), surf = 0.0;
+  wet *= 1.0 - sea;
   if (sea > 0.0) {
     vec3 calm = grade(textureLod(uMap, uv, clamp(log2(uTexel) + 0.6, 0.0, 4.5)).rgb); // satellite pixels are ten metres wide
     float foam = smoothstep(0.32, 0.6, dot(raw, vec3(0.3, 0.6, 0.1)));
     // From space the white specks are clouds and glint; only sand, which is yellowish, is real.
+    foam *= mix(1.0, smoothstep(0.80, 0.95, raw.r / max(raw.g, 0.01)), coast); // sand under water is green, foam is white
     foam *= 1.0 - smoothstep(3000.0, 5000.0, dist); // the seams between the pictures out there would look like it
     foam *= mix(1.0, smoothstep(1.03, 1.22, raw.r / max(raw.b, 0.01)), uSpace);
     // Surveys leave the open sea blank white.
@@ -348,8 +352,16 @@ void main() {
     float glare = lumOf(albedo);
     albedo *= mix(1.0, min(1.0, 0.10 / max(glare, 0.001)), sea * smoothstep(2500.0, 4500.0, dist));
     wet = max(wet, sea * (1.0 - foam));
+#ifndef FAR
+    if (coast > 0.3 && dist < 1500.0) {
+      // small waves run up the shore; how far out a place lies shows in the map seen through a blur
+      float off = clamp(textureLod(uMask, vUv, clamp(4.3 - log2(uRel.z) + uReliefN, 0.0, 6.0)).r * 2.0 - 1.0, 0.0, 1.0), k = texture(uDetail, world.xz / 41.0).b;
+      surf = smoothstep(0.40, 0.04, fract(off * 1.6 + k * 1.3 + uTime * 0.10)) * (1.0 - off) * (1.0 - off) * smoothstep(0.30, 0.62, texture(uDetail, world.xz / 7.0).g + 0.25 * (1.0 - off)) * smoothstep(1500.0, 700.0, dist);
+    }
+#endif
   }
   if (wet > 0.0) c = mix(c, waterLight(vRel, mix(photo, albedo, sea), sunny, sea), wet);
+  c = mix(c, 0.72 * (uSunLight * max(uSunDir.y, 0.0) * sunny + uAmbient), surf * 0.85);
 
   vec3 ext = vExt, ins = vIns;
   fogged(vRel, ext, ins);
