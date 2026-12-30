@@ -95,6 +95,8 @@ figcaption { font-size: 14px; color: var(--quiet); padding-top: 5px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 0 4px; }
 .chip { background: #e9ecea; padding: 5px 11px 4px; border-radius: 2px; font-size: 14.5px; }
 .chip:hover { background: var(--sign); }
+.chip.live { font-weight: 700; }
+.fold .note { font-size: 14px; color: var(--quiet); }
 .slider { display: grid; grid-template: 'l o' auto 'i i' auto / 1fr auto; font-size: 14.5px; padding-top: 8px; }
 .slider output { font-weight: 700; }
 .slider input { grid-area: i; }

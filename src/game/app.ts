@@ -228,6 +228,7 @@ export class App {
     this.warp = 1;
     this.newFlight(false);
     if (rings) { this.rings = new RingCourse(this.world); this.stage.scene.add(this.rings.group); this.rings.group.visible = false; }
+    this.stage.warmUp();
     this.rig.zoom = 1;
     this.input.release();
     if (this.input.touchMode) void document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});

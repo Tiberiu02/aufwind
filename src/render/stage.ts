@@ -123,6 +123,11 @@ export class Stage {
     this.camera.updateProjectionMatrix();
   }
 
+  /** Builds the shaders of everything in the scene, hidden things too, so that none has to be built in mid-flight. */
+  warmUp() {
+    void this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
+  }
+
   /** Vertical resolution actually rendered. */
   get pixels() {
     return this.renderer.domElement.height;

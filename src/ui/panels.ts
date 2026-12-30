@@ -1,6 +1,7 @@
 /** Signpost menu, site sheet, pause, settings and the flight report. */
 import { clamp } from '../core/math';
 import { dailyFor, streak, type Daily } from '../game/daily';
+import { fetchLive } from '../game/live';
 import { LIVERIES } from '../game/liveries';
 import { MEDALS, challengesFor, type Challenge, type Medal } from '../game/challenges';
 import type { Session } from '../game/session';
@@ -184,10 +185,11 @@ export class Menu {
       i.addEventListener('change', () => { this.changed(); if (all) this.render(); });
       return h('label', { class: 'slider' }, h('span', {}, label), out, i);
     };
-    const preset = (name: string, f: (d: Conditions) => void) => h('button', { class: 'chip', onclick: () => { this.cond = defaultConditions(s); f(this.cond); this.changed(); this.render(); } }, name);
+    const preset = (name: string, f: (d: Conditions) => void) => h('button', { class: 'chip', onclick: () => { this.note = null; this.cond = defaultConditions(s); f(this.cond); this.changed(); this.render(); } }, name);
     const fold = (id: string) => ({ class: 'fold', open: this.folds.has(id), ontoggle: (e: Event) => { if ((e.target as HTMLDetailsElement).open) this.folds.add(id); else this.folds.delete(id); } });
     const weather = h('details', fold('weather'), h('summary', {}, h('span', { class: 'lb' }, 'Weather'), this.sum),
       h('div', { class: 'chips' },
+        h('button', { class: 'chip live', onclick: (e: Event) => void this.live(s, e.currentTarget as HTMLButtonElement) }, 'Right now'),
         preset('Typical day', () => {}),
         preset('Calm morning', (d) => { d.time = 8.5; d.thermals = Math.min(0.2, d.thermals); d.windSpeed = Math.min(d.windSpeed, s.coastal ? 14 : 5); }),
         preset('Strong thermals', (d) => { d.thermals = 1.2; d.time = 14; d.base += 250; }),
@@ -195,6 +197,7 @@ export class Menu {
         ...(s.snow && s.snow[0] < s.launch.altitude ? [preset('Autumn', (d) => Object.assign(d, conditionsOn(s, 291))), preset('Winter', (d) => Object.assign(d, conditionsOn(s, 32)))] : []),
         ...(canFog(s) ? [preset('Sea of fog', (d) => Object.assign(d, fogDay(s)))] : []),
         preset('Evening light', (d) => { d.time = 19; d.thermals = 0.15; d.windSpeed = Math.min(d.windSpeed, s.coastal ? 18 : 6); })),
+      this.note && this.note.site === s ? h('p', { class: 'note' }, this.note.text) : null,
       slider('Time of year', 1, 365, 2, () => c.dayOfYear, (v) => { Object.assign(c, conditionsOn(s, v), { windDir: c.windDir, windSpeed: c.windSpeed }); }, dateText, true),
       slider('Time of day', ...hours(s.launch.lat, c.dayOfYear), 0.25, () => c.time, (v) => (c.time = v), clock),
       slider('Wind speed', 0, 40, 1, () => c.windSpeed, (v) => (c.windSpeed = v), (v) => `${u.speed(v / 3.6)} ${u.speedUnit}`),
@@ -265,6 +268,25 @@ export class Menu {
       return h('label', { class: 'livery', title: points > have ? `${name}: takes ${points} points` : name }, r, h('i', { style: { background: css } }), h('span', {}, points > have ? String(points) : name));
     };
     return h('div', { class: 'liveries' }, h('p', { class: 'lb' }, 'Colours'), h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Colours' }, one('', "Maker's", `linear-gradient(90deg, ${own.top} 0 55%, ${own.accent} 55% 88%, ${own.accent2} 88%)`, 0), ...LIVERIES.map((l) => one(l.id, l.name, l.css, l.points))), note);
+  }
+
+  private note: { site: Site; text: string } | null = null;
+  /** The weather there at this moment. */
+  private async live(s: Site, b: HTMLButtonElement) {
+    const u = this.units;
+    b.disabled = true;
+    b.textContent = 'Asking';
+    try {
+      const w = await fetchLive(s), t = u.altUnit === 'ft' ? `${Math.round(w.temperature * 1.8 + 32)} °F` : `${Math.round(w.temperature)} °C`;
+      if (this.site !== s || this.day) return;
+      this.cond = w.cond;
+      this.note = { site: s, text: `At ${s.launch.name.split(',')[0]} now: ${t}, wind ${compass(w.cond.windDir)} ${u.speed(w.wind / 3.6)} ${u.speedUnit}, ${Math.round(w.cloud)} % cloud.${w.wind > 40 ? ' Nobody would fly there; the game stops at a wind of ' + u.speed(40 / 3.6) + ` ${u.speedUnit}.` : ''}${w.dark ? ' It is night there, so you fly at the edge of the day.' : ''} Weather data by Open-Meteo.com.` };
+      this.changed();
+    } catch {
+      if (this.site !== s) return;
+      this.note = { site: s, text: 'The weather service does not answer. Try again later.' };
+    }
+    this.render();
   }
 
   setStatus(t: string) {
@@ -370,7 +392,7 @@ export function creditsPanel(parent: HTMLElement) {
     h('p', {}, 'Aufwind is German for rising air. Terrain, photos, houses, forests and cableways are real and load while you fly. Wind is computed over the actual terrain, and every glider flies by its own aerodynamics.'),
     h('p', {}, 'It is a game. It cannot teach you to fly: for that, find a certified school.'),
     h('h3', {}, 'Data'),
-    h('ul', {}, ...Object.values(IMAGERY).map((i) => h('li', {}, a(i.credit, i.link))), h('li', {}, a(ELEVATION.credit, ELEVATION.link)), h('li', {}, a(VECTOR.credit, VECTOR.link)), h('li', {}, a(FOREST.credit, FOREST.link)), h('li', {}, a('Swiss National Map © swisstopo', 'https://www.swisstopo.admin.ch'))),
+    h('ul', {}, ...Object.values(IMAGERY).map((i) => h('li', {}, a(i.credit, i.link))), h('li', {}, a(ELEVATION.credit, ELEVATION.link)), h('li', {}, a(VECTOR.credit, VECTOR.link)), h('li', {}, a(FOREST.credit, FOREST.link)), h('li', {}, a('Swiss National Map © swisstopo', 'https://www.swisstopo.admin.ch')), h('li', {}, a('Weather right now: Open-Meteo.com', 'https://open-meteo.com'))),
     h('h3', {}, 'Code'),
     h('p', {}, 'Open source under the MIT licence: ', a('github.com/Tiberiu02/aufwind', 'https://github.com/Tiberiu02/aufwind'), '. Built with three.js. Typefaces: Istok Web and B612.'),
     h('button', { class: 'go', onclick: () => d.close() }, 'Close'));
