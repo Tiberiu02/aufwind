@@ -315,7 +315,7 @@ void main() {
     vec3 calm = grade(textureLod(uMap, uv, clamp(log2(uTexel) + 0.6, 0.0, 4.5)).rgb); // satellite pixels are ten metres wide
     float foam = smoothstep(0.32, 0.6, dot(raw, vec3(0.3, 0.6, 0.1)));
     // From space the white specks are clouds and glint; only sand, which is yellowish, is real.
-    foam *= 1.0 - smoothstep(5000.0, 9000.0, dist); // the seams between the pictures out there would look like it
+    foam *= 1.0 - smoothstep(3000.0, 5000.0, dist); // the seams between the pictures out there would look like it
     foam *= mix(1.0, smoothstep(1.03, 1.22, raw.r / max(raw.b, 0.01)), uSpace);
     // Surveys leave the open sea blank white.
     float blank = max(smoothstep(0.72, 0.82, dot(textureLod(uMap, uv, 6.0).rgb, vec3(0.3, 0.6, 0.1))), smoothstep(0.88, 0.95, dot(textureLod(uMap, uv, 3.0).rgb, vec3(0.3, 0.6, 0.1))));
@@ -325,6 +325,9 @@ void main() {
     calm = mix(calm, vec3(0.012, 0.055, 0.11), blank);
     albedo = mix(albedo, calm, sea * blank);
     albedo = mix(albedo, max(calm, vec3(0.006, 0.026, 0.05)), sea * (1.0 - foam) * max(uSpace, smoothstep(1.2, 4.0, exp2(gFoot))));
+    // half blank pictures out there: no water is that bright
+    float glare = lumOf(albedo);
+    albedo *= mix(1.0, min(1.0, 0.10 / max(glare, 0.001)), sea * smoothstep(2500.0, 4500.0, dist));
     wet = max(wet, sea * (1.0 - foam));
   }
   if (wet > 0.0) c = mix(c, waterLight(vRel, mix(photo, albedo, sea), sunny, sea), wet);

@@ -20,11 +20,12 @@ import { defaultConditions } from './conditions';
 import { decodeDuel, encodeDuel, type Course, type Duel } from './duel';
 import { painted, liveryById } from './liveries';
 import { scout, siteKey } from './anywhere';
-import { Judge, MEDALS, challengesFor, medalFor, raceLevels, type Challenge, type ChallengeId, type Medal } from './challenges';
+import { Judge, MEDALS, challengesFor, medalFor, raceLevels, soaring, type Challenge, type ChallengeId, type Medal } from './challenges';
 import { Ghost, GhostWriter } from './ghost';
 import { PhotoMode } from './photo';
 import { Recorder, Replay } from './replay';
 import { RingCourse } from './rings';
+import { Rivals } from './rivals';
 import { CameraRig } from './camera';
 import { toIgc } from './igc';
 import { Input, type Action } from './input';
@@ -70,6 +71,7 @@ export class App {
   replay: Replay | null = null;
   private smoke: Smoke | null = null;
   private ghost: Ghost | null = null;
+  private rivals: Rivals | null = null;
   private writer: GhostWriter | null = null;
   /** The finished course of this flight, to send to a friend. */
   private done: { course: Course; time: number; hits: number; path: string } | null = null;
@@ -167,7 +169,7 @@ export class App {
     for (const f of w.site.alternates ?? []) circles.push({ ...w.geo.toLocal(f), r: 45, color: '#1a5c9e', label: f.name });
     if (t) t.points.forEach((p, i) => circles.push({ x: p.x, z: p.z, r: p.r, color: i < t.index ? '#8e969b' : '#d52b1e', label: i < 2 ? String(i + 1) : undefined, fill: i === t.index }));
     if (w.showLift) for (const q of w.weather.thermals) if (q.active > 0.15) { const l = w.weather.lean(q, y); circles.push({ x: q.x + l.x, z: q.z + l.z, r: q.radius, color: '#0b7a3b', fill: true }); }
-    return { others: w.showTraffic ? w.traffic.positions : [], line: t ? [w.launch, ...t.points] : this.xc && this.xc.distance > 2500 ? this.xc.route : undefined, circles };
+    return { others: [...(w.showTraffic ? w.traffic.positions : []), ...(this.rivals?.positions ?? [])], line: t ? [w.launch, ...t.points] : this.xc && this.xc.distance > 2500 ? this.xc.route : undefined, circles };
   }
 
   // ------------------------------------------------------------------ worlds
@@ -239,6 +241,8 @@ export class App {
     if (this.task) { this.stage.scene.remove(this.task.group); this.task.dispose(); this.task = null; }
     if (this.rings) { this.stage.scene.remove(this.rings.group); this.rings.dispose(); this.rings = null; }
     this.ghost?.dispose();
+    this.rivals?.dispose();
+    this.rivals = null;
     this.ghost = this.writer = null;
     if (this.smoke) { this.stage.scene.remove(this.smoke.mesh); this.smoke.dispose(); this.smoke = null; }
     this.replay?.root.remove();
@@ -306,7 +310,13 @@ export class App {
     this.done = null;
     this.won = [];
     this.challenges = challengesFor(this.world.site);
-    if (this.task) this.challenges.find((c) => c.id === 'race')!.levels = raceLevels(this.task.length);
+    if (this.task) {
+      const w = this.world, levels = (this.challenges.find((c) => c.id === 'race')!.levels = raceLevels(this.task.length));
+      if (this.store.settings.traffic) {
+        this.rivals = new Rivals({ launch: w.launch, heading: w.site.launch.heading * DEG, h0: w.heightAt(w.launch.x, w.launch.z), goal: w.heightAt(w.landing.x, w.landing.z), points: this.task.points, ground: (x, z) => w.heightAt(x, z), soar: !!w.site.coastal || soaring(w.site) }, levels);
+        this.stage.scene.add(this.rivals.mesh);
+      }
+    }
     this.held.clear();
     for (const [id, w] of Object.entries(this.store.medals(this.world.site.id))) this.held.set(id as ChallengeId, w.medal);
     if (this.rings) { this.rings.group.visible = true; if (this.rings.failed || !this.rings.rings.length) this.hud.say('No room for a ring course here today. Enjoy the flight', 5); }
@@ -410,7 +420,7 @@ export class App {
     if ((this.xcTimer -= dt) < 0 && s.flightTime > 60) { this.xcTimer = 8; this.xc = scoreFlight([...s.track, { x: s.g.pos[0], z: s.g.pos[2] }], 60); }
     const race = this.task, xc = this.xc;
     if (r?.ready && !r.finished) hud.setScore(`${r.hits} of ${r.rings.length}`, r.index - r.hits ? `rings, ${r.index - r.hits} missed` : 'rings');
-    else if (race && race.finish === null && s.flightTime > 0) hud.setScore(duration(s.flightTime), `gold under ${duration(raceLevels(race.length)[2])}`);
+    else if (race && race.finish === null && s.flightTime > 0) hud.setScore(duration(s.flightTime), this.rivals ? this.rivals.standing(race.remaining(s.g.pos[0], s.g.pos[2])) : `gold under ${duration(raceLevels(race.length)[2])}`);
     else if (judge.pass > 20) hud.setScore(`${Math.round(judge.pass)} m`, 'low pass');
     else if (judge.chain && judge.points) hud.setScore(`${judge.points}`, 'points for tricks');
     else if (!r && !race && xc && xc.distance > 2500 && s.phase === 'fly') hud.setScore(u.dist(xc.distance), `${XC_NAMES[xc.kind]}, ${xc.points.toFixed(1)} points`);
@@ -528,6 +538,7 @@ export class App {
     this.labels.enabled = false;
     for (const o of [this.rings, this.task]) if (o) o.group.visible = false;
     if (this.ghost) this.ghost.mesh.visible = false;
+    if (this.rivals) this.rivals.mesh.visible = false;
     v.setFirstPerson(false);
     this.smoke?.clear();
     this.sound.start();
@@ -697,6 +708,7 @@ export class App {
       for (let i = 0; i < steps; i++) { s.update(dt, inp); this.rec.update(dt, s, this.store.settings.smoke); this.writer?.update(s.flightTime, s); }
       this.smoke?.trail(this.rec.time, s, world.weather, this.store.settings.smoke);
       this.ghost?.update(s.flightTime, s.g.pos[0], s.g.pos[2]);
+      this.rivals?.update(s.flightTime, stage.camera.position);
       const taught = this.climb?.update(dt, s) ?? null;
       if (this.climb?.done) this.climb = null;
       if (this.lesson) this.hud.hint(taught ?? this.lesson.update(dt, s));

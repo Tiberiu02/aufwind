@@ -318,7 +318,7 @@ export class Terrain {
     for (let e = 0; e < 4; e++) for (let i = 0; i < V; i++, o++) {
       const k = e === 0 ? i : e === 1 ? N * V + i : e === 2 ? i * V : i * V + N;
       h[o] = d.heights[k];
-      s[o * 4] = d.surface[k * 4]; s[o * 4 + 1] = d.surface[k * 4 + 1]; s[o * 4 + 2] = d.surface[k * 4 + 2];
+      s[o * 4] = d.surface[k * 4]; s[o * 4 + 1] = d.surface[k * 4 + 1]; s[o * 4 + 2] = d.surface[k * 4 + 2]; s[o * 4 + 3] = d.surface[k * 4 + 3];
     }
     const B = this.batch;
     n.part = B.free(() => {

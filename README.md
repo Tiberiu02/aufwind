@@ -26,7 +26,7 @@ Launches and landing fields are where they are in reality, mostly as mapped in O
 
 ## What to do there
 
-- **Medals.** Seven challenges at every site: 24 rings laid along the real slopes, a race around two turnpoints, spot landing, climb, cross-country, low pass, tricks. Medals buy colours for the wing.
+- **Medals.** Seven challenges at every site: 24 rings laid along the real slopes, a race around two turnpoints against three pilots at bronze, silver and gold pace, spot landing, climb, cross-country, low pass, tricks. Medals buy colours for the wing.
 - **Logbook.** Every flight with its track, and what they add up to.
 - **Cross-country.** The world has no edge. Climb under a cloud, glide to the next one, and see your flight scored as pilots do it: distance over up to three turning points, more for a triangle.
 - **Flight of the day.** Everyone gets the same site, weather, glider and task; fly it every day to keep your streak.

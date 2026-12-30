@@ -197,7 +197,7 @@ export class Menu {
     this.summary();
     this.medals();
     this.status = h('p', { class: 'status' });
-    const goals = c.id === 'race' ? 'Your time against gold shows while you fly.' : `Bronze ${c.less ? 'within' : 'from'} ${resultText(c, c.levels[0], u)}, silver ${resultText(c, c.levels[1], u)}, gold ${resultText(c, c.levels[2], u)}.`;
+    const goals = c.id === 'race' ? 'Three others fly at bronze, silver and gold pace.' : `Bronze ${c.less ? 'within' : 'from'} ${resultText(c, c.levels[0], u)}, silver ${resultText(c, c.levels[1], u)}, gold ${resultText(c, c.levels[2], u)}.`;
     this.sheet.replaceChildren(
       h('button', { class: 'tool back', 'aria-label': 'Back to the list', onclick: () => this.root.classList.remove('open') }, svg(ICON.back)),
       h('div', { class: 'body' },
@@ -300,7 +300,7 @@ export class Menu {
     const won = store.medals(s.id);
     const tasks = h('ul', { class: 'tasks' }, ...challengesFor(s).map((t) => {
       const w = won[t.id], next = (w?.medal ?? 0) as Medal, level = t.levels[Math.min(2, next)];
-      const goal = next === 3 ? 'Gold won' : t.id === 'race' ? 'Your time against gold shows while you fly' : `${MEDALS[next + 1]} ${t.less ? 'within' : 'from'} ${resultText(t, level, u)}`;
+      const goal = next === 3 ? 'Gold won' : t.id === 'race' ? 'Three others fly at bronze, silver and gold pace' : `${MEDALS[next + 1]} ${t.less ? 'within' : 'from'} ${resultText(t, level, u)}`;
       const inner = [h('i', { class: `medal m${next}`, title: next ? MEDALS[next] : 'No medal yet' }), h('b', {}, t.name), h('span', { class: 'best' }, w && (w.medal || !t.less) ? resultText(t, w.best, u) : ''), h('small', {}, `${t.how}. ${goal}.`)];
       return h('li', {}, t.course ? h('button', { onclick: () => this.hooks.fly(t.id as 'rings' | 'race') }, ...inner, h('em', {}, 'Start')) : t.id === 'climb' && !soaring(s) ? h('button', { onclick: () => this.hooks.fly('climb') }, ...inner, h('em', {}, 'Lesson')) : h('div', {}, ...inner));
     }));
