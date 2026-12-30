@@ -43,6 +43,7 @@ export class Traffic {
   private readonly p = new THREE.Vector3();
   private readonly R: () => number;
   private started = false;
+  private time = 0;
   /** Everybody in a thermal circles the same way round, as those who came first. */
   private readonly ways = new WeakMap<Thermal, number>();
   private home: { x: number; z: number };
@@ -130,6 +131,7 @@ export class Traffic {
     if (!w.ready || !world.terrain.rootsReady) return;
     if (!this.started) { this.started = true; for (const f of this.fliers) this.place(f); }
     dt = Math.min(dt, 0.1);
+    this.time += dt;
     // On a long flight the others are where the player is, not back at launch.
     if (player && Math.hypot(player.x - this.home.x, player.z - this.home.z) > 6000) this.home = { x: player.x, z: player.z };
     let nw = 0, nb = 0;
@@ -187,7 +189,10 @@ export class Traffic {
       this.q.setFromEuler(this.e);
       // Far gliders are drawn a little larger, or they would vanish between pixels long before the eye loses them.
       const s = f.scale * (1 + clamp01((d - 700) / 4000) * 0.9);
-      this.m.compose(this.p.set(f.x, f.y, f.z), this.q, this.s.setScalar(s));
+      this.s.setScalar(s);
+      // a kite glides most of the time and beats its wings now and then: they are all that stands out of its flat shape
+      if (f.bird) this.s.y *= 1 + 1.7 * clamp01(3 * Math.sin(this.time * 0.6 + f.scale * 99) - 2.1 + (f.climb < -0.4 ? 0.5 : 0)) * Math.sin(this.time * 12 + f.scale * 50);
+      this.m.compose(this.p.set(f.x, f.y, f.z), this.q, this.s);
       if (f.bird) this.birds.setMatrixAt(nb++, this.m); else this.wings.setMatrixAt(nw++, this.m);
     }
     this.wings.count = nw; this.birds.count = nb;
