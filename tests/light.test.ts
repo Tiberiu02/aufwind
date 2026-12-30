@@ -48,7 +48,7 @@ describe('clouds', () => {
     const [cx, cz, k, strength] = shared.uCloudRect.value.toArray(), data = (shared.uCloudMap.value.image as { data: Uint8Array }).data, N = Math.sqrt(data.length);
     expect(strength).toBeGreaterThan(0.7);
     const shade = (x: number, y: number, z: number) => { // as in the shader
-      const q = [x - (s.x / s.y) * (y - shared.uCloudAlt.value.x), z - (s.z / s.y) * (y - shared.uCloudAlt.value.x)];
+      const q = [x - shared.uCloudAlt.value.x * (y - shared.uCloudAlt.value.z), z - shared.uCloudAlt.value.y * (y - shared.uCloudAlt.value.z)];
       return data[Math.floor(((q[1] - cz) * k + 0.5) * N) * N + Math.floor(((q[0] - cx) * k + 0.5) * N)] / 255;
     };
     for (const y of [600, 1400, 2300]) {

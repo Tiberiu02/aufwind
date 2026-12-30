@@ -369,6 +369,10 @@ void main() {
   }
 #endif
   c = c * ext + ins;
+#ifdef NO_FOG
   fragColor = vec4(finish(c), 1.0);
+#else
+  fragColor = vec4(finish(c) + DITHER, 1.0);
+#endif
 }
 `;

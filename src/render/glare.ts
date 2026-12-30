@@ -40,8 +40,7 @@ void main() {
   float rays = pow(abs(cos(a * 3.0 + 0.4)), 40.0) * 0.6 + pow(abs(cos(a * 3.0 + 1.1)), 90.0) * 0.4;
   float g = 0.55 * exp(-ang * 26.0) + 0.17 * exp(-ang * 6.0) + 0.055 * exp(-ang * 1.7) + 0.30 * rays * exp(-r * 13.0);
   vec3 tint = uSunLight / max(max(uSunLight.r, uSunLight.g), max(uSunLight.b, 0.05));
-  float dn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
-  c = vec4(mix(tint, vec3(1.0), 0.35) * g * uAmount + dn / 255.0, 1.0);
+  c = vec4(mix(tint, vec3(1.0), 0.35) * g * uAmount + DITHER, 1.0);
 }
 `;
 
