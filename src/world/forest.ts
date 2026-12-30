@@ -64,6 +64,8 @@ interface Tile {
   buffers: WebGLBuffer[];
   /** How far the trees have come into view, 0..1. */
   shown: number;
+  /** Out of view when it was asked for. */
+  aside: boolean;
   used: number;
 }
 
@@ -77,6 +79,8 @@ export class Forest {
   private frame = 0;
   private readonly nearSets: { mesh: THREE.Mesh; pos: Float32Array; tint: Uint8Array; more: Uint8Array; n: number }[] = [];
   private readonly nearAt = new THREE.Vector3(1e9, 0, 0);
+  private readonly nearDir = new THREE.Vector3();
+  private nearHalf = 0;
   private nearDirty = true;
   private squeeze = 1;
   private readonly cap: number;
@@ -202,15 +206,16 @@ export class Forest {
   /**
    * @param map cover of level 14 tiles, null while they are not there yet, and their roads
    * @param seen the viewer can see the woods, so new trees come into view gently; if not, more is done at once
+   * @param view where the viewer looks, and half the angle of the picture from corner to corner
    */
-  update(dt: number, cam: THREE.Vector3, map: MapOf, seen: boolean) {
+  update(dt: number, cam: THREE.Vector3, map: MapOf, seen: boolean, view: { dir: THREE.Vector3; half: number }) {
     const f = this.frame++;
     if (f % 10 === 0 || this.due) this.choose(cam, map);
     if (this.flora.update(this.renderer)) { this.shadows?.touch(); return; }
     for (let k = seen ? 1 : 4; k > 0 && this.settle(cam, seen); k--);
     for (const t of this.tiles.values()) if (t.shown < 1 && t.state === 'planted') { t.shown = seen ? Math.min(1, t.shown + dt / 1.4) : 1; if (this.distance(t, cam) < this.q.near * 1.2) this.nearDirty = true; }
     if (f % 6 === 0) this.thin(cam);
-    this.closeUp(cam);
+    this.closeUp(cam, view);
   }
 
   /** Plants the closest tile that waits for it, or sets a few patches on finer ground. False if there is nothing to do. */
@@ -252,41 +257,47 @@ export class Forest {
     return Math.hypot(Math.max(t.ox - p.x, 0, p.x - t.ox - t.size), Math.max(t.oz - p.z, 0, p.z - t.oz - t.size));
   }
 
+  /** Where the viewer looks. */
+  readonly facing = new THREE.Vector3(0, 0, -1);
+
+  /** Woods in view come first, and the curtain does not wait for the others: they grow in gently anyway. */
   private choose(cam: THREE.Vector3, map: MapOf) {
-    const { geo, q } = this, size = geo.tileSize(Z);
+    const { geo, q, facing: v } = this, size = geo.tileSize(Z), flat = Math.hypot(v.x, v.z) || 1;
     const a = geo.tileAt(Z, cam.x - q.reach, cam.z - q.reach), b = geo.tileAt(Z, cam.x + q.reach, cam.z + q.reach);
-    const want: { x: number; y: number; d: number }[] = [];
+    const want: { x: number; y: number; d: number; aside: boolean }[] = [];
     let loading = this.byId.size;
     for (let y = Math.floor(a.y); y <= Math.floor(b.y); y++) for (let x = Math.floor(a.x); x <= Math.floor(b.x); x++) {
       const o = geo.tileOrigin(Z, x, y), d = Math.hypot(Math.max(o.x - cam.x, 0, cam.x - o.x - size), Math.max(o.z - cam.z, 0, cam.z - o.z - size));
       if (d > q.reach) continue;
       const t = this.tiles.get(`${x}/${y}`);
-      if (t) t.used = this.frame; else want.push({ x, y, d });
+      if (t) { t.used = this.frame; continue; }
+      const mx = o.x + size / 2 - cam.x, mz = o.z + size / 2 - cam.z, aside = d > 200 && (mx * v.x + mz * v.z) / flat < 0.35 * Math.hypot(mx, mz);
+      want.push({ x, y, d: aside ? d + q.reach : d, aside });
     }
     want.sort((p, r) => p.d - r.d);
     this.due = false;
-    this.busy = want.length + loading + this.flora.pending;
+    this.busy = want.filter((w) => !w.aside).length + [...this.byId.values()].filter((t) => !t.aside).length + this.flora.pending;
     for (const w of want) {
       // two are drawn while others are still on the line
       if (loading >= this.workers.length + 2) break;
       const big = map.coverOf(w.x >> 2, w.y >> 2);
       if (!big) { this.due = true; continue; }
       loading++;
-      this.load(w.x, w.y, big, map);
+      this.load(w.x, w.y, big, map, w.aside);
     }
     for (const [k, t] of this.tiles) if (t.state !== 'loading' && this.frame - t.used > 500) { this.drop(t); this.tiles.delete(k); }
   }
 
-  private load(x: number, y: number, big: Uint8Array, map: MapOf) {
+  private load(x: number, y: number, big: Uint8Array, map: MapOf, aside: boolean) {
     const { geo, terrain } = this, o = geo.tileOrigin(Z, x, y), size = geo.tileSize(Z), key = `${x}/${y}`;
-    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size, data: null, chunks: [], buffers: [], shown: 1, used: this.frame };
+    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size, data: null, chunks: [], buffers: [], shown: 1, aside, used: this.frame };
     this.tiles.set(key, t);
     const n = COVER_N / 4, cover = new Uint8Array(n * n), cx = (x & 3) * n, cy = (y & 3) * n;
     for (let j = 0; j < n; j++) cover.set(big.subarray((cy + j) * COVER_N + cx, (cy + j) * COVER_N + cx + n), j * n);
     const id = this.nextId++;
     this.byId.set(id, t);
     const m: ForestRequest = {
-      id, x, y, size, photoUrl: this.imagery.url, photoMax: this.imagery.maxZoom, lidar: this.swiss, coarse: !!this.imagery.paint, flora: this.kind, larch: this.larch, cover, coverN: n, density: this.q.density, tint: this.tint, roads: map.roadsIn(x >> 2, y >> 2, o.x, o.z, size), houses: map.housesIn(x >> 2, y >> 2, o.x, o.z, size),
+      id, x, y, size, photoUrl: this.imagery.url, photoMax: this.imagery.maxZoom, lidar: this.swiss, coarse: !!this.imagery.paint, flora: this.kind, larch: this.larch, cover, coverN: n, density: this.q.density, tint: this.tint, veil: this.imagery.veil, roads: map.roadsIn(x >> 2, y >> 2, o.x, o.z, size), houses: map.housesIn(x >> 2, y >> 2, o.x, o.z, size),
       alt: [terrain.heightAt(o.x, o.z), terrain.heightAt(o.x + size, o.z), terrain.heightAt(o.x, o.z + size), terrain.heightAt(o.x + size, o.z + size)],
     };
     this.workers[(x + y * 3) % this.workers.length].postMessage(m);
@@ -367,11 +378,15 @@ export class Forest {
   }
 
   /** Collect the trees close enough to be drawn as full models. */
-  private closeUp(cam: THREE.Vector3) {
+  private closeUp(cam: THREE.Vector3, view: { dir: THREE.Vector3; half: number }) {
     const R = this.q.near * this.squeeze, step = Math.max(3, R * 0.06);
-    if (!this.nearDirty && this.nearAt.distanceTo(cam) < step) return;
+    // what lies well outside the picture is left out, until the view has turned half of that margin
+    if (!this.nearDirty && this.nearAt.distanceTo(cam) < step && this.nearDir.dot(view.dir) > 0.97 && view.half < this.nearHalf + 0.05) return;
     this.nearDirty = false;
     this.nearAt.copy(cam);
+    this.nearDir.copy(view.dir);
+    this.nearHalf = view.half;
+    const { x: vx, y: vy, z: vz } = view.dir, wide = view.half + 0.35;
     this.flora.near.value.set(R, step, R * 0.16);
     let over = 0, most = 0;
     for (const s of this.nearSets) s.n = 0;
@@ -385,7 +400,9 @@ export class Forest {
         for (let i = c.from; i < c.from + c.n; i++) {
           const o = i * 4, x = t.ox + pos[o], z = t.oz + pos[o + 2], rnd = tint[o + 3] / 255;
           if (Math.abs(x - cam.x) > R * 1.15 || Math.abs(z - cam.z) > R * 1.15 || pos[o + 3] <= 0) continue;
-          if (Math.hypot(x - cam.x, pos[o + 1] - cam.y, z - cam.z) >= R * (0.85 + 0.3 * rnd)) continue;
+          const dy = pos[o + 1] + pos[o + 3] / 2 - cam.y, d = Math.hypot(x - cam.x, pos[o + 1] - cam.y, z - cam.z);
+          if (d >= R * (0.85 + 0.3 * rnd)) continue;
+          if (d > 25 && Math.acos(clamp(((x - cam.x) * vx + dy * vy + (z - cam.z) * vz) / d, -1, 1)) > wide + pos[o + 3] / d) continue;
           const s = this.nearSets[more[o + 2]];
           if (s.n >= this.cap) { over++; continue; }
           const k = s.n++ * 4;
@@ -396,7 +413,7 @@ export class Forest {
       }
     }
     // a thicket holds more than there is room for: models reach less far, rather than leave gaps
-    if (over) { this.squeeze *= Math.sqrt(this.cap / (this.cap + over)) * 0.96; this.nearDirty = true; this.closeUp(cam); return; }
+    if (over) { this.squeeze *= Math.sqrt(this.cap / (this.cap + over)) * 0.96; this.nearDirty = true; this.closeUp(cam, view); return; }
     if (this.squeeze < 1 && most < this.cap * 0.8) this.squeeze = Math.min(1, this.squeeze * 1.05);
     for (const s of this.nearSets) {
       const g = s.mesh.geometry as THREE.InstancedBufferGeometry;

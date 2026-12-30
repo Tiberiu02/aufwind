@@ -6,6 +6,8 @@ import { dialog } from './panels';
 
 const ENDS: Record<string, string> = { landed: '', water: 'into the water', tree: 'in a tree', line: 'hit a cable', crashed: 'crashed' };
 
+const total = (s: number) => (s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`);
+
 /** The shape of the flight, north up. */
 function shape(way: number[], size: number): HTMLElement {
   const box = h('i', { class: 'way' }), n = way.length / 2;
@@ -44,10 +46,10 @@ export function logbook(parent: HTMLElement, store: Store, u: Units) {
   const d = dialog(parent, 'logbook',
     h('h2', {}, 'Logbook'),
     h('dl', { class: 'facts' },
-      fact('Flights', String(b.length)), fact('Airtime', duration(sum((e) => e.time))), fact('Flown over the ground', u.dist(sum((e) => e.track))),
+      fact('Flights', String(b.length)), fact('Airtime', total(sum((e) => e.time))), fact('Flown over the ground', u.dist(sum((e) => e.track))),
       fact('Sites flown', `${all} of ${SITES.length}`), fact('Highest', u.altText(most((e) => e.top))), fact('Most height gained', u.altText(most((e) => e.gain))),
       fact('Furthest from launch', u.dist(most((e) => e.far))), xc >= 2 ? fact('Best cross-country', `${xc.toFixed(1)} points`) : null),
-    tops.length ? h('details', { class: 'tops' }, h('summary', {}, `${tops.length} summit${tops.length > 1 ? 's' : ''} collected, the highest is ${tops[0].name}, ${u.altText(tops[0].ele)}`), h('ul', {}, ...tops.map((t) => h('li', {}, h('b', {}, t.name), h('span', {}, u.altText(t.ele)), h('small', {}, new Date(t.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }))))))
+    tops.length ? h('details', { class: 'tops' }, h('summary', {}, `${tops.length} ${tops.length > 1 ? 'summits' : 'summit'} collected, the highest is ${tops[0].name}, ${u.altText(tops[0].ele)}`), h('ul', {}, ...tops.map((t) => h('li', {}, h('b', {}, t.name), h('span', {}, u.altText(t.ele)), h('small', {}, new Date(t.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }))))))
       : h('p', { class: 'hint' }, 'Fly over a named mountain, close to its top, and it is added to your summits here.'),
     list, more,
     h('footer', { class: 'foot' }, h('button', { class: 'go', onclick: () => d.close() }, 'Close')));

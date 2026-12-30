@@ -198,9 +198,7 @@ export class PilotView {
   /** Footfalls so far, for the ear. */
   steps = 0;
   /** Share of a stride, -1 while nobody walks. */
-  private stride = -1;
-  /** Angle that goes round once with two steps; the body is lowest at a quarter and at three. */
-  sway = 0;
+  stride = -1;
   readonly feet = [new Foot(), new Foot()];
   private readonly here = new V(0, -1e9, 0);
   private readonly now = new V();
@@ -402,7 +400,6 @@ export class PilotView {
     const below = 0.45 * smoothstep(0.15, 0.03, sole - on.ground(c.x, c.z));
     const { rate, down } = gait(speed), go = speed > 0.3 && !hang, reach = (speed * down) / rate;
     this.stride = go ? (this.stride < 0 ? down / 2 : (this.stride + rate * dt) % 1) : -1; // sets off with one foot under the body, the other in the air
-    if (go) this.sway = 2 * Math.PI * (this.stride - down / 2 + 0.25);
     for (let i = 0; i < 2; i++) {
       const F = this.feet[i], s = i ? 1 : -1, home = c.clone().addScaledVector(r, s * (p === 'fallen' ? 0.17 : 0.1)).addScaledVector(f, p === 'fallen' ? 0.58 : hang ? 0.1 : -0.03);
       let lift = 0;

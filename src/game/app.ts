@@ -14,7 +14,7 @@ import { Hud } from '../ui/hud';
 import { Labels } from '../ui/labels';
 import { Phone } from '../ui/phone';
 import { Picker } from '../ui/picker';
-import { Menu, creditsPanel, pausePanel, reportPanel, resultText, settingsPanel } from '../ui/panels';
+import { Menu, creditsPanel, dialog, pausePanel, reportPanel, resultText, settingsPanel } from '../ui/panels';
 import { logbook } from '../ui/logbook';
 import { Autopilot } from './autopilot';
 import { dailyFor, streak } from './daily';
@@ -114,14 +114,14 @@ export class App {
     let give = 0;
     this.stage.onLost = () => {
       this.pause();
-      give = window.setTimeout(() => ui.append(h('div', { class: 'veil' }, h('div', { class: 'box' }, h('h2', {}, 'The graphics stopped'), h('p', {}, 'The browser has taken the 3D view away. Reload the page to go on; lower picture quality in the settings if it happens again.'), h('button', { class: 'go', onclick: () => location.reload() }, 'Reload')))), 8000);
+      give = window.setTimeout(() => dialog(ui, 'lost', h('h2', {}, 'The graphics stopped'), h('p', {}, 'The browser has taken the 3D view away. Reload the page to go on. If it happens again, choose a lower picture quality in the settings.'), h('button', { class: 'go', onclick: () => location.reload() }, 'Reload')), 8000);
     };
     // Everything is built again behind the still, and the flight goes on where it was.
     this.stage.onBack = () => {
       clearTimeout(give);
       this.world.renew();
       this.cover(false);
-      this.stage.warmUp();
+      void this.stage.warmUp(this.world.shadows.scene);
     };
     this.labels = new Labels(ui, this.units);
     this.white = h('div', { class: 'white' });
@@ -142,7 +142,7 @@ export class App {
       credits: () => creditsPanel(ui),
       book: () => logbook(ui, this.store, this.units),
     });
-    this.phone = new Phone(() => this.back(), () => this.mode !== 'menu' || this.menu.over || !!this.picker?.root.isConnected || !!ui.querySelector('.veil'), () => this.pause());
+    this.phone = new Phone(() => this.back(), () => this.mode !== 'menu' || this.menu.over || !!this.picker?.root.isConnected || !!ui.querySelector('.veil:not(.gone)'), () => this.pause());
     for (const e of ['pointermove', 'pointerdown']) addEventListener(e, () => this.replay?.stir(), { passive: true });
     addEventListener('hashchange', () => location.reload()); // another friend's link in the same tab
     this.input.onLook = (x, y) => this.rig.look(x, y);
@@ -156,8 +156,14 @@ export class App {
     this.sound.varioOn = s.vario;
     this.input.assist = s.relaxed;
     this.labels.enabled = s.labels;
-    for (const e of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(e, () => { if (this.mode !== 'paused') this.sound.start(); }, { passive: true });
-    document.addEventListener('visibilitychange', () => { if (document.hidden) { this.sound.suspend(); if (this.mode === 'flying' && this.session?.phase === 'fly') this.pause(); else this.input.release(); } else if (this.mode !== 'paused' && this.mode !== 'photo') this.sound.again(); });
+    for (const e of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(e, () => { if (this.mode !== 'paused' && this.mode !== 'photo') this.sound.start(); }, { passive: true });
+    let left = 0;
+    document.addEventListener('visibilitychange', () => {
+      const now = performance.now();
+      if (document.hidden) { left = now; this.sound.suspend(); if (this.mode === 'flying' && this.session?.phase === 'fly') this.pause(); else this.input.release(); return; }
+      this.loadingSince += now - left; this.curtain.since += now - left; // nothing was loaded meanwhile
+      if (this.mode !== 'paused' && this.mode !== 'photo') this.sound.again();
+    });
 
     const q = new URLSearchParams(location.search), today = q.has('day') ? dailyFor(new Date()) : null, site = today?.site ?? this.store.site(q.get('site') ?? s.site);
     if (today) this.menu.pickDay(false); else this.menu.pick(site, false);
@@ -221,8 +227,9 @@ export class App {
     const cam = this.stage.camera;
     cam.position.set(L.x, site.launch.altitude + 60, L.z);
     cam.rotation.set(-0.12, -(site.look ?? site.launch.heading) * DEG, 0, 'YXZ');
-    this.stage.sky.computeNow(site.launch.altitude);
+    if (this.frames) this.stage.sky.computeNow(site.launch.altitude); // on the first visit its worker does it, and the page stays free to load
     this.profileTimer = 0;
+    void this.stage.warmUp(this.world.shadows.scene);
   }
 
   /** The glider to fly: today's for the flight of the day, otherwise the chosen one, in the chosen colours. */
@@ -274,7 +281,7 @@ export class App {
     const w = this.world, waited = (performance.now() - this.curtain.since) / 1000;
     if (!w.ready) { this.calm = 0; this.readyAt = waited; return false; }
     this.most = Math.max(this.most, w.missing);
-    this.calm = w.missing ? 0 : this.calm + 1;
+    this.calm = w.missing || this.stage.building ? 0 : this.calm + 1;
     return this.calm > 9;
   }
   /** Seconds it took until the base was there. */
@@ -355,6 +362,7 @@ export class App {
     const { world } = this, site = world.site, L = world.launch, hd = site.launch.heading * DEG;
     const s = this.newFlight(true);
     s.assist = true;
+    if (this.curtain.up) void this.stage.warmUp();
     const at = (d: number, side: number) => ({ x: L.x + Math.sin(hd) * d + Math.cos(hd) * side, z: L.z - Math.cos(hd) * d + Math.sin(hd) * side });
     const p = at(site.coastal ? 90 : 260, 0);
     const y = Math.max(world.heightAt(L.x, L.z) + 70, world.heightAt(p.x, p.z) + 90);
@@ -390,7 +398,7 @@ export class App {
     if (climb && (day.thermals < 0.55 || day.windSpeed > 14 || day.fog)) void this.world.setConditions({ ...defaultConditions(this.world.site), thermals: 0.8, windSpeed: 6, time: 13.5, dayOfYear: this.world.site.launch.lat < 0 ? 15 : 196 });
     this.newFlight(false);
     if (rings) { this.rings = new RingCourse(this.world); this.stage.scene.add(this.rings.group); this.rings.group.visible = false; }
-    this.stage.warmUp();
+    void this.stage.warmUp();
     this.rig.zoom = 1;
     this.input.release();
     if (this.input.touchMode) this.phone.fill();
@@ -439,7 +447,7 @@ export class App {
     if (this.rings) { this.rings.group.visible = true; if (this.rings.failed || !this.rings.rings.length) this.hud.say('No room for a ring course here today. Enjoy the flight', 5); }
     this.input.enabled = true;
     this.input.recentreTilt();
-    this.lesson = new Lesson(this.lessonMode && !this.climbMode, !this.store.settings.taught, !!this.world.site.coastal, () => this.input.touchMode, (v) => `${this.units.speed(v)} ${this.units.speedUnit}`);
+    this.lesson = new Lesson(this.lessonMode && !this.climbMode, !this.store.settings.taught, !!this.world.site.coastal, () => this.input.touchMode, (v) => `${this.units.speed(v)} ${this.units.speedUnit}`, this.rings ? 'next ring' : this.task ? 'next turnpoint' : undefined);
     this.reportDelay = 0;
     if (this.climbMode) this.startClimb();
     this.menuOffset.x = 0;
@@ -719,9 +727,7 @@ export class App {
   }
 
   private settings() {
-    settingsPanel(this.ui, this.store, 'DeviceOrientationEvent' in window && matchMedia('(pointer: coarse)').matches, (k) => this.applySetting(k), () => creditsPanel(this.ui), () => {
-      if (this.mode === 'menu') this.menu.refresh();
-    });
+    settingsPanel(this.ui, this.store, 'DeviceOrientationEvent' in window && matchMedia('(pointer: coarse)').matches, (k) => this.applySetting(k), () => creditsPanel(this.ui));
   }
 
   private async applySetting(k: keyof Settings) {
@@ -730,6 +736,7 @@ export class App {
     else if (k === 'vario') this.sound.varioOn = s.vario;
     else if (k === 'labels') this.labels.enabled = s.labels && !this.curtain.up;
     else if (k === 'traffic') this.world.showTraffic = s.traffic;
+    else if (k === 'units') { if (this.mode === 'menu') this.menu.refresh(); }
     else if (k === 'counter') this.counter.hidden = !s.counter;
     else if (k === 'rate') { this.stage.pace.saver = s.rate === 'save'; this.stage.pace.reset(); }
     else if (k === 'quality') { s.tuned = ''; this.lighter = false; this.store.save(); this.stage.setQuality(this.wanted()); }
@@ -738,9 +745,9 @@ export class App {
 
   /** Closes what lies on top of the rest. */
   private uncovered() {
-    const top = [...this.ui.querySelectorAll<HTMLElement>('.veil')].pop();
+    const top = [...this.ui.querySelectorAll<HTMLElement>('.veil:not(.gone)')].pop();
     if (!top?.querySelector('.settings, .credits, .logbook')) return false;
-    top.remove();
+    top.dispatchEvent(new Event('close'));
     return true;
   }
 
@@ -753,23 +760,31 @@ export class App {
     else this.act('pause');
   }
 
+  /** Until when a second press of R ends the flight. */
+  private sure = 0;
+
   private act(a: Action) {
     const s = this.store.settings;
     if (a === 'pause' && this.uncovered()) return; // Escape first closes what lies on top
-    if (a === 'mute') { this.sound.muted = !this.sound.muted; this.hud.setMuted(this.sound.muted); return; }
-    if (a === 'labels') { s.labels = !s.labels; this.labels.enabled = s.labels && !this.curtain.up; this.store.save(); return; }
+    if (this.ui.querySelector('.veil:not(.gone) :is(.settings, .credits, .logbook, .lost)')) return; // and keys do nothing below it
+    if (a === 'mute') { this.sound.muted = !this.sound.muted; this.hud.setMuted(this.sound.muted); if (this.mode === 'flying') this.hud.say(this.sound.muted ? 'Sound off' : 'Sound on', 1.4); return; }
+    if (a === 'labels') { s.labels = !s.labels; this.labels.enabled = s.labels && !this.curtain.up; this.store.save(); if (this.mode === 'flying') this.hud.say(s.labels ? 'Names of peaks and places' : 'No names', 1.4); return; }
     if (this.mode === 'photo') { if (a === 'photo' || a === 'pause') this.endPhoto(); return; }
     if (this.mode === 'replay') { if (a === 'pause') this.endReplay(); else if (a === 'photo') this.startPhoto(); return; }
     if (a === 'photo' && (this.mode === 'flying' || this.mode === 'paused')) { this.startPhoto(); return; }
     if (this.mode === 'paused' && a === 'pause') { this.dialog?.close(); this.resume(); return; }
     if (a === 'smoke' && (this.mode === 'flying' || this.mode === 'paused')) { s.smoke = !s.smoke; this.store.save(); this.hud.say(s.smoke ? 'Smoke on' : 'Smoke off', 1.4); return; }
     if (this.mode === 'loading' && a === 'pause') { this.stop(); return; }
+    if (this.mode === 'report' && a === 'pause') { this.dialog?.close(); this.dialog = null; this.leave(); return; }
     if (this.mode !== 'flying') return;
     if (a === 'pause' || a === 'help') { if (this.hud.mapOpen) this.hud.toggleMap(); else this.pause(); }
     else if (a === 'camera') { this.rig.next(); this.hud.cameraName(); if (this.rig.mode !== 'spectator' && this.rig.mode !== 'orbit') { s.camera = this.rig.mode; this.store.save(); } }
     else if (a === 'map') this.hud.toggleMap();
     else if (a === 'recentre') this.rig.reset();
-    else if (a === 'restart') this.restart();
+    else if (a === 'restart') { // R lies between a brake and the time
+      const s = this.session, now = performance.now();
+      if (s?.phase !== 'fly' || s.flightTime < 15 || now < this.sure) this.restart(); else { this.sure = now + 3000; this.hud.say('Press R again to go back to launch', 3); }
+    }
     else if (a === 'ears') { if (this.session?.phase === 'fly') { this.input.ears = !this.input.ears; this.hud.say(this.input.ears ? 'Big ears: wingtips in, sinking faster. Steer by leaning' : 'Wingtips open again', 2.6); } }
     else if (a === 'fast') { this.warp = this.warp === 1 ? 4 : 1; this.hud.say(this.warp > 1 ? 'Time runs four times faster' : 'Normal time', 1.6); }
   }
@@ -903,10 +918,10 @@ export class App {
       world.showLift = (this.store.settings.lift || !!this.climb?.show) && mode !== 'menu';
       world.terrain.coming = film?.film.coming ?? null;
       world.update(still ? 0 : dt, here, here);
-      v.renderShadow(stage.renderer, stage.camera, Math.max(world.heightAt(g.pos[0], g.pos[2]), world.cond.fog && g.pos[1] > world.cond.fog ? world.cond.fog : -1e9));
+      if (!this.curtain.up || !stage.building) v.renderShadow(stage.renderer, stage.camera, Math.max(world.heightAt(g.pos[0], g.pos[2]), world.cond.fog && g.pos[1] > world.cond.fog ? world.cond.fog : -1e9));
       const inside = world.clouds?.inside ?? 0;
       this.white.style.opacity = mode === 'menu' || this.photo ? '0' : String((0.96 * inside).toFixed(3));
-      if (!still && this.sound.audible) this.sound.update(dt, this.ears.hear(dt, world, s, stage.camera, { steps: v.pilot.steps, head: this.rig.mode === 'pilot' && !film, vario: mode !== 'menu', presence: mode === 'menu' ? 0.4 : mode === 'loading' ? 0.6 : mode === 'replay' && !this.replay?.playing ? 0 : 1 }));
+      if (!still && this.sound.audible) this.sound.update(dt, this.ears.hear(dt, world, s, stage.camera, { steps: v.pilot.steps, vario: mode !== 'menu', presence: mode === 'menu' ? 0.4 : mode === 'loading' ? 0.6 : mode === 'replay' && !this.replay?.playing ? 0 : 1 }));
     } else {
       this.sound.update(dt, null);
       this.shiftView(dt);
@@ -917,7 +932,7 @@ export class App {
     // the graphics card had to start again in the middle of something
     if (this.curtain.up && mode !== 'menu' && mode !== 'loading' && (this.look() || performance.now() - this.curtain.since > 12000)) this.uncover();
     // what nobody sees is drawn only now and then, to get everything onto the graphics card
-    if (!this.curtain.up || this.calm > 2 || this.hidden++ % 3 === 0) stage.render(this.time);
+    if (!this.curtain.up || (!stage.building && (this.calm > 2 || this.hidden++ % 3 === 0))) stage.render(this.time);
     const p = s?.g.pos;
     const edge = mode !== 'menu' ? { left: 0, right: 0 } : stage.seen.width < 760 ? { left: stage.seen.width, right: 0 } : this.menu.covered();
     this.labels.update(dt, stage.camera, stage.width, stage.height, p && this.rig.mode !== 'pilot' ? s!.phase === 'fly' ? { x: p[0], y: p[1] + 2.6, z: p[2], r: 5.4 } : { x: p[0], y: p[1], z: p[2], r: 1.6 } : undefined, edge.left, edge.right, mode === 'menu' ? [] : this.hud.covers());

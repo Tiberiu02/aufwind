@@ -17,3 +17,6 @@ if (!supported()) {
   const app = new App(canvas, ui);
   (window as unknown as { aufwind: App }).aufwind = app;
 }
+
+// Once the first visit has loaded what it needs, the program is kept for the next one (see sw.js).
+if (import.meta.env.PROD && location.protocol === 'https:') setTimeout(() => void navigator.serviceWorker?.register('./sw.js').catch(() => {}), 30000);
