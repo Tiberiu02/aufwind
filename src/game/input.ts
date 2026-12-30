@@ -96,7 +96,8 @@ export class Input {
   }
 
   private readonly down = (e: KeyboardEvent) => {
-    if (e.target instanceof HTMLInputElement || e.ctrlKey || e.metaKey || e.altKey) return;
+    const field = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
+    if ((field && e.code !== 'Escape') || e.ctrlKey || e.metaKey || e.altKey) return;
     const a = KEYMAP[e.code];
     if (a && !e.repeat) { this.onAction(a); return; }
     if (!this.enabled) return;

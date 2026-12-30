@@ -14,7 +14,7 @@ import { Hud } from '../ui/hud';
 import { Labels } from '../ui/labels';
 import { Phone } from '../ui/phone';
 import { Picker } from '../ui/picker';
-import { Menu, creditsPanel, pausePanel, reportPanel, resultText, settingsPanel } from '../ui/panels';
+import { Menu, creditsPanel, dialog, pausePanel, reportPanel, resultText, settingsPanel } from '../ui/panels';
 import { logbook } from '../ui/logbook';
 import { Autopilot } from './autopilot';
 import { dailyFor, streak } from './daily';
@@ -114,7 +114,7 @@ export class App {
     let give = 0;
     this.stage.onLost = () => {
       this.pause();
-      give = window.setTimeout(() => ui.append(h('div', { class: 'veil' }, h('div', { class: 'box' }, h('h2', {}, 'The graphics stopped'), h('p', {}, 'The browser has taken the 3D view away. Reload the page to go on; lower picture quality in the settings if it happens again.'), h('button', { class: 'go', onclick: () => location.reload() }, 'Reload')))), 8000);
+      give = window.setTimeout(() => dialog(ui, 'lost', h('h2', {}, 'The graphics stopped'), h('p', {}, 'The browser has taken the 3D view away. Reload the page to go on. If it happens again, choose a lower picture quality in the settings.'), h('button', { class: 'go', onclick: () => location.reload() }, 'Reload')), 8000);
     };
     // Everything is built again behind the still, and the flight goes on where it was.
     this.stage.onBack = () => {
@@ -142,7 +142,7 @@ export class App {
       credits: () => creditsPanel(ui),
       book: () => logbook(ui, this.store, this.units),
     });
-    this.phone = new Phone(() => this.back(), () => this.mode !== 'menu' || this.menu.over || !!this.picker?.root.isConnected || !!ui.querySelector('.veil'), () => this.pause());
+    this.phone = new Phone(() => this.back(), () => this.mode !== 'menu' || this.menu.over || !!this.picker?.root.isConnected || !!ui.querySelector('.veil:not(.gone)'), () => this.pause());
     for (const e of ['pointermove', 'pointerdown']) addEventListener(e, () => this.replay?.stir(), { passive: true });
     addEventListener('hashchange', () => location.reload()); // another friend's link in the same tab
     this.input.onLook = (x, y) => this.rig.look(x, y);
@@ -738,9 +738,9 @@ export class App {
 
   /** Closes what lies on top of the rest. */
   private uncovered() {
-    const top = [...this.ui.querySelectorAll<HTMLElement>('.veil')].pop();
+    const top = [...this.ui.querySelectorAll<HTMLElement>('.veil:not(.gone)')].pop();
     if (!top?.querySelector('.settings, .credits, .logbook')) return false;
-    top.remove();
+    top.dispatchEvent(new Event('close'));
     return true;
   }
 
@@ -764,6 +764,7 @@ export class App {
     if (this.mode === 'paused' && a === 'pause') { this.dialog?.close(); this.resume(); return; }
     if (a === 'smoke' && (this.mode === 'flying' || this.mode === 'paused')) { s.smoke = !s.smoke; this.store.save(); this.hud.say(s.smoke ? 'Smoke on' : 'Smoke off', 1.4); return; }
     if (this.mode === 'loading' && a === 'pause') { this.stop(); return; }
+    if (this.mode === 'report' && a === 'pause') { this.dialog?.close(); this.dialog = null; this.leave(); return; }
     if (this.mode !== 'flying') return;
     if (a === 'pause' || a === 'help') { if (this.hud.mapOpen) this.hud.toggleMap(); else this.pause(); }
     else if (a === 'camera') { this.rig.next(); this.hud.cameraName(); if (this.rig.mode !== 'spectator' && this.rig.mode !== 'orbit') { s.camera = this.rig.mode; this.store.save(); } }

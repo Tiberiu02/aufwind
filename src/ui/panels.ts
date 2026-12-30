@@ -15,7 +15,7 @@ import { dateText, hours, seasonAt } from '../world/season';
 import type { Conditions } from '../sim/weather';
 import { WINGS } from '../sim/wings';
 import { ELEVATION, FOREST, IMAGERY, VECTOR } from '../world/sources';
-import { ICON, clock, compass, duration, h, svg } from './dom';
+import { ICON, alone, calm, clock, compass, duration, h, svg } from './dom';
 import { MapView, climbColor } from './map';
 
 
@@ -407,15 +407,28 @@ export class Menu {
 // ------------------------------------------------------------------------ dialogs
 
 export function dialog(parent: HTMLElement, cls: string, ...children: (Node | null)[]) {
-  const box = h('div', { class: `box ${cls}`, role: 'dialog', 'aria-modal': 'true' }, ...children);
+  const box = h('div', { class: `box ${cls}`, role: 'dialog', 'aria-modal': 'true', tabindex: '-1' }, ...children), go = box.querySelector<HTMLElement>('button.go');
+  box.setAttribute('aria-label', box.querySelector('h2')?.textContent ?? '');
   const veil = h('div', { class: 'veil' }, box);
   // Closed by the click, not by the press before it: that click would go to whatever lies below.
   let beside = false;
   veil.addEventListener('pointerdown', (e) => { beside = e.target === veil; });
-  if (/settings|credits|logbook/.test(cls)) veil.addEventListener('click', (e) => { if (beside && e.target === veil) veil.remove(); });
   parent.append(veil);
-  ((box.querySelector('button.go') ?? box.querySelector('button')) as HTMLElement | null)?.focus({ preventScroll: true });
-  return { close: () => veil.remove(), box, veil };
+  const release = alone(veil);
+  let open = true;
+  const close = () => {
+    if (!open) return;
+    open = false;
+    release();
+    veil.classList.add('gone'); // fades away
+    setTimeout(() => veil.remove(), calm() ? 0 : 140);
+  };
+  if (/settings|credits|logbook/.test(cls)) veil.addEventListener('click', (e) => { if (beside && e.target === veil) close(); });
+  veil.addEventListener('close', close); // asked for from outside
+  // The report comes while keys are still held down, so its button waits for a fresh Enter.
+  if (cls === 'report') { box.focus({ preventScroll: true }); box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.repeat && e.target === box) go?.click(); }); }
+  else (go ?? box).focus({ preventScroll: true });
+  return { close, box, veil };
 }
 
 export function settingsPanel(parent: HTMLElement, store: Store, tiltSupported: boolean, apply: (k: keyof Settings) => void | Promise<void>, credits: () => void, close: () => void) {
@@ -448,7 +461,7 @@ export function settingsPanel(parent: HTMLElement, store: Store, tiltSupported: 
     toggle('traffic', 'Other pilots', 'They circle where they find lift'),
     toggle('counter', 'Show the frame rate', 'Pictures a second, and their size in pixels'),
     tiltSupported ? toggle('tilt', 'Steer by tilting', 'Lean the phone to shift your weight') : null,
-    h('div', { class: 'foot' }, h('button', { class: 'go', onclick: () => { d.close(); close(); } }, 'Done'), h('button', { class: 'plain', onclick: credits }, 'About and credits')));
+    h('footer', { class: 'foot' }, h('button', { class: 'go', onclick: () => { d.close(); close(); } }, 'Done'), h('button', { class: 'plain', onclick: credits }, 'About and credits')));
   return d;
 }
 
