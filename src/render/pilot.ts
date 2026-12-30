@@ -9,7 +9,7 @@ import { STAND } from '../game/session';
 import type { WingSpec } from '../sim/wings';
 import { PULLEY, deck, folds, glove, handle, join, risers, sleeve, strap, trim } from './gear';
 import { solidMaterial } from './objects';
-import { box, cut, ellipsoid, lin, limb, mesh, tint, union, type Paint, type Sdf, type V3 } from './sdf';
+import { box, coarsely, cut, ellipsoid, lin, limb, mesh, tint, union, type Paint, type Sdf, type V3 } from './sdf';
 
 const V = THREE.Vector3;
 
@@ -151,8 +151,22 @@ export function gait(speed: number) {
 class Foot {
   readonly at = new V();
   readonly from = new V();
-  /** Share of the step through the air, or -1 while it stands. */
+  /** Seen from the hang point, and how fast it moves there. */
+  readonly off = new V();
+  readonly speed = new V();
+  /** Share of the step through the air, or -1 while it stands; where it was when the foot left the ground. */
   step = -1;
+  begun = 0;
+  /** How far the heel is up, rad; negative with the toes up. */
+  heel = 0;
+
+  /** Swings to a place below the hang point and comes to rest there, as a critically damped spring does. */
+  dangle(to: THREE.Vector3, dt: number) {
+    const w = 8, k = Math.exp(-w * dt), e = this.off.sub(to), c = this.speed.addScaledVector(e, w);
+    e.addScaledVector(c, dt).multiplyScalar(k);
+    c.multiplyScalar(k).addScaledVector(e, -w);
+    this.off.add(to);
+  }
   /** Slope of the ground under it, straight ahead. */
   rise = 0;
 }
@@ -162,11 +176,19 @@ const FLEX = new THREE.Quaternion(0, 0, 1, 0).multiply(new THREE.Quaternion().se
 
 /** Finished parts by name and colours: the next flight starts without modelling the pilot again. */
 const shapes = new Map<string, THREE.BufferGeometry>();
+function shape(key: string, make: () => THREE.BufferGeometry) {
+  let g = shapes.get(key);
+  if (!g) { g = make(); g.computeBoundingSphere(); shapes.set(key, g); }
+  return g;
+}
 
 export class PilotView {
   readonly group = new THREE.Group();
   private readonly mat = solidMaterial({ gear: true });
   private readonly parts: Record<string, THREE.Mesh> = {};
+  /** Every part from further away, and how to model it for a close look. */
+  private readonly looks: { m: THREE.Mesh; far: THREE.BufferGeometry; near: THREE.BufferGeometry | null; make: () => THREE.BufferGeometry }[] = [];
+  private close = false;
   /** Brake handles in local coordinates, left and right. */
   readonly hands: [THREE.Vector3, THREE.Vector3] = [new V(), new V()];
   private readonly body = new THREE.Group();
@@ -177,6 +199,8 @@ export class PilotView {
   steps = 0;
   /** Share of a stride, -1 while nobody walks. */
   stride = -1;
+  /** Angle that goes round once with two steps; the body is lowest at a quarter and at three. */
+  sway = 0;
   readonly feet = [new Foot(), new Foot()];
   private readonly here = new V(0, -1e9, 0);
   private readonly now = new V();
@@ -187,7 +211,7 @@ export class PilotView {
   private headYaw = 0;
   private headPitch = 0;
   private readonly hasPod: boolean;
-  readonly screen: THREE.Mesh;
+  readonly screen: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   private readonly passenger: PilotView | null;
   private firstPerson = false;
 
@@ -195,19 +219,18 @@ export class PilotView {
     const c = colors ?? { jacket: '#3a6c9e', accent: spec.colors.accent, helmet: '#f2f2ee', harness: '#363b43', trousers: '#4a525b' };
     this.mat.uniforms.uTrim.value.set(...lin(c.accent));
     this.hasPod = !isPassenger && !spec.tandem && (spec.id === 'kite' || spec.id === 'swift');
-    const look = `${JSON.stringify(c)}${this.hasPod}`;
+    const look = `${JSON.stringify(c)}${this.hasPod}${!!spec.tandem}`;
     const add = (name: string, make: () => THREE.BufferGeometry, parent: THREE.Object3D = this.group, like = name) => {
-      const key = like + look;
-      let g = shapes.get(key);
-      if (!g) { g = make(); g.computeBoundingSphere(); shapes.set(key, g); }
-      const m = new THREE.Mesh(g, this.mat);
+      const key = like + look, far = shape(key + ' far', () => coarsely(2.2, make)), m = new THREE.Mesh(far, this.mat);
+      this.looks.push({ m, far, near: shapes.get(key) ?? null, make: () => shape(key, make) });
       m.frustumCulled = false;
       parent.add(m);
       this.parts[name] = m;
       return m;
     };
     this.group.add(this.body);
-    const front = (inside: boolean) => join([torso(c, inside), straps(c, !isPassenger, inside), ...(isPassenger ? [] : [deck(c.accent).rotateX(DECK[2]).translate(0, DECK[0], DECK[1])])]);
+    // with a passenger in front the flight deck would stick in their back: only the pilot sees it
+    const front = (inside: boolean, desk = inside || !spec.tandem) => join([torso(c, inside), straps(c, desk, inside), ...(!desk ? [] : [deck(c.accent).rotateX(DECK[2]).translate(0, DECK[0], DECK[1])])]);
     add('front', () => front(false), this.body);
     add('harness', () => (this.hasPod ? pod(c) : harness(c)), this.body);
     if (!isPassenger) add('frontIn', () => front(true), this.body).visible = false;
@@ -231,7 +254,7 @@ export class PilotView {
     const sg = new THREE.PlaneGeometry(0.136, 0.082);
     sg.rotateX(-Math.PI / 2).translate(0, 0.0672, -0.032).rotateX(DECK[2]).translate(0, DECK[0], DECK[1]);
     this.screen = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ map: screenTexture, toneMapped: false }));
-    this.screen.visible = !isPassenger;
+    this.screen.visible = !spec.tandem;
     this.body.add(this.screen);
     this.passenger = spec.tandem && !isPassenger ? new PilotView(spec, screenTexture, { jacket: '#b3343f', accent: '#f4d35e', helmet: '#3d7ea6', harness: '#33383f', trousers: '#4a5058' }, true) : null;
     if (this.passenger) {
@@ -240,12 +263,28 @@ export class PilotView {
     }
   }
 
+  /** Models one more part for a close look. True when all are there. */
+  refine(): boolean {
+    const l = this.looks.find((l) => !l.near);
+    if (l) l.near = l.make();
+    return !l && (this.passenger?.refine() ?? true);
+  }
+
+  /** @param pixel what a pixel covers where the pilot is, m */
+  seen(pixel: number) {
+    this.close = this.firstPerson || pixel < (this.close ? 0.0048 : 0.004);
+    if (this.close) do { /* a part with every picture, in the cockpit all at once */ } while (!this.refine() && this.firstPerson);
+    for (const l of this.looks) l.m.geometry = (this.close && l.near) || l.far;
+    this.passenger?.seen(this.firstPerson ? 0 : pixel);
+  }
+
   /** In first person the head and what would block the view are hidden. */
   setFirstPerson(v: boolean) {
     this.firstPerson = v;
     this.parts.head.visible = !v;
     this.parts.front.visible = !v;
     this.parts.frontIn.visible = v;
+    this.screen.visible = v || !this.passenger;
     this.mat.uniforms.uClip.value = v ? 0.19 : 0;
   }
 
@@ -280,7 +319,7 @@ export class PilotView {
     const reach = (side: -1 | 1, b: number, h: THREE.Vector3) => {
       const k = clamp01(b);
       // from the pulleys down past the shoulders to the hips
-      h.set(side * lerp(0.275, 0.30, k) + side * 0.09 * Math.sin(k * Math.PI), lerp(0.40, -0.36, k), lerp(-0.045, 0.02, k) - 0.10 * Math.sin(k * Math.PI));
+      h.set(side * lerp(0.31, 0.30, k) + side * 0.09 * Math.sin(k * Math.PI), lerp(0.40, -0.36, k), lerp(-0.045, 0.02, k) - 0.10 * Math.sin(k * Math.PI));
       // with the wing on the ground behind, the hands are low beside the hips and come up in an arc as it rises
       const a = Math.sin(back * Math.PI);
       h.lerp(new V(side * 0.37, -0.25, 0.12), back).add(new V(side * 0.13 * a, 0.02 * a, 0.14 * a));
@@ -295,7 +334,9 @@ export class PilotView {
       sh.set(s * 0.195, 0.015, 0.17).applyEuler(this.body.rotation).add(this.body.position);
       const tog = this.parts['tog' + n], target = this.hands[i].clone();
       if (!tog) target.set(s * 0.13, -0.28, -0.12); // passenger holds the straps
-      this.bend('upper' + n, 'fore' + n, sh, target, 0.27, 0.315, new V(s * lerp(0.9, 0.35, back), -0.55, lerp(0.45, 1, back)));
+      // elbows out under raised hands, behind the body when the brakes are pulled
+      const low = clamp01((0.40 - target.y) / 0.5);
+      this.bend('upper' + n, 'fore' + n, sh, target, 0.27, 0.315, new V(s * lerp(lerp(0.75, 0.9, low), 0.35, back), -0.5, lerp(lerp(-0.12, 0.45, low), 1, back)));
       if (tog) {
         // The grip lies in the fist, the strap points to the pulley on the rear riser.
         const fore = this.parts['fore' + n], pulley = new V(PULLEY[0] * s, PULLEY[1], PULLEY[2]).applyQuaternion(tilt);
@@ -327,8 +368,9 @@ export class PilotView {
       if (away) {
         foot.copy(F.at).applyMatrix4(away);
         // heel off the ground as the foot is left behind, toes up before it comes down
-        const heel = F.step < 0 ? 0.8 * smoothstep(0.12, 0.45, foot.z) : lerp(0.8, -0.3, smoothstep(0, 0.9, F.step)) * smoothstep(0.3, 2, speed), up = Math.max(0, heel);
-        tip = heel - Math.atan(F.rise);
+        F.heel = damp(F.heel, F.step < 0 ? 0.8 * smoothstep(0.12, 0.45, foot.z) : lerp(0.8, -0.3, smoothstep(0, 0.9, F.step)) * smoothstep(0.3, 2, speed), this.fresh ? 1e3 : 22, dt);
+        const up = Math.max(0, F.heel);
+        tip = F.heel - Math.atan(F.rise);
         foot.y += SOLE * Math.cos(tip) + Math.sin(up) * 0.135;
         foot.z -= SOLE * Math.sin(tip) + (1 - Math.cos(up)) * 0.135;
         if (F.step < 0) drop = Math.max(drop, hip.y - foot.y - Math.sqrt(Math.max(0, 3.92 * LEG * LEG - (hip.z - foot.z) ** 2)));
@@ -341,8 +383,8 @@ export class PilotView {
       shoe.quaternion.copy(shin.quaternion).multiply(FLEX).slerp(sole, u);
       this.parts['thigh' + n].visible = shin.visible = shoe.visible = !(this.hasPod && u < 0.25);
     }
-    // what is missing now comes on top of what is bent already; after a crash the pilot sits on the ground, in a lake the water reaches to the chest
-    drop = sits ? 0.6 : p === 'afloat' ? 0.95 : clamp(this.drop + drop, 0, 0.35) * u;
+    // what is missing now comes on top of what is bent already; after a crash the pilot sits on the ground
+    drop = sits && on ? Math.max(0, c.y + this.drop - on.ground(c.x, c.z) - 0.72) : p === 'afloat' ? 0 : clamp(this.drop + drop, 0, 0.35) * u;
     this.drop = this.fresh ? drop : damp(this.drop, drop, 5, dt);
     this.fresh = false;
     if (this.passenger) {
@@ -355,32 +397,43 @@ export class PilotView {
   /** Moves the feet. They step where the ground is, however steep, and never slide. */
   private walk(p: Pose, speed: number, dt: number, on: Footing) {
     const c = this.here, f = new V(0, 0, -1).transformDirection(on.place).setY(0).normalize(), r = new V(-f.z, 0, f.x);
-    const sole = c.y + this.drop - STAND, hang = p === 'fly' || (p === 'stand' && sole > on.ground(c.x, c.z) + 0.2);
+    const sole = c.y + this.drop - STAND, hang = p === 'fly' || p === 'afloat' || (p === 'stand' && sole > on.ground(c.x, c.z) + 0.2);
     // on a slope one foot reaches further down, in the air neither does
     const below = 0.45 * smoothstep(0.15, 0.03, sole - on.ground(c.x, c.z));
     const { rate, down } = gait(speed), go = speed > 0.3 && !hang, reach = (speed * down) / rate;
     this.stride = go ? (this.stride < 0 ? down / 2 : (this.stride + rate * dt) % 1) : -1; // sets off with one foot under the body, the other in the air
+    if (go) this.sway = 2 * Math.PI * (this.stride - down / 2 + 0.25);
     for (let i = 0; i < 2; i++) {
       const F = this.feet[i], s = i ? 1 : -1, home = c.clone().addScaledVector(r, s * (p === 'fallen' ? 0.17 : 0.1)).addScaledVector(f, p === 'fallen' ? 0.58 : hang ? 0.1 : -0.03);
       let lift = 0;
-      if (this.fresh || hang) { F.at.copy(home); F.step = -1; } else if (go) {
+      if (this.fresh || hang) {
+        home.y = sole;
+        if (!this.fresh) { F.dangle(home.sub(c), dt); home.addVectors(F.off, c); }
+        F.at.copy(home);
+        F.step = -1;
+      } else if (go) {
         const ph = (this.stride + i * 0.5) % 1;
         if (ph < down) { if (F.step >= 0) this.steps++; F.step = -1; }
         else {
-          if (F.step < 0) F.from.copy(F.at);
-          F.step = (ph - down) / (1 - down);
+          const step = (ph - down) / (1 - down);
+          if (F.step < 0) { F.from.copy(F.at); F.begun = step; }
+          F.step = step;
           home.addScaledVector(f, (speed * (1 - F.step) * (1 - down)) / rate + reach / 2);
           lift = 0.07 + 0.045 * Math.min(6, speed);
         }
       } else {
         // come to rest side by side, one foot after the other
-        if (F.step < 0 && this.feet[1 - i].step < 0 && Math.hypot(F.at.x - home.x, F.at.z - home.z) > 0.14) { F.from.copy(F.at); F.step = 0; }
+        if (F.step < 0 && this.feet[1 - i].step < 0 && Math.hypot(F.at.x - home.x, F.at.z - home.z) > 0.14) { F.from.copy(F.at); F.step = F.begun = 0; }
         if (F.step >= 0) F.step += dt / 0.4;
         lift = 0.07;
       }
-      if (F.step >= 1) { F.at.copy(home); F.step = -1; }
-      if (F.step >= 0) F.at.lerpVectors(F.from, home, smoothstep(0, 1, F.step));
-      F.at.y = Math.max(on.ground(F.at.x, F.at.z), sole - below) + (F.step < 0 ? 0 : lift * Math.sin(Math.PI * Math.pow(F.step, 0.8)));
+      if (F.step >= 1) { F.at.copy(home); F.step = -1; this.steps++; }
+      const way = clamp01((F.step - F.begun) / (1 - F.begun));
+      if (F.step >= 0) F.at.lerpVectors(F.from, home, smoothstep(0, 1, way));
+      if (!hang) F.at.y = Math.max(on.ground(F.at.x, F.at.z), sole - below) + (F.step < 0 ? 0 : lift * Math.sin(Math.PI * Math.pow(way, 0.8)));
+      home.subVectors(F.at, c);
+      if (!hang) F.speed.subVectors(home, F.off).divideScalar(Math.max(dt, 1e-3)).clampLength(0, this.fresh ? 0 : 9);
+      F.off.copy(home);
       const e = 0.12;
       F.rise = damp(F.rise, below > 0.1 ? clamp((on.ground(F.at.x + f.x * e, F.at.z + f.z * e) - on.ground(F.at.x - f.x * e, F.at.z - f.z * e)) / (2 * e), -1, 1) : 0, this.fresh ? 1e3 : 14, dt);
     }
@@ -390,8 +443,9 @@ export class PilotView {
   private bend(a: string, b: string, from: THREE.Vector3, to: THREE.Vector3, la: number, lb: number, pole: THREE.Vector3) {
     const d = to.clone().sub(from);
     let L = d.length();
-    const max = (la + lb) * 0.999;
-    if (L > max) L = max;
+    // nearly straight it gives way softly, or knee and elbow would snap
+    const soft = 0.035, near = la + lb - soft;
+    if (L > near) L = near + soft * (1 - Math.exp((near - L) / soft)) * 0.999;
     d.normalize();
     const cosA = (la * la + L * L - lb * lb) / (2 * la * L);
     const x = Math.max(-1, Math.min(1, cosA)) * la, h = Math.sqrt(Math.max(0, la * la - x * x));
@@ -439,9 +493,10 @@ export class PilotView {
   }
 
   dispose() {
-    this.group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+    for (const l of this.looks) { l.far.dispose(); l.near?.dispose(); }
+    this.screen.geometry.dispose();
     this.mat.dispose();
-    (this.screen.material as THREE.Material).dispose();
+    this.screen.material.dispose();
     this.passenger?.dispose();
   }
 }
