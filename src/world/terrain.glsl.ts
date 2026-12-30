@@ -316,7 +316,9 @@ void main() {
   // ---- water: from the map close by, further out level ground that is bluer than it is red
   float blue = smoothstep(0.72, 0.9, raw.b / max(raw.g, 0.004)) * smoothstep(-0.012, 0.012, raw.b - raw.r * 1.02);
   float dark = smoothstep(0.06, 0.03, dot(raw, vec3(0.3, 0.6, 0.1))); // deep lakes are nearly black in some surveys, level meadows never are
-  float wet = max(smoothstep(0.75, 0.98, vWater.x) * max(blue, dark), smoothstep(0.35, 0.65, lake));
+  // far away the grid only knows where the lake surely is; from there to the shore the photo decides, not the corners of the grid
+  float level = smoothstep(0.03, 0.25, vWater.x) * smoothstep(0.980, 0.997, slope0.y);
+  float wet = max(max(smoothstep(0.75, 0.98, vWater.x) * max(blue, dark), level * blue), smoothstep(0.35, 0.65, lake));
   wet *= 1.0 - ice;
   // At sea level everything is water, except surf and beaches, which are bright.
   float sea = smoothstep(0.3, 0.95, vWater.y);
