@@ -8,7 +8,21 @@ import type { Terrain } from '../world/terrain';
 import { leafTexture, noLeaf } from '../world/flora/leafpics';
 import { CUTOUT, shared, sharedMaterial } from './shared';
 
-const VERT = /* glsl */ `
+/** Under a wing that lies on the grass the grass lies too. */
+const LAIN = /* glsl */ `
+uniform vec4 uLain;    // middle of its arc (x, z), direction from there to the middle of the wing
+uniform vec4 uLainGeo; // radius of the arc, half its angle, chord in the middle, how far it is down
+float upright(vec2 w) {
+  if (uLainGeo.w <= 0.0) return 1.0;
+  vec2 q = w - uLain.xy;
+  float r = length(q);
+  if (abs(r - uLainGeo.x) > uLainGeo.z) return 1.0;
+  float a = abs(atan(q.x * uLain.w - q.y * uLain.z, dot(q, uLain.zw))) / uLainGeo.y;
+  float ch = uLainGeo.z * sqrt(max(0.0, 1.0 - pow(min(1.0, 0.955 * a), 2.5))), off = abs(r - uLainGeo.x + 0.12 * ch) - 0.47 * ch;
+  return 1.0 - uLainGeo.w * (1.0 - smoothstep(-0.12, 0.10, max(off, (a - 1.0) * uLainGeo.y * r)));
+}
+`;
+const VERT = LAIN + /* glsl */ `
 in vec4 position;   // x, y 0..1, z, kind: 0 blade, 1 flower
 in vec4 aBlade;     // lean direction, half the width of the blade
 in vec4 aP;         // root relative to the mesh, height in metres
@@ -32,7 +46,7 @@ void main() {
   float r1 = aT.a, r2 = fract(aT.a * 37.31), r3 = fract(aT.a * 91.7);
   float s = sin(r1 * 6.283), c = cos(r1 * 6.283);
   vec3 root = (modelViewMatrix * vec4(aP.xyz, 1.0)).xyz * mat3(viewMatrix);
-  float d = length(root), size = aP.w * uGrown * smoothstep(uReach, uReach * 0.62, d);
+  float d = length(root), size = aP.w * uGrown * smoothstep(uReach, uReach * 0.62, d) * upright(root.xz + uCam.xz);
   if (uSnow.y > 0.0) size *= 1.0 - smoothstep(0.25, 0.6, snowOn(root + uCam, vec3(0.0, 1.0, 0.0)));
   bool flower = position.w > 0.5;
   if (flower && r2 > uBreeze.z * (1.0 - max(uFall.x, uFall.y))) size = 0.0;
@@ -105,7 +119,7 @@ function tuft(blades: number): THREE.InstancedBufferGeometry {
 
 // ---------------------------------------------------------------------- tufts further out
 
-const CARD_VERT = /* glsl */ `
+const CARD_VERT = LAIN + /* glsl */ `
 in vec3 position;   // x, y 0..1, z of two crossed cards
 in vec2 uv;
 in vec4 aP;
@@ -131,6 +145,7 @@ void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   vec3 root = (modelViewMatrix * vec4(aP.xyz, 1.0)).xyz * mat3(viewMatrix);
   float d = length(root), size = aP.w * uGrown * smoothstep(uSpan.x, uSpan.y, d) * (1.0 - smoothstep(uSpan.z, uSpan.w, d));
+  if (d < 40.0) size *= upright(root.xz + uCam.xz);
   if (uSnow.y > 0.0) size *= 1.0 - smoothstep(0.25, 0.6, snowOn(root + uCam, vec3(0.0, 1.0, 0.0)));
   if (size < 0.02) return;
   float r1 = aT.a, s = sin(r1 * 6.283), c = cos(r1 * 6.283), r2 = fract(r1 * 37.31);
