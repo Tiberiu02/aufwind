@@ -93,7 +93,8 @@ export class Party {
     if (lost) return `${lost > 1 ? `${lost} friends are` : 'One friend is'} here, but no direct connection comes about. Some mobile and office networks do not allow it: try the same Wi-Fi, or another network on one side.`;
     if (r?.deaf) return n ? 'The relays for the first contact do not answer. You stay together, but nobody else can join just now.' : 'The relays for the first contact do not answer. Some networks block them. Trying again.';
     if (n) return '';
-    return r?.relays ? 'Nobody else is here yet.' : 'Looking for the way to your friends.';
+    if (!r?.relays) return 'Looking for the way to your friends.';
+    return f.guest ? 'Nobody answers yet. You are connected as soon as the game is open on your friend’s side.' : 'Nobody else is here yet. Keep the game open, so that your friends find you.';
   }
 
   refresh(now = false) {

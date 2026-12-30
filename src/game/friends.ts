@@ -69,6 +69,8 @@ export class Friends {
   /** The last flight here, for the others and the report. */
   best: Result | null = null;
   full = false;
+  /** Came by a link. */
+  guest = false;
   private rank = NEW;
   /** On this clock: when the air of the group began, ms. */
   private zero = 0;
@@ -134,6 +136,7 @@ export class Friends {
   /** Into the group of a link. Its place is already on the screen. */
   join(i: Invitation) {
     this.code = i.code;
+    this.guest = true;
     const at = placeIn(location.search);
     this.air = { rev: 0, by: 'f'.repeat(16), site: at ? 'own' : this.app.world.site.id, cond: packWeather(i.cond ?? this.app.world.cond), ...(at ? { at } : {}) };
     this.connect();

@@ -311,6 +311,22 @@ describe('a group', () => {
     c.room.leave(); await settle(2);
     expect(a.room.here).toEqual([]);
   });
+  it('holds together through hours of coming, going and dead lines', async () => {
+    const R = rng(77), alive: ReturnType<typeof member>[] = [];
+    for (let round = 0; round < 60; round++) {
+      const u = R();
+      if (alive.length < 3 || (u < 0.35 && alive.length < 7)) alive.push(member(`x${round}`));
+      else if (u < 0.55) alive.splice(Math.floor(R() * alive.length), 1)[0].room.leave();
+      else if (u < 0.7) { const m = alive.splice(Math.floor(R() * alive.length), 1)[0]; m.end.close(); for (const p of m.peers) p.cut = true; } // battery empty
+      else if (u < 0.85) for (const p of alive[Math.floor(R() * alive.length)].peers) p.cut = true;
+      else alive[Math.floor(R() * alive.length)].room.wake();
+      await settle(R() * 9);
+    }
+    await settle(20);
+    for (const m of alive) expect(m.room.here.sort()).toEqual(alive.filter((o) => o !== m).map((o) => o.id).sort());
+    // everybody has been told of every coming and going, in turn
+    for (const m of alive) for (const id of new Set(m.log.map((l) => l.slice(1)))) { const l = m.log.filter((x) => x.slice(1) === id).map((x) => x[0] === '+'); l.forEach((plus, i) => expect(plus).toBe(i % 2 === 0)); }
+  });
   it('is never larger than it can be', async () => {
     const all = Array.from({ length: MOST }, (_, i) => member(`m${i}`)); await settle(8);
     for (const m of all) expect(m.room.here).toHaveLength(MOST - 1);
