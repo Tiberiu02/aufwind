@@ -1,5 +1,6 @@
 /** Everything that belongs to one site: terrain, sky, weather, and what stands on the ground. */
 import * as THREE from 'three';
+import { cores } from '../core/device';
 import { COVER } from '../workers/cover';
 import { DEG, clamp, damp, hashString, smoothstep } from '../core/math';
 import { Clouds } from '../render/clouds';
@@ -75,7 +76,7 @@ export class World implements Ground {
     this.terrain = new Terrain({
       season: seasonal(year), fog: !!cond.fog,
       geo: this.geo, imagery: IMAGERY[site.imagery], elevationMax: site.elevationMax, tint: site.tint ?? [1, 1, 1],
-      cells: q.cells, workers: q.workers, detail: q.detail, budget: q.budget, maxAnisotropy: Math.min(stage.maxAnisotropy, { low: 2, medium: 4, high: 4, ultra: 8 }[q.name]),
+      cells: q.cells, workers: Math.min(q.workers, Math.max(2, cores - 3)), detail: q.detail, budget: q.budget, maxAnisotropy: Math.min(stage.maxAnisotropy, { low: 2, medium: 4, high: 4, ultra: 8 }[q.name]),
       relief: q.relief, surface: q.surface, lidar: site.swiss, trees: q.forest.reach, mirror: q.mirror, dune: site.id === 'pilat', renderer: stage.renderer,
     });
     stage.scene.add(this.terrain.group);
@@ -90,7 +91,7 @@ export class World implements Ground {
     stage.scene.add(this.scenery.group);
     const u = this.terrain.uniforms;
     clear.forEach((c, i) => { u.uClear.value[i].set(c.ax, c.az, c.bx, c.bz); u.uClearR.value.setComponent(i, c.r); });
-    this.forest = new Forest(stage.renderer, this.geo, this.terrain, q.forest, site.flora, IMAGERY[site.imagery], site.swiss, site.larch ?? 0.15, this.shadows, clear, site.tint);
+    this.forest = new Forest(stage.renderer, this.geo, this.terrain, cores < 6 ? { ...q.forest, workers: 1 } : q.forest, site.flora, IMAGERY[site.imagery], site.swiss, site.larch ?? 0.15, this.shadows, clear, site.tint);
     this.scenery.forest = this.forest;
     stage.scene.add(this.forest.group);
     this.roads = new Roads(this.terrain, { ...q.life, leftHand: !!site.leftHand, train: site.train ?? null, postbus: site.swiss });

@@ -97,8 +97,16 @@ async function picture(url: string, x: number, y: number, dz: number, size: numb
 function blur(a: Float32Array, n: number) {
   const t = new Float32Array(a.length);
   for (let p = 0; p < n; p++) {
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const o = y * N + x; t[o] = (a[x ? o - 1 : o] + 2 * a[o] + a[x < N - 1 ? o + 1 : o]) * 0.25; }
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const o = y * N + x; a[o] = (t[y ? o - N : o] + 2 * t[o] + t[y < N - 1 ? o + N : o]) * 0.25; }
+    for (let y = 0; y < N; y++) {
+      const from = y * N, to = from + N - 1;
+      let l = a[from], m = l;
+      for (let o = from; o < to; o++) { const r = a[o + 1]; t[o] = (l + 2 * m + r) * 0.25; l = m; m = r; }
+      t[to] = (l + 3 * m) * 0.25;
+    }
+    for (let y = 0; y < N; y++) {
+      const up = y ? -N : 0, down = y < N - 1 ? N : 0;
+      for (let o = y * N, to = o + N; o < to; o++) a[o] = (t[o + up] + 2 * t[o] + t[o + down]) * 0.25;
+    }
   }
 }
 

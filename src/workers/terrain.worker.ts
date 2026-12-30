@@ -17,7 +17,8 @@ const DEM = 512;
 
 type Dem = Float32Array | null;
 const demCache = new Map<string, Promise<Dem>>();
-const DEM_KEEP = 56;
+/** A megabyte each, in every worker; phones have little to spare. */
+const demKeep = () => (cfg.cells > 32 ? 56 : 32);
 let demCanvas: OffscreenCanvasRenderingContext2D | null = null;
 
 const getBlob = (url: string, signal?: AbortSignal) => download(url, blobOf, signal);
@@ -76,7 +77,7 @@ function dem(z: number, x: number, y: number): Promise<Dem> {
   p = getBlob(fill(cfg.elevationUrl, z, x, y)).then((b) => (b ? decodeDem(b) : null));
   p.catch(() => demCache.delete(key));
   demCache.set(key, p);
-  if (demCache.size > DEM_KEEP) demCache.delete(demCache.keys().next().value!);
+  if (demCache.size > demKeep()) demCache.delete(demCache.keys().next().value!);
   return p;
 }
 
