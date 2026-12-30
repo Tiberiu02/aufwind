@@ -101,7 +101,7 @@ export class Ears {
     if (dt > 0) {
       const b = q.brakeL + q.brakeR, h = q.shift + q.bar, turn = Math.abs(g.canopyPitch - this.pitch) / dt;
       s.handling = damp(s.handling, s.flying ? clamp01((Math.abs(b - this.brakes) + 0.7 * Math.abs(h - this.hips)) / dt / 2.5) : 0, 9, dt);
-      s.rise = damp(s.rise, s.flying || g.phase === 'ready' || turn > 9 ? 0 : clamp01(turn / 1.3), 8, dt);
+      s.rise = damp(s.rise, s.flying || g.phase === 'ready' || turn > 9 ? 0 : clamp01(turn / 1.3) * (g.phase === 'inflate' ? 1 : 0.6), 8, dt);
       this.brakes = b; this.hips = h; this.pitch = g.canopyPitch;
     }
     s.steps = steps;

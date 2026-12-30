@@ -79,6 +79,8 @@ export class Sound {
   private stuck = 0;
   /** Airspeed without the gusts. */
   private calm = 0;
+  private last = 0;
+  private ease = 0;
   private steps = 0;
   private foot = 0;
   private readonly cows = new Map<number, number>();
@@ -223,15 +225,20 @@ export class Sound {
   /** The air at the ears, in the lines and in the cloth. */
   private air(dt: number, now: number, s: SoundScene) {
     const L = this.layers, t = this.t, own = s.near;
-    this.calm = this.calm ? damp(this.calm, s.airspeed, 0.7, dt) : s.airspeed;
+    // from one flight to the next, or to another moment of the film, the air changes over without a jolt
+    if (Math.abs(s.airspeed - this.last) > 4) { this.ease = 1; this.calm = s.airspeed; }
+    this.last = s.airspeed;
+    this.ease = damp(this.ease, 0, 1.4, dt);
+    this.calm = damp(this.calm, s.airspeed, 0.7, dt);
+    const tc = 0.07 + 0.4 * this.ease;
     // turbulence at the head, and gusts a little larger than life
-    const sway = (0.3 + 3.4 * Math.min(1.4, s.rough)) * (noise3(t * 2.3, 0.5, 3.5) + 0.5 * noise3(t * 6.1, 7.5, 1.5)) * clamp01(s.airspeed / 8);
+    const sway = (0.5 + 3.4 * Math.min(1.4, s.rough)) * (noise3(t * 2.3, 0.5, 3.5) + 0.5 * noise3(t * 6.1, 7.5, 1.5)) * clamp01(s.airspeed / 8);
     const v = Math.max(0, s.airspeed + 0.8 * clamp(s.airspeed - this.calm, -4, 5) + sway), x = v / 11;
     // twice the speed is about fifteen decibels; past trim it grows more slowly, as ears and loudspeakers do
     const law = (slow: number, fast: number) => x ** (x < 1 ? slow : fast);
     const pan = lerp(s.at, 0.42 * s.side + 0.14 * noise3(t * 0.6, 2.5, 8.5), own);
-    L.wind.set(dt, now, 0.2 * law(2.4, 1.65) * own, 140 + 37 * v, pan, 0.07);
-    L.hiss.set(dt, now, 0.06 * law(3.6, 2.3) * own, 2000 + 110 * v, pan * 1.2, 0.07);
+    L.wind.set(dt, now, 0.2 * law(2.4, 1.65) * own, 140 + 37 * v, pan, tc);
+    L.hiss.set(dt, now, 0.06 * law(3.6, 2.3) * own, 2000 + 110 * v, pan * 1.2, tc);
     // lines a millimetre thick sing at two hundred times the airspeed
     const sing = 0.2 * smoothstep(8, 21, v) * law(2, 1.1) * own;
     L.lineL.set(dt, now, sing, 176 * v * (1 + 0.05 * noise3(t * 1.1, 4.5, 6.5) + 0.03 * s.side), lerp(s.at, -0.65, own), 0.1);
@@ -276,7 +283,7 @@ export class Sound {
     const L = this.layers, t = this.t;
     L.leaves.set(dt, now, 0.17 * s.wood.level * clamp01((s.breeze + 0.6) / 7) * (1 + 0.5 * noise3(t * 0.45, 1.5, 4.5) + 0.25 * noise3(t * 1.7, 6.5, 4.5)), 1900 + 130 * s.breeze, s.wood.pan * 0.6, 0.3);
     L.falls.set(dt, now, 0.36 * s.falls.level ** 1.7, 500 + 1900 * s.falls.level, s.falls.pan * 0.8, 0.4);
-    L.road.set(dt, now, 0.45 * s.road.level, 620 + 500 * s.road.level, s.road.pan, 0.25);
+    L.road.set(dt, now, 0.36 * s.road.level, 620 + 500 * s.road.level, s.road.pan, 0.25);
     // ---- surf: every wave rises, breaks and runs out, and no two are alike
     const w = this.wave;
     if (t > w.at + w.long) { w.at = t; w.long = 6 + 5 * Math.random(); w.big = 0.55 + 0.45 * Math.random(); }
@@ -393,7 +400,8 @@ export class Sound {
     this.play(this.buffer(...applause(RATE, Math.min(7, people + 1), Math.floor(Math.random() * 1e6))), 0.9);
   }
 
-  private get audible() {
+  /** Is anything heard at all? */
+  get audible() {
     return !!this.ctx && this.ctx.state === 'running' && this.wanted && !this.hushed && !this.off;
   }
 
@@ -401,7 +409,6 @@ export class Sound {
   cut() {
     const c = this.ctx;
     this.bells = [];
-    this.calm = 0;
     if (!c) return;
     const old = this.shots;
     old.gain.setTargetAtTime(0, c.currentTime, 0.08);
@@ -423,8 +430,8 @@ export class Sound {
     else if (e === 'missed') { this.tone(294, 0.12, 0.08, 0); this.tone(220, 0.2, 0.08, 0.1); }
     else if (e === 'goal') [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.16, 0.11, i * 0.11));
     // ---- body and cloth
-    else if (e === 'touchdown') { const g = clamp(0.35 + 0.3 * hard, 0.35, 1.7); this.burst(0.2, 420, 130, 1.5 * g); this.burst(0.16, 2600, 900, 0.18 * g, 'bandpass', 0.01, pan, 0.012); if (hard > 2.2) this.burst(0.45, 1500, 500, 0.3 * (g - 0.7), 'bandpass', 0.07, 0, 0.05); }
-    else if (e === 'crash') { this.burst(0.42, 520, 110, 2.6); this.burst(0.3, 2400, 600, 0.6, 'bandpass', 0.02); this.burst(1.1, 1500, 420, 0.4, 'bandpass', 0.22, 0, 0.12); }
+    else if (e === 'touchdown') { const g = clamp(0.35 + 0.3 * hard, 0.35, 1.7); this.burst(0.2, 420, 130, 1.5 * g); this.burst(0.16, 2600, 900, 0.3 * g, 'bandpass', 0.01, pan, 0.012); if (hard > 2.2) this.burst(0.45, 1500, 500, 0.3 * (g - 0.7), 'bandpass', 0.07, 0, 0.05); }
+    else if (e === 'crash') { this.burst(0.42, 520, 110, 2.6); this.burst(0.3, 2400, 600, 1, 'bandpass', 0.02); this.burst(1.1, 1500, 420, 0.4, 'bandpass', 0.22, 0, 0.12); }
     else if (e === 'branches') { this.burst(0.3, 700, 160, 1.4); for (let i = 0; i < 11; i++) this.burst(0.05 + 0.1 * Math.random(), 1500 + 3000 * Math.random(), 700, 0.7 * (1 - i / 14), 'bandpass', 0.02 + i * 0.07 * (0.5 + Math.random()), Math.random() - 0.5); }
     else if (e === 'water') { this.burst(0.35, 900, 160, 1.7); this.burst(1.3, 3200, 700, 0.6, 'bandpass', 0.04, 0, 0.05); this.burst(1.6, 900, 300, 0.5, 'bandpass', 0.35, 0, 0.3); }
     else if (e === 'collapse') { this.burst(0.3, 1900, 260, 1.5 * hard, 'lowpass', 0, pan); this.burst(0.22, 3800, 1300, 0.5 * hard, 'bandpass', 0.05, pan); }

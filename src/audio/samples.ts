@@ -88,7 +88,7 @@ export function step(rate: number, on: Surface, seed: number) {
   else if (on === 'sand') puff(d, rate, R, 0.004, 0.022, 0.04, 400, 1900, 0.6);
   else if (on === 'rock') for (let k = 0; k < 22; k++) tick(d, rate, 0.002 + 0.11 * R() ** 1.6, 1500 * 2 ** (R() * 1.8), 0.0008 + 0.0014 * R(), 0.2 * R() ** 2);
   else for (let k = 0; k < 130; k++) tick(d, rate, 0.004 + 0.13 * R(), 700 * 2 ** (R() * 2.2), 0.0008 + 0.0015 * R(), 0.13 * R() ** 2);
-  return level(d, 0.1);
+  return level(d, on === 'grass' || on === 'sand' ? 0.1 : 0.066); // the ear is keener on crunching
 }
 
 /** People clapping, each with other hands and at another pace, until they tire. Two channels. */

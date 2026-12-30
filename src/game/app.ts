@@ -868,7 +868,7 @@ export class App {
       v.renderShadow(stage.renderer, stage.camera, Math.max(world.heightAt(g.pos[0], g.pos[2]), world.cond.fog && g.pos[1] > world.cond.fog ? world.cond.fog : -1e9));
       const inside = world.clouds?.inside ?? 0;
       this.white.style.opacity = mode === 'menu' || this.photo ? '0' : String((0.96 * inside).toFixed(3));
-      if (!still) this.sound.update(dt, this.ears.hear(dt, world, s, stage.camera, { steps: v.pilot.steps, head: this.rig.mode === 'pilot' && !film, vario: mode !== 'menu', presence: mode === 'menu' ? 0.4 : mode === 'loading' ? 0.6 : mode === 'replay' && !this.replay?.playing ? 0 : 1 }));
+      if (!still && this.sound.audible) this.sound.update(dt, this.ears.hear(dt, world, s, stage.camera, { steps: v.pilot.steps, head: this.rig.mode === 'pilot' && !film, vario: mode !== 'menu', presence: mode === 'menu' ? 0.4 : mode === 'loading' ? 0.6 : mode === 'replay' && !this.replay?.playing ? 0 : 1 }));
     } else {
       this.sound.update(dt, null);
       this.shiftView(dt);
