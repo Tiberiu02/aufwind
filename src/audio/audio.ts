@@ -237,7 +237,7 @@ export class Sound {
     const v = Math.max(0, s.airspeed + 0.8 * clamp(s.airspeed - this.calm, -4, 5) + sway), x = v / 11;
     // twice the speed is about fifteen decibels; past trim it grows more slowly, as ears and loudspeakers do
     const law = (slow: number, fast: number) => x ** (x < 1 ? slow : fast);
-    const pan = lerp(s.at, 0.42 * s.side + 0.14 * noise3(t * 0.6, 2.5, 8.5), own);
+    const pan = lerp(s.at, 0.6 * s.side + 0.14 * noise3(t * 0.6, 2.5, 8.5), own);
     L.wind.set(dt, now, 0.2 * law(2.4, 1.65) * own, 140 + 37 * v, pan, tc);
     L.hiss.set(dt, now, 0.06 * law(3.6, 2.3) * own, 2000 + 110 * v, pan * 1.2, tc);
     // lines a millimetre thick sing at two hundred times the airspeed
