@@ -19,7 +19,7 @@ import { ICON, alone, calm, clock, compass, duration, h, svg } from './dom';
 import { MapView, climbColor } from './map';
 
 /** What the colours of the signs mean. */
-const LEVELS = ['Relaxed', 'Some experience', 'Demanding'];
+const LEVELS = ['Relaxed', 'Moderate', 'Demanding'];
 /** Place and country, as far as they are known. */
 const where = (s: Site) => [s.place, s.country].filter(Boolean).join(', ');
 
@@ -218,7 +218,7 @@ export class Menu {
     for (const [b, made] of this.presets) { const on = (Object.keys({ ...made, ...this.cond }) as (keyof Conditions)[]).every((k) => made[k] === this.cond[k]); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
     const c = this.cond, u = this.units;
     const s = this.site, w = seasonAt({ lat: s.launch.lat, snow: s.snow }, c.dayOfYear), snow = w.amount > 0.5 && w.line < s.launch.altitude + 900 ? `, snow from ${u.altText(Math.round(w.line / 50) * 50)}` : '';
-    if (this.sum) this.sum.textContent = `${dateText(c.dayOfYear)}, ${clock(c.time)}, wind ${compass(c.windDir)} ${u.speed(c.windSpeed / 3.6)} ${u.speedUnit}, ${thermalWord(c.thermals)}, ${c.fog ? `fog up to ${u.altText(c.fog)}` : `cloud base ${u.altText(c.base)}`}${snow}`;
+    if (this.sum) this.sum.textContent = `${dateText(c.dayOfYear)}, ${clock(c.time)}, ${c.windSpeed ? `wind ${compass(c.windDir)} ${u.speed(c.windSpeed / 3.6)} ${u.speedUnit}` : 'no wind'}, ${thermalWord(c.thermals)}, ${c.fog ? `fog up to ${u.altText(c.fog)}` : `cloud base ${u.altText(c.base)}`}${snow}`;
   }
 
   /** Sheet for the flight of the day: nothing to choose, just go. */
@@ -364,15 +364,15 @@ export class Menu {
         weather, wings,
         h('label', { class: 'fold switch' }, h('span', { class: 'lb' }, 'Real air'), h('span', { class: 'sum' }, 'Collapses, stalls and full turbulence'), real),
         records.length ? h('p', { class: 'log' }, h('b', {}, 'Your logbook here '), records.join(', ')) : null,
+        s.own ? h('div', { class: 'foot log' }, h('b', {}, 'Your launch'), h('button', { class: 'plain', onclick: (e: Event) => void share(`Fly with me from ${s.name}: ${location.origin}${location.pathname}?at=${s.launch.lat.toFixed(5)},${s.launch.lon.toFixed(5)}`, e.currentTarget as HTMLButtonElement) }, 'Send it to a friend'), h('button', { class: 'plain', onclick: () => this.removeOwn(s) }, 'Remove it')) : null,
       ),
       h('footer', {},
         h('button', { class: 'go', onclick: () => this.hooks.fly('free') }, 'Fly'),
-        h('button', { class: `plain ${set.taught ? '' : 'first'}`, onclick: () => this.hooks.fly('lesson') }, 'First flight lesson'),
-        h('button', { class: 'plain', onclick: () => this.hooks.fly('rings') }, 'Rings'),
-        h('button', { class: 'plain', onclick: () => this.hooks.fly('race') }, 'Race'),
-        this.hooks.group() ? null : h('button', { class: 'plain', onclick: () => this.hooks.friends() }, 'Fly with friends'),
-        s.own ? h('button', { class: 'plain', onclick: (e: Event) => void share(`Fly with me from ${s.name}: ${location.origin}${location.pathname}?at=${s.launch.lat.toFixed(5)},${s.launch.lon.toFixed(5)}`, e.currentTarget as HTMLButtonElement) }, 'Send to a friend') : null,
-        s.own ? h('button', { class: 'plain', onclick: () => this.removeOwn(s) }, 'Remove this launch') : null,
+        // who has never landed is offered the lesson; rings and race are in the list of medals
+        h('button', { class: `plain ${set.taught ? '' : 'first'}`, onclick: () => this.hooks.fly('lesson') }, set.taught ? 'Lesson' : 'First flight lesson'),
+        set.taught ? h('button', { class: 'plain', onclick: () => this.hooks.fly('rings') }, 'Rings') : null,
+        set.taught ? h('button', { class: 'plain', onclick: () => this.hooks.fly('race') }, 'Race') : null,
+        this.hooks.group() ? null : h('button', { class: 'plain', onclick: () => this.hooks.friends() }, 'With friends'),
         this.status));
   }
 
@@ -514,7 +514,7 @@ export function pausePanel(parent: HTMLElement, touch: boolean, fast: boolean, s
   const key = (k: string, t: string) => [h('dt', {}, k), h('dd', {}, t)];
   const keys = touch
     ? h('dl', { class: 'keys' }, ...[['Left or right side, pull down', 'Brake that side to turn'], ['Both sides down', 'Slow down, and flare to land'], ['Slide a thumb sideways', 'Shift your weight'], ['Middle of the screen, drag', 'Look around'], ['Speed bar', 'Faster, half or full'], ['Big ears', 'Come down faster, steer by leaning']].flatMap(([a, b]) => key(a, b)))
-    : h('dl', { class: 'keys' }, ...[['A D or ← →', 'Turn'], ['Shift with a turn', 'Turn hard'], ['S or ↓', 'Both brakes: slow down, flare'], ['W or ↑', 'Speed bar'], ['Q E', 'Left or right brake alone'], ['B', 'Big ears: come down faster'], ['Space', 'Run'], ['C', 'Camera'], ['Drag, wheel', 'Look around, zoom'], ['M', 'Map'], ['F', 'Photo'], ['X', 'Smoke'], ['T', 'Time four times faster'], ['L', 'Names of peaks and places'], ['N', 'Sound'], ['R', 'Back to launch']].flatMap(([a, b]) => key(a, b)));
+    : h('dl', { class: 'keys' }, ...[['A D or ← →', 'Turn'], ['Shift with a turn', 'Turn hard'], ['S or ↓', 'Both brakes: slow down, flare'], ['W or ↑', 'Speed bar'], ['Q E', 'Left or right brake alone'], ['B', 'Big ears: come down faster'], ['Space', 'Run'], ['C', 'Camera'], ['Drag, wheel', 'Look around, zoom'], ['M', 'Map'], ['F', 'Photo'], ['X', 'Smoke'], ['T', 'Time four times faster'], ['L', 'Names of peaks and places'], ['N', 'Sound'], ['R', 'Back to launch'], ...(friends === 'Friends' ? [['J', 'Call your friends']] : [])].flatMap(([a, b]) => key(a, b)));
   const d = dialog(parent, 'pause', h('h2', {}, 'Paused'),
     h('div', { class: 'acts' },
       h('button', { class: 'go', onclick: () => { d.close(); hooks.resume(); } }, 'Keep flying'),

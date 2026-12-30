@@ -37,7 +37,7 @@ export function logbook(parent: HTMLElement, store: Store, u: Units) {
         h('span', { class: 'medals' }, ...[...e.medals].sort((p, q) => q - p).map((m) => h('i', { class: `medal m${m}` }))),
         h('span', { class: 'n' }, h('b', {}, duration(e.time)), h('small', {}, 'airtime')),
         h('span', { class: 'n' }, h('b', {}, `+${u.altText(e.gain)}`), h('small', {}, 'gained')),
-        h('span', { class: 'n far' }, h('b', {}, e.xc >= 2 ? `${e.xc.toFixed(1)}` : u.dist(e.far)), h('small', {}, e.xc >= 2 ? 'XC points' : 'from launch'))));
+        h('span', { class: 'n far' }, h('b', {}, e.xc >= 2 ? `${e.xc.toFixed(1)}` : u.dist(e.far)), h('small', {}, e.xc >= 2 ? 'cross-country' : 'from launch'))));
     }
     shown += 25;
     more.hidden = shown >= b.length;
