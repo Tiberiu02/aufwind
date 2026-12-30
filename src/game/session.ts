@@ -140,7 +140,6 @@ export class Session {
   settle() {
     if (this.phase !== 'ready') return;
     this.placeOnGround(this.feet.x, this.feet.z);
-    this.canopyPitch = this.layAngle();
   }
 
   /** Start in the air, for practice and for the menu backdrop. */
@@ -166,9 +165,9 @@ export class Session {
   }
 
   /** The canopy on the ground behind the pilot: angle back from vertical. */
-  private layAngle() {
-    const L = this.g.lineLength, bx = this.feet.x - Math.sin(this.heading) * L, bz = this.feet.z + Math.cos(this.heading) * L;
-    const dy = this.ground.heightAt(bx, bz) - (this.feet.y + STAND);
+  layAngle() {
+    const L = this.g.lineLength, p = this.g.pos, bx = p[0] - Math.sin(this.heading) * L, bz = p[2] + Math.cos(this.heading) * L;
+    const dy = this.ground.heightAt(bx, bz) - (p[1] + this.g.pilotY + HANG);
     return clamp(Math.PI / 2 - Math.asin(clamp(dy / L, -0.9, 0.9)), 0.5, 2.2);
   }
 
@@ -363,8 +362,8 @@ export class Session {
     const go = inp.launch || hop;
 
     if (this.phase === 'ready') {
-      this.canopyPitch = this.layAngle();
-      this.inflation = 0.12;
+      this.canopyPitch = approach(this.canopyPitch, this.layAngle(), 1.5 * dt);
+      this.inflation = damp(this.inflation, 0.12, 1.5, dt);
       this.runSpeed = damp(this.runSpeed, 0, 6, dt);
       if (go) { this.enter('inflate'); this.onEvent('inflate'); }
     }
@@ -538,12 +537,5 @@ export class Session {
       this.trackTimer = 1;
       this.track.push({ t: this.time, x: g.pos[0], y: g.pos[1], z: g.pos[2], climb: this.varioAvg });
     }
-  }
-
-  /** Feet level relative to the hang point, for planting the legs. Worked out from the ground, so that it holds in a replay as well. */
-  get footY() {
-    if (this.phase === 'fly' || this.phase === 'tree' || this.phase === 'line' || this.phase === 'water') return -STAND;
-    const p = this.g.pos;
-    return clamp(this.ground.heightAt(p[0], p[2]) - (p[1] + this.g.pilotY + HANG), -STAND, 0.4 - STAND);
   }
 }

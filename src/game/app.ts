@@ -890,10 +890,9 @@ export class App {
 
     if (s && this.view) {
       const v = this.view, g = s.g;
-      const pose = s.phase === 'fly' ? (s.agl < 9 && s.flightTime > 6 ? 'stand' : s.flightTime < 1.6 ? 'run' : 'fly') : s.phase === 'crashed' || s.phase === 'tree' ? 'fallen' : s.runSpeed > 0.3 ? 'run' : 'stand';
       const still = mode === 'paused' || mode === 'photo';
       if (mode === 'replay' && this.replay) { this.replay.update(dt); this.retell(s, this.replay.t); this.smoke?.replay(this.replay.t, this.rec, s, world.weather); }
-      if (!still) v.update(this.time, dt, pose, s.runSpeed, s.rough, s.canopyPitch, s.inflation, s.footY, undefined, s.canopyPitch > 0.7 ? s.layRoll : 0, this.overGround);
+      if (!still) v.update(this.time, dt, s, this.overGround);
       const film = mode === 'replay' && this.replay?.view === 'film' ? this.replay : null;
       if (this.photo) this.photo.apply(dt); else if (film) film.film.update(dt, film.t, film.pace, s, stage.camera); else this.rig.update(still ? 0 : dt, s, v, mode === 'flying' ? steps : mode === 'replay' && this.replay ? this.replay.pace : 1);
       if (!this.photo) this.shiftView(dt);

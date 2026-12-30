@@ -144,6 +144,11 @@ export class Menu {
     this.today.classList.toggle('on', !!this.day);
   }
 
+  /** On phones: the sheet of a site lies over the list. */
+  get over() {
+    return this.root.classList.contains('open') && !!this.sheet.querySelector<HTMLElement>('.back')?.offsetParent;
+  }
+
   show(v: boolean) {
     this.root.hidden = !v;
     if (v) { this.render(); (this.day ? this.today : this.boards.get(this.site.id))?.scrollIntoView({ block: 'nearest' }); }

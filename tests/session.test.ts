@@ -16,6 +16,8 @@ const air = (speed: number, up = 0) => ({
 }) as unknown as Weather;
 const ground = (h: (d: number) => number): Ground => ({ heightAt: (_x, z) => h(-z), isWater: () => false, obstacle: () => null });
 const slope = (deg: number) => ground((d) => 1500 - Math.max(-60, d) * Math.tan(deg * DEG));
+/** Where the soles are below the hang point, over ground at 500 m: the legs give, but do not grow. */
+const footY = (s: Session) => (/water|tree|line|fly/.test(s.phase) ? -1.32 : Math.min(-0.92, Math.max(-1.32, 500 - (s.g.pos[1] + s.g.pilotY + HANG))));
 const hands: PilotInput = { brakeL: 0, brakeR: 0, shift: 0, bar: 0, launch: false };
 
 function launch(g: Ground, wind: number, wing = WINGS[1], up = 0) {
@@ -111,14 +113,14 @@ describe('landing', () => {
     for (let i = 0; i < 60 * 30 && !s.over; i++) {
       s.update(1 / 60, { ...hands, brakeR: 0.35, shift: 0.6 });
       if (was) { step = Math.max(step, Math.abs(s.g.pos[1] - y)); if (s.phase !== was) turn = Math.abs(s.g.bank - bank); }
-      if (s.phase === 'runout') knees = Math.max(knees, s.footY + 1.32);
+      if (s.phase === 'runout') knees = Math.max(knees, footY(s) + 1.32);
       bank = s.g.bank; y = s.g.pos[1]; was = s.phase;
     }
     expect(s.phase).toBe('landed');
     expect(turn).toBeLessThan(0.06);
     expect(step).toBeLessThan(0.05);
     expect(knees).toBeGreaterThan(0.03);
-    expect(s.footY).toBeCloseTo(-1.32, 2);
+    expect(footY(s)).toBeCloseTo(-1.32, 2);
   });
   it('without a flare the pilot still walks away, but faster', () => {
     const s = approach(0);
@@ -136,7 +138,7 @@ describe('landing', () => {
       for (let i = 0; i < 60 * 30; i++) { s.update(1 / 60, hands); jump = Math.max(jump, Math.abs(s.g.pos[1] - last)); last = s.g.pos[1]; }
       expect(s.phase).toBe(what === 'house' ? 'crashed' : what);
       expect(jump, what).toBeLessThan(0.12); // never moved about in one go
-      const feet = s.g.pos[1] + s.g.pilotY + HANG + s.footY - 500;
+      const feet = s.g.pos[1] + s.g.pilotY + HANG + footY(s) - 500;
       if (what === 'tree') expect(feet).toBeGreaterThan(y); else expect(Math.abs(feet - y), what).toBeLessThan(0.1);
       if (what === 'house') expect(s.g.pos[2]).toBeGreaterThan(-61);
     }
