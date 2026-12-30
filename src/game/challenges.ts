@@ -3,7 +3,7 @@ import { DEG, clamp } from '../core/math';
 import type { Session } from './session';
 import type { Site } from './sites';
 
-export type ChallengeId = 'rings' | 'race' | 'spot' | 'climb' | 'low' | 'tricks';
+export type ChallengeId = 'rings' | 'race' | 'spot' | 'climb' | 'xc' | 'low' | 'tricks';
 /** 0 none, 1 bronze, 2 silver, 3 gold. */
 export type Medal = 0 | 1 | 2 | 3;
 export const MEDALS = ['', 'Bronze', 'Silver', 'Gold'] as const;
@@ -18,7 +18,7 @@ export interface Challenge {
   less?: boolean;
   /** Has its own course to start on; the others count on every flight. */
   course?: boolean;
-  unit: 'rings' | 'time' | 'metres' | 'height' | 'points';
+  unit: 'rings' | 'time' | 'metres' | 'height' | 'points' | 'xc';
 }
 
 /** Down a mountain, and along a slope that is flown in the wind. */
@@ -37,6 +37,7 @@ export function challengesFor(s: Site): Challenge[] {
     { id: 'race', name: 'Race to goal', how: 'Around two turnpoints to the landing field', levels: [0, 0, 0], less: true, course: true, unit: 'time' },
     { id: 'spot', name: 'Spot landing', how: 'Touch down close to the middle of the target', levels: [25, 8, 2], less: true, unit: 'metres' },
     { id: 'climb', name: 'Climb', how: soar ? 'Gain height in the wind over the slope' : 'Gain height in thermals', levels: soar ? [round(top * 0.3, 10), round(top * 0.6, 10), round(top, 10)] : [round(top * 0.15, 50), round(top * 0.45, 50), round(top, 50)], unit: 'height' },
+    { id: 'xc', name: 'Cross-country', how: soar ? 'Up and down the coast: a point for every kilometre over up to three turning points' : 'Fly far, cloud to cloud: a point for every kilometre over up to three turning points, more for a triangle', levels: soar ? [3, 6, 12] : [6, 15, 30], unit: 'xc' },
     { id: 'low', name: 'Low pass', how: 'Fly less than 12 m above the ground, away from launch', levels: soar ? [800, 2500, 6000] : [250, 800, 2000], unit: 'metres' },
     { id: 'tricks', name: 'Tricks', how: 'Wingovers, steep circles and spirals, well above the ground', levels: [300, 1000, 3000], unit: 'points' },
   ];

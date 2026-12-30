@@ -26,7 +26,8 @@ Launches and landing fields are where they are in reality, mostly as mapped in O
 
 ## What to do there
 
-- **Medals.** Six challenges at every site: 24 rings laid along the real slopes, a race around two turnpoints, spot landing, climb, low pass, tricks. Medals buy colours for the wing.
+- **Medals.** Seven challenges at every site: 24 rings laid along the real slopes, a race around two turnpoints, spot landing, climb, cross-country, low pass, tricks. Medals buy colours for the wing.
+- **Cross-country.** The world has no edge. Climb under a cloud, glide to the next one, and see your flight scored as pilots do it: distance over up to three turning points, more for a triangle.
 - **Flight of the day.** Everyone gets the same site, weather, glider and task; fly it every day to keep your streak.
 - **Ghosts and friends.** On rings and races your best flight flies along. The report turns a finished course into a link: whoever opens it flies against your ghost, in the same weather and with the same wing. The whole flight is in the link; there is no server.
 - **Seasons and weather.** Snow down to the snow line of the date, golden larches in October, bare trees in winter, a sea of fog with a glory around your shadow, or the weather at the site right now.

@@ -78,6 +78,7 @@ export class MapView {
     if (m.line && m.line.length > 1) {
       g.beginPath();
       m.line.forEach((p, i) => (i ? g.lineTo(X(p.x), Y(p.z)) : g.moveTo(X(p.x), Y(p.z))));
+      g.strokeStyle = 'rgba(255,255,255,.8)'; g.lineWidth = 4 * scale; g.stroke();
       g.strokeStyle = '#000'; g.setLineDash([6 * scale, 5 * scale]); g.lineWidth = 1.5 * scale; g.stroke(); g.setLineDash([]);
     }
 

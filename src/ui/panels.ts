@@ -8,6 +8,7 @@ import { MEDALS, challengesFor, type Challenge, type Medal } from '../game/chall
 import type { Session } from '../game/session';
 import { SITES, type Site } from '../game/sites';
 import type { Best, Settings, Store, Units } from '../game/store';
+import { XC_NAMES, type XcFlight } from '../game/xc';
 import type { World } from '../game/world';
 import { canFog, conditionsOn, defaultConditions, fogDay } from '../game/conditions';
 import { dateText, hours, seasonAt } from '../world/season';
@@ -309,7 +310,7 @@ export class Menu {
         h('p', { class: 'blurb' }, s.blurb),
         h('figure', {}, this.profile, h('figcaption', {}, `Launch ${u.altText(s.launch.altitude)}, landing ${s.landing.name} ${u.altText(s.landing.altitude)}, ${u.altText(drop)} of height to fly down`)),
         h('p', { class: 'tip' }, h('b', {}, 'Local knowledge '), s.tip),
-        h('details', { class: 'fold', open: set.challengesOpen, ontoggle: (e: Event) => { set.challengesOpen = (e.target as HTMLDetailsElement).open; store.save(); } }, h('summary', {}, h('span', { class: 'lb' }, 'Medals'), h('p', { class: 'sum' }, got ? `${got} of ${challengesFor(s).length} challenges done here` : 'Rings, race, landings, climbs, low passes, tricks')), tasks),
+        h('details', { class: 'fold', open: set.challengesOpen, ontoggle: (e: Event) => { set.challengesOpen = (e.target as HTMLDetailsElement).open; store.save(); } }, h('summary', {}, h('span', { class: 'lb' }, 'Medals'), h('p', { class: 'sum' }, got ? `${got} of ${challengesFor(s).length} challenges done here` : 'Rings, race, landings, climbs, distance, low passes, tricks')), tasks),
         weather, wings,
         h('label', { class: 'fold switch' }, h('span', { class: 'lb' }, 'Real air'), h('span', { class: 'sum' }, 'Collapses, stalls and full turbulence'), real),
         records.length ? h('p', { class: 'log' }, h('b', {}, 'Your logbook here '), records.join(', ')) : null,
@@ -470,7 +471,7 @@ export function creditsPanel(parent: HTMLElement) {
 
 /** A result in the unit of its challenge. */
 export function resultText(c: Challenge, v: number, u: Units) {
-  return c.unit === 'time' ? duration(v) : c.unit === 'rings' ? `${v} rings` : c.unit === 'height' ? u.altText(v) : c.unit === 'points' ? `${Math.round(v)} points` : v < 100 && c.less ? `${v.toFixed(1)} m` : u.dist(v);
+  return c.unit === 'time' ? duration(v) : c.unit === 'rings' ? `${v} rings` : c.unit === 'height' ? u.altText(v) : c.unit === 'points' ? `${Math.round(v)} points` : c.unit === 'xc' ? `${v.toFixed(1)} points` : v < 100 && c.less ? `${v.toFixed(1)} m` : u.dist(v);
 }
 
 // ------------------------------------------------------------------------ flight report
@@ -485,6 +486,7 @@ export interface Report {
   /** Metres flown low, and points for tricks. */
   low: number;
   tricks: number;
+  xc: XcFlight | null;
   day: { text: string; line: string; streak: number } | null;
   /** The outcome against a friend's flight, and a text with a link to fly against this one. */
   duel: { line: string; text: string | null } | null;
@@ -508,11 +510,11 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
   const baro = h('canvas', { width: 860, height: 520, role: 'img', 'aria-label': 'Altitude over time' });
   const map = h('canvas', { width: 860, height: 520, role: 'img', 'aria-label': 'Map of the flight' });
   drawBaro(baro, s, u, world);
-  const mv = new MapView(world.site, world.geo);
+  const mv = new MapView(world.site, world.geo), far = r.xc && r.xc.distance > 2000 ? r.xc : null;
   const xs = [...s.track.map((p) => p.x), s.target.x, s.launchPos.x], zs = [...s.track.map((p) => p.z), s.target.z, s.launchPos.z];
   const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
   const mpp = Math.max((x1 - x0) / 700, (z1 - z0) / 400, 0.8);
-  const paint = () => mv.draw(map.getContext('2d')!, 860, 520, (x0 + x1) / 2, (z0 + z1) / 2, mpp, { x: s.g.pos[0], z: s.g.pos[2], course: s.heading, track: s.track, target: s.target, launch: s.launchPos }, 1.6);
+  const paint = () => mv.draw(map.getContext('2d')!, 860, 520, (x0 + x1) / 2, (z0 + z1) / 2, mpp, { x: s.g.pos[0], z: s.g.pos[2], course: s.heading, track: s.track, target: s.target, launch: s.launchPos, line: far?.route }, 1.6);
   paint();
   let n = 0;
   const tm = setInterval(() => { paint(); if (++n > 14) clearInterval(tm); }, 400);
@@ -527,6 +529,7 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
       row('Highest point', u.altText(st.maxAlt)),
       row('Height gained', u.altText(st.gain), r.broke.includes('gain')),
       row('Furthest from launch', u.dist(st.distance), r.broke.includes('distance')),
+      far ? row(`${XC_NAMES[far.kind][0].toUpperCase()}${XC_NAMES[far.kind].slice(1)}, ${u.dist(far.distance)}`, `${far.points.toFixed(1)} points`) : null,
       row('Best climb', `${u.vario(Math.max(0, st.maxClimb))} ${u.varioUnit}`),
       row('Top speed', `${u.speed(st.maxSpeed)} ${u.speedUnit}`),
       s.phase === 'landed' ? row('To the target', u.dist(spot), r.broke.includes('spot')) : null,

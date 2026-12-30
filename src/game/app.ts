@@ -14,6 +14,7 @@ import { Picker } from '../ui/picker';
 import { Menu, creditsPanel, pausePanel, reportPanel, resultText, settingsPanel } from '../ui/panels';
 import { Autopilot } from './autopilot';
 import { dailyFor, streak } from './daily';
+import { XC_NAMES, scoreFlight, type XcFlight } from './xc';
 import { decodeDuel, encodeDuel, type Course, type Duel } from './duel';
 import { painted, liveryById } from './liveries';
 import { scout, siteKey } from './anywhere';
@@ -159,7 +160,7 @@ export class App {
     for (const f of w.site.alternates ?? []) circles.push({ ...w.geo.toLocal(f), r: 45, color: '#1a5c9e', label: f.name });
     if (t) t.points.forEach((p, i) => circles.push({ x: p.x, z: p.z, r: p.r, color: i < t.index ? '#8e969b' : '#d52b1e', label: i < 2 ? String(i + 1) : undefined, fill: i === t.index }));
     if (w.showLift) for (const q of w.weather.thermals) if (q.active > 0.15) { const l = w.weather.lean(q, y); circles.push({ x: q.x + l.x, z: q.z + l.z, r: q.radius, color: '#0b7a3b', fill: true }); }
-    return { others: w.showTraffic ? w.traffic.positions : [], line: t ? [w.launch, ...t.points] : undefined, circles };
+    return { others: w.showTraffic ? w.traffic.positions : [], line: t ? [w.launch, ...t.points] : this.xc && this.xc.distance > 2500 ? this.xc.route : undefined, circles };
   }
 
   // ------------------------------------------------------------------ worlds
@@ -274,6 +275,8 @@ export class App {
     if (this.race && !this.task) { this.task = new Task(this.world); this.stage.scene.add(this.task.group); }
     this.hud.begin(this.world);
     this.judge = new Judge();
+    this.xc = null;
+    this.xcTimer = 0;
     this.rec = new Recorder();
     if (this.task || this.rings) {
       const w = this.world, o = { x: w.launch.x, y: w.site.launch.altitude, z: w.launch.z }, course = this.task ? 'race' : 'rings', rival = this.menu.duel, best = rival?.course === course ? rival : this.store.ghost(w.site.id, course);
@@ -356,6 +359,10 @@ export class App {
     this.profileTimer = 0;
   }
 
+  /** Cross-country distance so far. */
+  private xc: XcFlight | null = null;
+  private xcTimer = 0;
+
   /** Challenges: what the flight has brought so far, and what comes next. */
   private compete(dt: number, s: Session) {
     const { judge, hud, units: u, rings: r } = this;
@@ -369,17 +376,20 @@ export class App {
       if (e && r.finished) hud.say(`${r.hits} of ${n} rings. Now land safely`, 5);
       if (r.next && s.phase === 'fly') { const d = Math.hypot(r.next.x - s.g.pos[0], r.next.z - s.g.pos[2]); hud.goal = { x: r.next.x, z: r.next.z, name: `ring ${r.index + 1}`, left: d }; }
     }
-    const race = this.task;
+    if ((this.xcTimer -= dt) < 0 && s.flightTime > 60) { this.xcTimer = 8; this.xc = scoreFlight([...s.track, { x: s.g.pos[0], z: s.g.pos[2] }], 60); }
+    const race = this.task, xc = this.xc;
     if (r?.ready && !r.finished) hud.setScore(`${r.hits} of ${r.rings.length}`, r.index - r.hits ? `rings, ${r.index - r.hits} missed` : 'rings');
     else if (race && race.finish === null && s.flightTime > 0) hud.setScore(duration(s.flightTime), `gold under ${duration(raceLevels(race.length)[2])}`);
     else if (judge.pass > 20) hud.setScore(`${Math.round(judge.pass)} m`, 'low pass');
     else if (judge.chain && judge.points) hud.setScore(`${judge.points}`, 'points for tricks');
+    else if (!r && !race && xc && xc.distance > 2500 && s.phase === 'fly') hud.setScore(u.dist(xc.distance), `${XC_NAMES[xc.kind]}, ${xc.points.toFixed(1)} points`);
     else hud.setScore('');
 
     const st = s.stats;
     this.check('climb', st.gain, u.altText(st.gain));
     this.check('low', judge.low, u.dist(judge.low));
     this.check('tricks', judge.points, `${judge.points} points`);
+    if (xc) this.check('xc', xc.points, `${u.dist(xc.distance)}, ${xc.points.toFixed(1)} points`);
     if (r) this.check('rings', r.hits, `${r.hits} of ${r.rings.length}`);
     if (race?.finish) this.check('race', race.finish, duration(race.finish));
     if (s.phase === 'landed') this.check('spot', st.toTarget, `${st.toTarget.toFixed(1)} m from the middle`);
@@ -432,16 +442,17 @@ export class App {
     this.store.save();
     const broke = st.duration > 5 ? this.store.record(w.site.id, { duration: st.duration, gain: st.gain, distance: st.distance, spot: s.phase === 'landed' ? st.toTarget : null, race: this.task?.finish ?? null }) : [];
     if (broke.length) this.sound.event('goal');
+    this.xc = st.duration > 60 ? scoreFlight(s.track) : null;
     if (!this.lessonMode && st.duration > 5) {
       // best results count even without a new medal
       const keep = (id: ChallengeId, v: number | null | undefined) => { const c = this.challenges.find((x) => x.id === id); if (c && v !== null && v !== undefined && (c.less || v > 0)) this.store.win(w.site.id, id, v, medalFor(c, v), !!c.less); };
-      keep('climb', st.gain); keep('low', this.judge.low); keep('tricks', this.judge.points);
+      keep('climb', st.gain); keep('low', this.judge.low); keep('tricks', this.judge.points); keep('xc', this.xc?.points);
       keep('rings', this.rings?.hits); keep('race', this.task?.finish);
       if (s.phase === 'landed') keep('spot', st.toTarget);
-      const now: Partial<Record<ChallengeId, number>> = { climb: st.gain, low: this.judge.low, tricks: this.judge.points, rings: this.rings?.hits };
+      const now: Partial<Record<ChallengeId, number>> = { climb: st.gain, low: this.judge.low, tricks: this.judge.points, rings: this.rings?.hits, xc: this.xc?.points };
       const day = this.menu.day;
       if (day) {
-        const c = this.challenges.find((x) => x.id === day.challenge.id)!, v = { climb: st.gain, low: this.judge.low, tricks: this.judge.points, rings: this.rings?.hits ?? 0, race: this.task?.finish ?? Infinity, spot: s.phase === 'landed' ? st.toTarget : Infinity }[c.id];
+        const c = this.challenges.find((x) => x.id === day.challenge.id)!, v = { climb: st.gain, low: this.judge.low, tricks: this.judge.points, xc: this.xc?.points ?? 0, rings: this.rings?.hits ?? 0, race: this.task?.finish ?? Infinity, spot: s.phase === 'landed' ? st.toTarget : Infinity }[c.id];
         this.store.flewDay(day.key, Number.isFinite(v) ? v : 1e9, medalFor(c, v), !!c.less);
       }
       for (const x of this.won) x.value = now[x.challenge.id] ?? x.value;
@@ -449,7 +460,7 @@ export class App {
     const slope = w.terrain.normalAt(s.g.pos[0], s.g.pos[2], 12);
     const steep = Math.acos(clamp(slope.y, 0, 1)) / DEG;
     const relaunch = s.phase === 'landed' && steep > 9 && steep < 38 ? () => this.relaunch(Math.atan2(slope.x, -slope.z)) : null;
-    const data = { session: s, world: w, broke, race: this.task?.finish ?? null, rings: this.rings?.ready ? ([this.rings.hits, this.rings.rings.length] as [number, number]) : null, won: this.won, low: this.judge.low, tricks: this.judge.points, day: this.dayReport(), duel: this.duelReport() };
+    const data = { session: s, world: w, broke, race: this.task?.finish ?? null, rings: this.rings?.ready ? ([this.rings.hits, this.rings.rings.length] as [number, number]) : null, won: this.won, low: this.judge.low, tricks: this.judge.points, xc: this.xc, day: this.dayReport(), duel: this.duelReport() };
     const show = () => (this.dialog = reportPanel(this.ui, data, this.units, {
       watch: this.rec.length > 8 ? () => this.watch() : null,
       again: () => { this.dialog = null; this.restart(); },

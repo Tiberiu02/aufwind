@@ -130,6 +130,19 @@ export interface WeatherSetup {
 
 const tmp3 = new Float64Array(3);
 
+/** 1 on the lower half of slopes that are worth the name, 0 near their tops and on flat land. `k` is a block of cells, about 900 m. */
+function depthMap(h: Float32Array, n: number, k: number): Float32Array {
+  const m = Math.ceil(n / k), lo = new Float32Array(m * m).fill(1e9), hi = new Float32Array(m * m).fill(-1e9), out = new Float32Array(n * n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const b = ((j / k) | 0) * m + ((i / k) | 0), v = h[j * n + i]; if (v < lo[b]) lo[b] = v; if (v > hi[b]) hi[b] = v; }
+  for (let bj = 0; bj < m; bj++) for (let bi = 0; bi < m; bi++) {
+    let a = 1e9, z = -1e9;
+    for (let j = Math.max(0, bj - 2); j <= Math.min(m - 1, bj + 2); j++) for (let i = Math.max(0, bi - 2); i <= Math.min(m - 1, bi + 2); i++) { a = Math.min(a, lo[j * m + i]); z = Math.max(z, hi[j * m + i]); }
+    if (z - a < 350) continue;
+    for (let j = bj * k; j < Math.min(n, (bj + 1) * k); j++) for (let i = bi * k; i < Math.min(n, (bi + 1) * k); i++) { const f = (h[j * n + i] - a) / (z - a); out[j * n + i] = smoothstep(0.02, 0.14, f) * (1 - smoothstep(0.36, 0.5, f)); }
+  }
+  return out;
+}
+
 export class Weather {
   readonly cond: Conditions;
   t = 0;
@@ -325,9 +338,14 @@ export class Weather {
       if (s.launch && !s.coastal && Math.hypot(s.launch.x - hs.x, s.launch.z - hs.z) < 900) continue;
       if (!this.thermals.some((t) => Math.hypot(t.x - hs.x, t.z - hs.z) < 800)) push(hs.x, hs.z, hs.strength, true);
     }
+    // Summits and ridges have the best triggers, but the lower slopes work too: every third one
+    // is looked for there, so that a pilot who has sunk below the ridges finds a way up again.
+    const deep = depthMap(h, n, Math.max(1, Math.round(900 / cell)));
     for (let q = this.thermals.length; q < 112; q++) {
-      let best = -1, v = 0;
-      for (let o = 0; o < pot.length; o++) if (pot[o] > v) { v = pot[o]; best = o; }
+      const low = q % 3 === 2;
+      let best = -1, v = 0, w = 0;
+      for (let o = 0; o < pot.length; o++) { const p = low ? pot[o] * deep[o] : pot[o]; if (p > w) { w = p; v = pot[o]; best = o; } }
+      if (low && (best < 0 || v < first * 0.16)) continue;
       if (best < 0) break;
       if (!first) first = v;
       if (v < first * 0.16) break;
