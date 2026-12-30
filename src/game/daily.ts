@@ -26,7 +26,7 @@ export function dailyFor(d: Date): Daily {
   const day = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000), round = Math.floor(day / SITES.length), S = rng(hashString(`round ${round}`)), order = SITES.map((s) => ({ s, k: S() })).sort((a, b) => a.k - b.k);
   const site = order[day % SITES.length].s, c = site.conditions, soar = soaring(site), height = site.launch.altitude - site.landing.altitude;
   const kinds: ChallengeId[] = soar ? ['rings', 'low', 'climb', 'spot', 'race'] : ['rings', 'rings', 'race', 'spot', 'climb', height > 800 ? 'tricks' : 'race'];
-  const id = pick(kinds), wing = pick(WINGS.filter((w) => !(soar && w.id === 'falcon')));
+  const id = pick(kinds), wing = pick(WINGS.filter((w) => !(soar && (w.id === 'falcon' || w.id === 'pelican'))));
   let cond: Conditions = { windDir: c.windDir, windSpeed: c.windSpeed, thermals: c.thermals, base: c.base, time: c.time, dayOfYear: c.day, turbulence: 1, clouds: true };
   const kindOfDay = id === 'climb' && !soar ? pick(['typical', 'strong'] as const) : pick(['typical', 'evening', 'morning', 'strong', 'windy', ...(site.snow && site.snow[0] < site.launch.altitude - 300 ? (['winter', 'autumn'] as const) : []), ...(canFog(site) && id !== 'spot' ? (['fog'] as const) : [])] as const);
   let weather = 'a typical day';
