@@ -24,6 +24,8 @@ export class CameraRig {
   private spotAge = 99;
   private shake = 0;
   private raise = 0;
+  private stroll = 0;
+  private readonly calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   /** @param blocked whether a point lies inside a building */
   constructor(readonly cam: THREE.PerspectiveCamera, private readonly heightAt: (x: number, z: number) => number, private readonly blocked: (x: number, y: number, z: number) => boolean = () => false) {}
@@ -126,9 +128,13 @@ export class CameraRig {
     this.heading += wrapPi(course - this.heading) * (1 - Math.exp(-(this.mode === 'orbit' ? 0 : 2.4) * dt));
     const lift = flying ? 3.1 * size : lerp(1.2, 3, smoothstep(1.2, 0.1, s.canopyPitch));
     this.target.set(p.x, p.y + lift, p.z);
-    const dist = (flying ? 15.5 : 12.5) * size * this.zoom * (cam.aspect < 1 ? 1.12 : 1);
-    const yaw = this.heading + (this.mode === 'orbit' ? Math.PI * 0.8 : 0) - this.yaw;
-    const el = clamp(0.2 - this.pitch, -1.4, 1.45);
+    // Once down, a slow walk round the pilot until the wing, the field and the mountains are in the picture.
+    this.stroll = s.phase === 'landed' && this.mode === 'chase' && !this.calm ? this.stroll + dt : 0;
+    const walk = smoothstep(0, 6.5, this.stroll);
+    if (walk) this.target.add(new THREE.Vector3(-Math.sin(s.heading) * 3 * walk, 0, Math.cos(s.heading) * 3 * walk));
+    const dist = (flying ? 15.5 : 12.5) * size * this.zoom * (cam.aspect < 1 ? 1.12 : 1) * (1 + 0.15 * walk);
+    const yaw = this.heading + (this.mode === 'orbit' ? Math.PI * 0.8 : 0) - this.yaw + 2.5 * walk;
+    const el = clamp(0.2 - this.pitch + 0.06 * walk, -1.4, 1.45);
     const want = new THREE.Vector3(-Math.sin(yaw) * Math.cos(el), Math.sin(el), Math.cos(yaw) * Math.cos(el)).multiplyScalar(dist).add(this.target);
     // Tight in rotation, a touch loose in distance, so accelerations are felt.
     if (this.fresh) this.pos.copy(want).sub(p);

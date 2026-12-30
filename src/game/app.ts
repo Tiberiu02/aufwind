@@ -125,6 +125,10 @@ export class App {
     this.input.onLook = (x, y) => this.rig.look(x, y);
     this.input.onZoom = (d) => this.rig.scroll(d);
     this.input.onAction = (a) => this.act(a);
+    // whoever does not want to watch the last seconds presses or taps anything
+    const on = (e: Event) => { if (this.mode === 'flying' && this.session?.over && this.reportDelay > 0.8 && !(e as KeyboardEvent).repeat) this.reportDelay = 99; };
+    addEventListener('keydown', on);
+    addEventListener('pointerdown', on);
     this.sound.volume = s.volume;
     this.sound.varioOn = s.vario;
     this.input.assist = s.relaxed;
@@ -728,7 +732,7 @@ export class App {
       this.hud.update(dt, s, world);
       if (s.over) {
         this.reportDelay += dt;
-        if (this.reportDelay > (s.phase === 'landed' ? 1.4 : 2.6)) this.report();
+        if (this.reportDelay > (s.phase === 'landed' ? 4.6 : 2.6)) this.report();
       }
     } else if (mode === 'report' && s) s.update(dt, this.idle);
 
