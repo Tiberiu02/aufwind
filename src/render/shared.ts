@@ -34,8 +34,8 @@ export const shared = {
   /** Cloud shadow map, laid along the sun's rays into a level plane: xy = centre (world), z = 1 / extent, w = strength. */
   uCloudMap: { value: tex1(0, 0, 0) as THREE.Texture },
   uCloudRect: { value: new THREE.Vector4(0, 0, 1 / 20000, 0) },
-  /** Height of that plane, and of the cloud base. */
-  uCloudAlt: { value: new THREE.Vector2(0, 9999) },
+  /** How far the sun's rays go sideways per metre of height; height of that plane, and of the cloud base. */
+  uCloudAlt: { value: new THREE.Vector4(0, 0, 0, 9999) },
   /** Terrain self shadow: same layout. R = sun visibility. */
   uShadeMap: { value: tex1(255, 255, 255) as THREE.Texture },
   uShadeRect: { value: new THREE.Vector4(0, 0, 1 / 40000, 0) },
@@ -88,7 +88,7 @@ uniform vec2 uHaze;
 uniform sampler2D uDetail;
 uniform sampler2D uCloudMap;
 uniform vec4 uCloudRect;
-uniform vec2 uCloudAlt;
+uniform vec4 uCloudAlt;
 uniform sampler2D uShadeMap;
 uniform vec4 uShadeRect;
 uniform float uSunSeen; // 0 while the camera is in the shadow of a mountain
@@ -208,10 +208,8 @@ void aerial(vec3 rel, out vec3 ext, out vec3 ins) {
 }
 
 float cloudShade(vec3 w) {
-  if (uCloudRect.w <= 0.0) return 1.0;
-  vec2 q = (w.xz - uSunDir.xz / max(uSunDir.y, 0.05) * (w.y - uCloudAlt.x) - uCloudRect.xy) * uCloudRect.z;
-  float m = 1.0 - smoothstep(0.44, 0.49, max(abs(q.x), abs(q.y)));
-  return 1.0 - uCloudRect.w * m * (1.0 - smoothstep(-20.0, 80.0, w.y - uCloudAlt.y)) * textureLod(uCloudMap, q + 0.5, 0.0).r;
+  vec2 uv = (w.xz - uCloudAlt.xy * (w.y - uCloudAlt.z) - uCloudRect.xy) * uCloudRect.z + 0.5; // the map is empty along its edges
+  return 1.0 - uCloudRect.w * clamp((uCloudAlt.w - w.y) * 0.01 + 0.8, 0.0, 1.0) * textureLod(uCloudMap, uv, 0.0).r;
 }
 
 float terrainShade(vec2 xz) {
@@ -276,18 +274,16 @@ float sunShadow(vec3 rel, vec3 n) {
   return mix(wide, sharp, fine);
 }
 
-vec3 shoulder(vec3 c) {
-  const float a = 0.48;
-  vec3 t = 1.0 + max(c - a, 0.0) / ((1.0 - a) * 3.0);
-  return min(c, a) + (1.0 - a) * (1.0 - 1.0 / (t * t * t));
-}
 /** Develops the picture as a camera does: cleaner blues, a little more depth in the shadows, long soft highlights that keep most of their colour. */
 vec3 finish(vec3 c) {
-  c = max(mat3(1.05, -0.015, 0.0, -0.015, 0.985, -0.015, -0.035, 0.03, 1.015) * c, vec3(0.0)) * uExposure * 1.14;
+  c = max(mat3(1.05, -0.015, 0.0, -0.015, 0.985, -0.015, -0.035, 0.03, 1.015) * c, vec3(0.0)) * (uExposure * 1.14);
   c *= (c + 0.020) / (c + 0.030);
-  float m = max(max(c.r, c.g), max(c.b, 1e-4));
-  c = mix(shoulder(c), c * (shoulder(vec3(m)).r / m), 0.45 / (1.0 + 0.12 * m)); // the sun itself is white
-  return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+  vec4 v = vec4(c, max(max(c.r, c.g), max(c.b, 1e-4))), t = 1.0 + max(v - 0.48, 0.0) * 0.641;
+  t = min(v, 0.48) + 0.52 - 0.52 / (t * t * t);
+  c = mix(t.rgb, c * (t.a / v.a), 0.45 / (1.0 + 0.12 * v.a)); // the sun itself is white
+  // the curve of a screen, out of roots, which cost less than powers
+  vec3 a = sqrt(c), b = sqrt(a);
+  return 0.662 * a + 0.6841 * b - 0.3236 * sqrt(b) - 0.0225 * c;
 }
 `;
 

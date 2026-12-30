@@ -70,8 +70,8 @@ vec2 cloudWarp(vec3 p) {
   vec4 w = textureLod(uNoise, (p - uDrift) * vec3(0.0021, 0.0026, 0.0021) + vec3(0.0, 0.0, 0.43), 0.0);
   return (w.gb - vec2(0.42, 0.5)) * vec2(300.0, 420.0);
 }
-/** Density at a point; h is the height in the cloud, 0 at its base. Below 0 outside: roughly how far away the cloud is, as a share of its thickness. */
-float cloudAt(vec3 p, vec4 m, bool fine, out float h) {
+/** Density at a point; h is the height in the cloud, 0 at its base. fine: how much detail, 0 to 2. Below 0 outside: roughly how far away the cloud is, as a share of its thickness. */
+float cloudAt(vec3 p, vec4 m, int fine, out float h) {
   float base = uAlt.x + m.g / uAlt.y, thick = m.b / uAlt.z + 1.0;
   h = (p.y - base) / thick;
   float top = sqrt(max(m.r, 0.0)), body = (top - h) * smoothstep(0.0, 0.25, top);
@@ -81,11 +81,11 @@ float cloudAt(vec3 p, vec4 m, bool fine, out float h) {
   // big billows push the outline in and out, more so towards the top
   float big = smoothstep(0.34, 0.80, n.r), up = clamp(h * 1.5, 0.0, 1.0);
   float d = body * 1.45 - (1.0 - big) * mix(0.38, 0.54, up) - 0.14 * up + 0.10 * m.a - 0.02;
-  if (d > -0.05 && d < 0.75) {
+  if (fine > 0 && d > -0.05 && d < 0.75) {
     vec4 f = textureLod(uNoise, q * vec3(0.0034, 0.0038, 0.0034) + 0.31, 0.0);
     float mid = smoothstep(0.30, 0.82, f.r), edge = 1.0 - smoothstep(0.15, 0.75, d);
     d -= (1.0 - mid) * 0.34 * edge;
-    if (fine && d > -0.05) {
+    if (fine > 1 && d > -0.05) {
       vec4 s = textureLod(uNoise, q * vec3(0.0125, 0.0135, 0.0125) + 0.67, 0.0);
       d -= (1.0 - smoothstep(0.25, 0.80, s.r)) * 0.17 * edge;
     }
@@ -121,19 +121,22 @@ void main() {
   float ph0 = mix(hg(mu, 0.72), hg(mu, -0.22), 0.42), ph1 = mix(hg(mu, 0.36), hg(mu, -0.11), 0.5);
   float deep = mix(0.10, 0.17, smoothstep(0.0, 0.4, uSunDir.y)); // a low sun leaves the shady sides to the blue of the sky
   vec3 col = vec3(0.0);
+  vec4 m = vec4(0.0);
   float od = 0.0;
   for (int i = 0, n = 0; i < STEPS + 48 && n < STEPS; i++) {
     if (t > t1 || clear < 0.02) break;
     vec3 p = eye + d * t;
     p.y += dot(d.xz, d.xz) * t * t * CURVE;
-    float free = cloudFree(p.xz);
-    if (free > 0.0) { t += free; continue; }
+    if (m.a < 0.01) {
+      float free = cloudFree(p.xz);
+      if (free > 0.0) { t += free; continue; }
+    }
     n++;
-    float ds = t < 2720.0 ? mix(20.0, 34.0, min(t / 700.0, 1.0)) : t * 0.0125;
+    float ds = t < 2720.0 ? mix(24.0, 34.0, min(t / 500.0, 1.0)) : t * 0.0125;
     vec2 warp = cloudWarp(p);
-    vec4 m = cloudMap(p.xz + warp);
+    m = cloudMap(p.xz + warp);
     if (m.a < 0.01) { t += ds * (1.4 + noise); continue; }
-    float h, den = cloudAt(p, m, t < 26000.0, h);
+    float h, den = cloudAt(p, m, t < 12000.0 ? 2 : 1, h);
     if (den <= 0.0) { t += max(ds * 0.9, -0.6 * den * (m.b / uAlt.z)); continue; }
     // sunlight that reaches this point; behind the first veils it hardly changes any more
     float l = 24.0, at = 12.0;
@@ -142,7 +145,7 @@ void main() {
       vec3 q = p + uSunDir * at;
       vec4 mq = cloudMap(q.xz + warp);
       float hq;
-      if (mq.a > 0.01) od += max(cloudAt(q, mq, false, hq), 0.0) * l;
+      if (mq.a > 0.01) od += max(cloudAt(q, mq, k < 2 ? 1 : 0, hq), 0.0) * l;
       l *= 1.9; at += l * 0.75;
     }
     float sig = 0.040, tau = od * sig * 0.9, e = sig * den;
@@ -178,22 +181,25 @@ uniform vec2 uShift;
 uniform mat4 uOldView;  // world, relative to the camera now, to clip space of the last picture
 uniform vec3 uMoved;
 uniform float uKeep;
+const vec2 NEAR[5] = vec2[5](vec2(0.0), vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(-1.0, 0.0), vec2(0.0, -1.0));
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outDepth;
 void main() {
   ivec2 size = textureSize(uNow, 0);
   vec2 p = (vNdc - uShift) * 0.5 * vec2(size) + 0.5 * vec2(size) - 0.5, near = floor(p + 0.5);
   vec4 sum = vec4(0.0), lo = vec4(1e9), hi = vec4(-1e9);
-  float dep = 1e6, all_ = 0.0;
-  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-    vec2 at = near + vec2(float(i), float(j)), off = at - p;
-    ivec2 k = clamp(ivec2(at), ivec2(0), size - 1);
-    vec4 c = texelFetch(uNow, k, 0);
+  float all_ = 0.0;
+  for (int k = 0; k < 5; k++) {
+    vec2 at = near + NEAR[k], off = at - p;
+    vec4 c = texelFetch(uNow, clamp(ivec2(at), ivec2(0), size - 1), 0);
     float w = exp(-2.2 * dot(off, off));
     sum += c * w; all_ += w;
     lo = min(lo, c); hi = max(hi, c);
-    dep = min(dep, texelFetch(uNowDepth, k, 0).r);
   }
+  outColor = vec4(0.0); outDepth = vec4(1e6);
+  if (hi.a <= 0.0) return; // empty sky, most of the picture
+  float dep = 1e6;
+  for (int k = 0; k < 5; k++) dep = min(dep, texelFetch(uNowDepth, clamp(ivec2(near + NEAR[k]), ivec2(0), size - 1), 0).r);
   vec4 now = sum / all_;
   outDepth = vec4(dep);
   vec3 d = normalize(vec3((vNdc + uTan.zw) * uTan.xy, -1.0) * mat3(viewMatrix));
