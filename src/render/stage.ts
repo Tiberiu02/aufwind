@@ -4,7 +4,7 @@ import { cores } from '../core/device';
 import type { ForestQuality } from '../world/forest';
 import { makeDetailTexture, shared } from './shared';
 import { Glare } from './glare';
-import { Pace } from './pace';
+import { Pace, hand } from './pace';
 import { Sky } from './sky';
 import { VolumeClouds, type VolumeQuality } from './volume';
 
@@ -19,6 +19,8 @@ export interface Quality {
   /** Terrain nodes kept in memory. */
   budget: number;
   maxPixelRatio: number;
+  /** On a small page the ratio may be higher, up to this many million pixels. */
+  pixels: number;
   /** Pixels a side of the relief per terrain node, and of the close-up surfaces. */
   relief: number;
   surface: number;
@@ -41,10 +43,10 @@ export interface Quality {
 }
 
 export const QUALITY: Record<QualityName, Quality> = {
-  low: { name: 'low', cells: 32, detail: 2.5, budget: 90, maxPixelRatio: 1.25, relief: 128, surface: 256, scenery: 700, survey: 0, clouds: 0.55, mirror: 0, life: { moving: 36, parked: 50, boats: 6, reach: 1000 }, volume: null, workers: 2, forest: { reach: 650, near: 26, density: 0.6, frame: 64, detail: 0.5, workers: 1 }, shadows: [{ half: 420, pixels: 1024 }] },
-  medium: { name: 'medium', cells: 32, detail: 2.0, budget: 130, maxPixelRatio: 1.75, relief: 128, surface: 512, scenery: 1200, survey: 320, clouds: 0.8, mirror: 7, life: { moving: 80, parked: 140, boats: 14, reach: 1500 }, volume: { share: 0.26, steps: 44, light: 4 }, workers: 3, forest: { reach: 1100, near: 50, density: 0.85, frame: 96, detail: 0.7, workers: 2 }, shadows: [{ half: 90, pixels: 1024 }, { half: 700, pixels: 1536 }] },
-  high: { name: 'high', cells: 64, detail: 1.6, budget: 220, maxPixelRatio: 1.75, relief: 256, surface: 512, scenery: 2200, survey: 520, clouds: 1, mirror: 11, life: { moving: 170, parked: 340, boats: 26, reach: 2300 }, volume: { share: 0.36, steps: 72, light: 5 }, workers: 3, forest: { reach: 1900, near: 95, density: 1, frame: 128, detail: 1, workers: 2 }, shadows: [{ half: 110, pixels: 2048 }, { half: 1000, pixels: 2048 }] },
-  ultra: { name: 'ultra', cells: 128, detail: 1.15, budget: 380, maxPixelRatio: 2, relief: 256, surface: 1024, scenery: 3200, survey: 760, clouds: 1.25, mirror: 14, life: { moving: 260, parked: 640, boats: 34, reach: 3000 }, volume: { share: 0.42, steps: 96, light: 6 }, workers: 4, forest: { reach: 3000, near: 140, density: 1, frame: 160, detail: 1, workers: 2 }, shadows: [{ half: 130, pixels: 2048 }, { half: 1400, pixels: 4096 }] },
+  low: { name: 'low', cells: 32, detail: 2.5, budget: 90, maxPixelRatio: 1.25, pixels: 1.05, relief: 128, surface: 256, scenery: 700, survey: 0, clouds: 0.55, mirror: 0, life: { moving: 36, parked: 50, boats: 6, reach: 1000 }, volume: null, workers: 2, forest: { reach: 650, near: 26, density: 0.6, frame: 64, detail: 0.5, workers: 1 }, shadows: [{ half: 420, pixels: 1024 }] },
+  medium: { name: 'medium', cells: 32, detail: 2.0, budget: 130, maxPixelRatio: 1.75, pixels: 2, relief: 128, surface: 512, scenery: 1200, survey: 320, clouds: 0.8, mirror: 7, life: { moving: 80, parked: 140, boats: 14, reach: 1500 }, volume: { share: 0.26, steps: 44, light: 4 }, workers: 3, forest: { reach: 1100, near: 50, density: 0.85, frame: 96, detail: 0.7, workers: 2 }, shadows: [{ half: 90, pixels: 1024 }, { half: 700, pixels: 1536 }] },
+  high: { name: 'high', cells: 64, detail: 1.6, budget: 220, maxPixelRatio: 1.75, pixels: 3, relief: 256, surface: 512, scenery: 2200, survey: 520, clouds: 1, mirror: 11, life: { moving: 170, parked: 340, boats: 26, reach: 2300 }, volume: { share: 0.36, steps: 72, light: 5 }, workers: 3, forest: { reach: 1900, near: 95, density: 1, frame: 128, detail: 1, workers: 2 }, shadows: [{ half: 110, pixels: 2048 }, { half: 1000, pixels: 2048 }] },
+  ultra: { name: 'ultra', cells: 128, detail: 1.15, budget: 380, maxPixelRatio: 2, pixels: 4.4, relief: 256, surface: 1024, scenery: 3200, survey: 760, clouds: 1.25, mirror: 14, life: { moving: 260, parked: 640, boats: 34, reach: 3000 }, volume: { share: 0.42, steps: 96, light: 6 }, workers: 4, forest: { reach: 3000, near: 140, density: 1, frame: 160, detail: 1, workers: 2 }, shadows: [{ half: 130, pixels: 2048 }, { half: 1400, pixels: 4096 }] },
 };
 
 /** First guess from the device; the player can change it and the resolution adapts anyway. */
@@ -66,6 +68,7 @@ export class Stage {
   quality: Quality;
   /** Frame rate and resolution. */
   readonly pace = new Pace();
+  private readonly phone = matchMedia('(pointer: coarse)').matches && devicePixelRatio >= 1.8;
   /** Milliseconds the GPU spends on a picture; 0 where it cannot be measured. */
   gpuAvg = 0;
   private timer: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null;
@@ -97,6 +100,7 @@ export class Stage {
     this.renderer.sortObjects = true;
     this.renderer.info.autoReset = true;
     this.timer = this.clock();
+    this.pace.halves = this.phone;
     shared.uDetail.value = makeDetailTexture();
     this.sky = new Sky(this.renderer.capabilities.reversedDepthBuffer);
     this.scene.add(this.sky.mesh);
@@ -159,8 +163,9 @@ export class Stage {
     this.stretched = false;
     const w = Math.max(1, this.canvas.clientWidth), h = Math.max(1, this.canvas.clientHeight);
     this.width = w; this.height = h; this.dpr = devicePixelRatio;
-    const pr = Math.min(devicePixelRatio || 1, this.quality.maxPixelRatio) * this.pace.scale;
-    this.renderer.setPixelRatio(pr);
+    const q = this.quality, full = Math.min(devicePixelRatio || 1, Math.max(q.maxPixelRatio, Math.sqrt((q.pixels * 1e6) / (w * h))));
+    if (this.phone) this.pace.steps = hand(full);
+    this.renderer.setPixelRatio(full * this.pace.scale);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();

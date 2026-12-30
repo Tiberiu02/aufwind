@@ -110,7 +110,7 @@ float hg(float c, float g) { float g2 = g * g; return (1.0 - g2) / pow(1.0 + g2 
 void main() {
   vec3 d = normalize(vec3((vNdc + uShift + uTan.zw) * uTan.xy, -1.0) * mat3(viewMatrix)), eye = uCam;
   outColor = vec4(0.0);
-  outDepth = vec4(1e6);
+  outDepth = vec4(6e4); // as far as half precision goes
   // where the ray crosses the cloud layer; far away the layer sinks with the curve of the earth
   vec2 hit = vec2(uSlab.x - eye.y, uSlab.y - eye.y) / (abs(d.y) < 1e-4 ? 1e-4 : d.y);
   float t0 = max(min(hit.x, hit.y), 0.0), t1 = min(max(hit.x, hit.y), 62000.0);
@@ -196,9 +196,9 @@ void main() {
     sum += c * w; all_ += w;
     lo = min(lo, c); hi = max(hi, c);
   }
-  outColor = vec4(0.0); outDepth = vec4(1e6);
+  outColor = vec4(0.0); outDepth = vec4(6e4);
   if (hi.a <= 0.0) return; // empty sky, most of the picture
-  float dep = 1e6;
+  float dep = 6e4;
   for (int k = 0; k < 5; k++) dep = min(dep, texelFetch(uNowDepth, clamp(ivec2(near + NEAR[k]), ivec2(0), size - 1), 0).r);
   vec4 now = sum / all_;
   outDepth = vec4(dep);
@@ -292,6 +292,9 @@ export class VolumeClouds {
   private fresh = true;
   private readonly at = new THREE.Vector3(1e9, 0, 0);
   private readonly lastCam = new THREE.Vector3();
+  /** Where the last picture looked, and how closely. */
+  private readonly look = new THREE.Vector3();
+  private lastZoom = 1;
   private readonly lastSun = new THREE.Vector3();
   private readonly lastLight = new THREE.Vector3();
   private readonly lastView = new THREE.Matrix4();
@@ -404,7 +407,9 @@ export class VolumeClouds {
     this.frameTime = 0;
     // A cut to another place, other weather or another time of day: nothing of the last picture is of use.
     const sun = shared.uSunDir.value, light = shared.uSunLight.value;
-    if (field !== this.field || this.lastCam.distanceTo(cam) > 300 || this.lastSun.distanceTo(sun) > 0.012 || this.lastLight.distanceTo(light) > 0.05 * light.length()) { this.fresh = true; if (field !== this.field) this.version = -1; }
+    const e = camera.matrixWorldInverse.elements, look = this.look, turned = Math.abs(look.x * e[2] + look.y * e[6] + look.z * e[10]) < 0.94 || Math.abs(Math.log(this.lastZoom / camera.projectionMatrix.elements[5])) > 0.2;
+    look.set(e[2], e[6], e[10]); this.lastZoom = camera.projectionMatrix.elements[5];
+    if (turned || field !== this.field || this.lastCam.distanceTo(cam) > 300 || this.lastSun.distanceTo(sun) > 0.012 || this.lastLight.distanceTo(light) > 0.05 * light.length()) { this.fresh = true; if (field !== this.field) this.version = -1; }
     this.field = field;
     this.lastSun.copy(sun);
     this.lastLight.copy(light);
@@ -472,8 +477,9 @@ export class VolumeClouds {
   }
 
   private aim(camera: THREE.PerspectiveCamera) {
-    const e = camera.projectionMatrix.elements;
-    this.show.uniforms.uClip.value.set(e[10], e[14], this.renderer.capabilities.reversedDepthBuffer ? 1 : 0, 0);
+    const e = camera.projectionMatrix.elements, n = camera.near, f = camera.far, back = this.renderer.capabilities.reversedDepthBuffer;
+    // not out of the matrix: before its first picture a camera has the usual one
+    if (back) this.show.uniforms.uClip.value.set(n / (f - n), (f * n) / (f - n), 1, 0); else this.show.uniforms.uClip.value.set(-(f + n) / (f - n), (-2 * f * n) / (f - n), 0, 0);
     this.show.uniforms.uTan.value.set(1 / e[0], 1 / e[5], e[8], e[9]); // the menu shifts the view to the side
   }
   private rested = false;

@@ -122,7 +122,7 @@ export class Film {
   private readonly aim = new THREE.Vector3();
 
   /** @param solid whether a point lies inside something the camera must not be in */
-  constructor(private readonly rec: Recorder, private readonly heightAt: (x: number, z: number) => number, private readonly solid: (x: number, y: number, z: number) => boolean) {
+  constructor(private readonly rec: Recorder, private readonly heightAt: (x: number, z: number) => number, private readonly solid: (x: number, y: number, z: number) => boolean, private readonly crowded: (p: THREE.Vector3) => boolean = () => false, private readonly waits: () => boolean = () => false) {
     this.room = new Room(heightAt, solid);
   }
 
@@ -144,7 +144,7 @@ export class Film {
   private clear(p: THREE.Vector3, q: THREE.Vector3) {
     for (let k = 0.04; k < 0.93; k += 0.08) {
       const x = lerp(p.x, q.x, k), y = lerp(p.y, q.y, k), z = lerp(p.z, q.z, k), h = y - this.heightAt(x, z);
-      if (h < 1 || (h < 45 && this.solid(x, y, z))) return false;
+      if (h < 1 || (h < 130 && this.solid(x, y, z))) return false;
     }
     return true;
   }
@@ -167,7 +167,7 @@ export class Film {
         const g = this.heightAt(shot.spot.x, shot.spot.z) + 1.7;
         if (shot.spot.y < g) shot.spot.y = g;
         if (kind === 'by' && shot.spot.y > mid.y + 28) continue;
-        if (this.solid(shot.spot.x, shot.spot.y, shot.spot.z) || [0.03, 0.15, 0.27, 0.38, 0.5, 0.62, 0.75, 0.88, 1].some((k) => !this.clear(shot.spot, rec.place(t + secs * k, a)))) continue;
+        if (this.solid(shot.spot.x, shot.spot.y, shot.spot.z) || this.crowded(shot.spot) || [0.03, 0.15, 0.27, 0.38, 0.5, 0.62, 0.75, 0.88, 1].some((k) => !this.clear(shot.spot, rec.place(t + secs * k, a)))) continue;
       }
       this.last = kind;
       return shot;
@@ -208,9 +208,11 @@ export class Film {
   update(dt: number, t: number, pace: number, s: Session, cam: THREE.PerspectiveCamera) {
     const { subject, aim, a } = this;
     let q = this.shot;
+    // the country behind the next shot is not there yet: this one goes on for a little
+    if (q && pace && this.next && t > q.until - 0.05 * pace && t < this.next.from + 2.5 && this.lost < 0.3 && this.waits()) q.until = t + 0.1 * pace;
     const fresh = !q || t > q.until || t < q.from || (this.lost > 0.6 && pace > 0);
     if (!q || fresh) {
-      q = this.shot = this.next && Math.abs(t - this.next.from) < 0.2 * pace ? this.next : this.choose(t, pace || 1, s.phase === 'fly');
+      q = this.shot = this.next && t - this.next.from > -0.2 * pace && t - this.next.from < 3 + 0.2 * pace ? this.next : this.choose(t, pace || 1, s.phase === 'fly');
       this.next = null;
       this.lost = 0;
     }
@@ -219,7 +221,7 @@ export class Film {
     const drift = Math.sin(q.phase + this.clock * 0.25), fixed = q.kind === 'by' || q.kind === 'tele';
     aim.copy(subject.at);
     aim.addScaledVector(subject.up, lerp(1.4, 3 * size, up));
-    if (pace && !this.next && q.until - t < 1.8 * pace && q.until < this.rec.length) this.plan(q.until, pace, size, cam.aspect);
+    if (pace && !this.next && q.until - t < 2.4 * pace && q.until < this.rec.length) this.plan(q.until, pace, size, cam.aspect);
     let fov: number;
     if (fixed) {
       // room in front of the glider, and a frame that grows with it
@@ -259,8 +261,8 @@ export class Replay {
   private quiet = 0;
   private held = false;
 
-  constructor(parent: HTMLElement, readonly rec: Recorder, private readonly s: Session, heightAt: (x: number, z: number) => number, solid: (x: number, y: number, z: number) => boolean, hooks: { view(v: ReplayView): void; photo(): void; done(): void }) {
-    this.film = new Film(rec, heightAt, solid);
+  constructor(parent: HTMLElement, readonly rec: Recorder, private readonly s: Session, heightAt: (x: number, z: number) => number, solid: (x: number, y: number, z: number) => boolean, crowded: (p: THREE.Vector3) => boolean, waits: () => boolean, hooks: { view(v: ReplayView): void; photo(): void; done(): void }) {
+    this.film = new Film(rec, heightAt, solid, crowded, waits);
     this.bar = h('input', { type: 'range', min: '0', max: String(rec.length), step: '0.05', value: '0', 'aria-label': 'Position in the flight' });
     this.bar.addEventListener('input', () => { this.t = Number(this.bar.value); this.film.seek(this.t); });
     // the film waits while the slider is held
