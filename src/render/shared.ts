@@ -31,9 +31,11 @@ export const shared = {
   /** Aerosol: x = extinction per metre at sea level, y = 1 / scale height. */
   uHaze: { value: new THREE.Vector2(2.2e-5, 1 / 1200) },
   uDetail: { value: tex1(128, 128, 128, 128) as THREE.Texture },
-  /** Cloud shadow map: xy = centre (world), z = 1 / extent, w = strength. */
+  /** Cloud shadow map, laid along the sun's rays into a level plane: xy = centre (world), z = 1 / extent, w = strength. */
   uCloudMap: { value: tex1(0, 0, 0) as THREE.Texture },
   uCloudRect: { value: new THREE.Vector4(0, 0, 1 / 20000, 0) },
+  /** Height of that plane, and of the cloud base. */
+  uCloudAlt: { value: new THREE.Vector2(0, 9999) },
   /** Terrain self shadow: same layout. R = sun visibility. */
   uShadeMap: { value: tex1(255, 255, 255) as THREE.Texture },
   uShadeRect: { value: new THREE.Vector4(0, 0, 1 / 40000, 0) },
@@ -49,7 +51,7 @@ export const shared = {
   uSunUp: { value: new THREE.Vector3(0, 0, -1) },
   uShadowA: { value: new THREE.Vector4() },
   uShadowB: { value: new THREE.Vector4() },
-  /** 1 / depth range of both, on, reversed depth. */
+  /** 1 / depth range of both, 0 for off or 1 + how much the sharp map counts, reversed depth. */
   uShadowR: { value: new THREE.Vector4() },
   /** Metres per texel of both, 1 / pixels of both. */
   uShadowT: { value: new THREE.Vector4(1, 1, 1, 1) },
@@ -86,12 +88,13 @@ uniform vec2 uHaze;
 uniform sampler2D uDetail;
 uniform sampler2D uCloudMap;
 uniform vec4 uCloudRect;
+uniform vec2 uCloudAlt;
 uniform sampler2D uShadeMap;
 uniform vec4 uShadeRect;
 uniform float uSunSeen; // 0 while the camera is in the shadow of a mountain
 
 #define PI 3.14159265359
-const vec3 RAYLEIGH = vec3(5.802e-6, 13.558e-6, 33.1e-6);
+const vec3 RAYLEIGH = vec3(6.86e-6, 14.0e-6, 31.8e-6);
 const float CURVE = 1.0 / (2.0 * 7433000.0);
 
 /** Clip position for a point given relative to the camera, with earth curvature and refraction. */
@@ -126,8 +129,8 @@ float terrainShade(vec2 xz);
 float fogTop(vec2 xz, float lod) {
   vec2 q = xz + uTime * vec2(0.9, 0.35);
   float h = uFog.x + 78.0 * (textureLod(uDetail, q / 6100.0, max(0.0, lod)).b - 0.5) + 46.0 * (textureLod(uDetail, q / 1700.0 + 0.3, max(0.0, lod + 1.84)).b - 0.5);
-  if (lod < 1.5) h += 19.0 * (textureLod(uDetail, vec2(q.x, q.y * 0.8) / 520.0 + 0.7, max(1.6, lod + 4.0)).b - 0.5);
-  if (lod < -1.0) h += 7.0 * (textureLod(uDetail, q / 190.0 + 0.1, max(1.6, lod + 5.4)).b - 0.5);
+  if (lod < 1.5) h += 16.0 * (textureLod(uDetail, vec2(q.x, q.y * 0.8) / 520.0 + 0.7, max(1.6, lod + 4.0)).b - 0.5);
+  if (lod < -1.0) h += 4.5 * (textureLod(uDetail, q / 190.0 + 0.1, max(1.6, lod + 5.4)).b - 0.5);
   return h;
 }
 vec3 gFogAt; // where the view meets the fog, and how much of the picture there is fog
@@ -165,10 +168,10 @@ void fogged(vec3 rel, inout vec3 ext, inout vec3 ins) {
   vec3 light;
   if (over) {
     float e = clamp(36.0 * exp2(lod), 3.0, 500.0);
-    vec3 n = normalize(vec3(top - fogTop(at.xz + vec2(e, 0.0), lod), e * 0.80, top - fogTop(at.xz + vec2(0.0, e), lod)));
-    // light wanders a long way in fog, so that shades stay soft
-    float nl = clamp((dot(n, uSunDir) + 0.75) / 1.75, 0.0, 1.0), toSun = max(dot(d, uSunDir), 0.0);
-    light = uSunLight * (0.04 + 1.02 * nl * nl + 0.28 * toSun * toSun * toSun) * mix(0.40, 1.0, terrainShade(at.xz)) * 0.80 + uAmbient * 0.95;
+    vec3 n = normalize(vec3(top - fogTop(at.xz + vec2(e, 0.0), lod), e * 0.95, top - fogTop(at.xz + vec2(0.0, e), lod)));
+    // light wanders a long way in fog, so that shades stay soft; a low sun only touches the crests
+    float nl = clamp((dot(n, uSunDir) + 0.75) / 1.75, 0.0, 1.0), toSun = max(dot(d, uSunDir), 0.0), high = smoothstep(0.0, 0.35, uSunDir.y);
+    light = uSunLight * (mix(0.02, 0.13, high) + mix(0.62, 0.92, high) * nl * nl + 0.28 * toSun * toSun * toSun) * mix(0.40, 1.0, terrainShade(at.xz)) * 0.80 + uAmbient * 0.82;
   } else light = mix(vec3(dot(uSunLight, vec3(0.2, 0.7, 0.1))) * vec3(0.96, 1.0, 1.06), uSunLight, 0.15) * (0.22 + 0.72 * max(uSunDir.y, 0.0)) * (y0 < uFog.y ? 0.86 + 0.28 * textureLod(uDetail, at.xz / 900.0, 0.0).b : 1.0) * mix(0.30, 0.95, exp(-0.018 * max(0.0, uFog.x - max(y0, uFog.y))));
   vec3 ext1 = pow(ext, vec3(a / dist)), ins1 = ins * (1.0 - ext1) / max(1.0 - ext, vec3(1e-4));
   ins = ins1 + ext1 * light * (1.0 - left) + left * (ins - ins1);
@@ -188,9 +191,8 @@ void aerialClear(vec3 rel, float lit, out vec3 ext, out vec3 ins) {
   d = normalize(d);
   vec3 glow = skyRadiance(d);
   if (lit < 0.99) {
-    // in the shadow of a mountain the air only has the light of the sky
-    vec2 away = -normalize(uSunDir.xz + vec2(1e-5)) * length(d.xz);
-    glow = mix(min(glow, skyRadiance(vec3(away.x, d.y, away.y)) * 0.6), glow, lit);
+    // in the shadow of a mountain the air only has the light of the sky and of the country around
+    glow = mix(min(glow, uAmbient + uSunLight * max(uSunDir.y, 0.0) * 0.16), glow, lit);
   }
   ins = glow * (1.0 - ext);
 }
@@ -203,10 +205,11 @@ void aerial(vec3 rel, out vec3 ext, out vec3 ins) {
   aerialThrough(rel, 0.5 * uSunSeen + 0.5 * terrainShade(uCam.xz + rel.xz), ext, ins);
 }
 
-float cloudShade(vec2 xz) {
-  vec2 uv = (xz - uCloudRect.xy) * uCloudRect.z + 0.5;
-  vec2 m = step(vec2(0.0), uv) * step(uv, vec2(1.0));
-  return 1.0 - uCloudRect.w * m.x * m.y * textureLod(uCloudMap, uv, 0.0).r;
+float cloudShade(vec3 w) {
+  if (uCloudRect.w <= 0.0) return 1.0;
+  vec2 q = (w.xz - uSunDir.xz / max(uSunDir.y, 0.05) * (w.y - uCloudAlt.x) - uCloudRect.xy) * uCloudRect.z;
+  float m = 1.0 - smoothstep(0.44, 0.49, max(abs(q.x), abs(q.y)));
+  return 1.0 - uCloudRect.w * m * (1.0 - smoothstep(-20.0, 80.0, w.y - uCloudAlt.y)) * textureLod(uCloudMap, q + 0.5, 0.0).r;
 }
 
 float terrainShade(vec2 xz) {
@@ -216,7 +219,7 @@ float terrainShade(vec2 xz) {
 }
 
 /** How much of the sun reaches a place past mountains, clouds and fog. */
-float sunAt(vec3 w) { return terrainShade(w.xz) * cloudShade(w.xz) * fogShade(w.y); }
+float sunAt(vec3 w) { return terrainShade(w.xz) * cloudShade(w) * fogShade(w.y); }
 
 uniform vec4 uSnow;
 uniform vec2 uFall;
@@ -255,26 +258,33 @@ float shadowSoft(sampler2DShadow m, vec2 uv, float d, float px) {
 /** Sunlight left between the shadows of trees and houses, at a point given relative to the camera. */
 float sunShadow(vec3 rel, vec3 n) {
   if (uShadowR.z < 0.5) return 1.0;
-  float slope = 1.0 - clamp(dot(n, uSunDir), 0.0, 1.0);
+  float slope = 1.0 - clamp(dot(n, uSunDir), 0.0, 1.0), fine = 0.0, sharp = 1.0;
   if (uShadowA.w > 0.0) {
     vec3 p = rel + uShadowA.xyz + n * uShadowT.x * (1.0 + 2.0 * slope);
     vec2 q = vec2(dot(p, uSunRight), dot(p, uSunUp)) * uShadowA.w;
-    if (max(abs(q.x), abs(q.y)) < 0.97) return shadowSoft(uShadow0, q * 0.5 + 0.5, 0.5 - dot(p, uSunDir) * uShadowR.x * 0.5 - 0.00006, uShadowT.z);
+    // from the sharp map into the wide one without a line
+    fine = (1.0 - smoothstep(0.78, 0.97, max(abs(q.x), abs(q.y)))) * (uShadowR.z - 1.0);
+    if (fine > 0.0) sharp = shadowSoft(uShadow0, q * 0.5 + 0.5, 0.5 - dot(p, uSunDir) * uShadowR.x * 0.5 - 0.00006, uShadowT.z);
+    if (fine >= 1.0) return sharp;
   }
   vec3 p = rel + uShadowB.xyz + n * uShadowT.y * (1.0 + 2.0 * slope);
   vec2 q = vec2(dot(p, uSunRight), dot(p, uSunUp)) * uShadowB.w;
-  float edge = max(abs(q.x), abs(q.y));
-  if (uShadowB.w <= 0.0 || edge > 0.99) return 1.0;
-  return mix(shadowSoft(uShadow1, q * 0.5 + 0.5, 0.5 - dot(p, uSunDir) * uShadowR.y * 0.5 - 0.0001, uShadowT.w), 1.0, smoothstep(0.86, 0.99, edge));
+  float edge = max(abs(q.x), abs(q.y)), wide = 1.0;
+  if (uShadowB.w > 0.0 && edge < 0.99) wide = mix(shadowSoft(uShadow1, q * 0.5 + 0.5, 0.5 - dot(p, uSunDir) * uShadowR.y * 0.5 - 0.0001, uShadowT.w), 1.0, smoothstep(0.86, 0.99, edge));
+  return mix(wide, sharp, fine);
 }
 
-/** Develops the picture as a camera does: cleaner blues, a little more depth in the shadows, soft highlights. */
-vec3 finish(vec3 c) {
-  c = max(mat3(1.11, -0.035, 0.0, -0.035, 0.985, -0.035, -0.075, 0.05, 1.035) * c, vec3(0.0)) * uExposure * 1.14;
-  c *= (c + 0.020) / (c + 0.030);
+vec3 shoulder(vec3 c) {
   const float a = 0.48;
-  vec3 hi = a + (1.0 - a) * (1.0 - exp(-(c - a) / (1.0 - a)));
-  c = mix(c, hi, step(vec3(a), c));
+  vec3 t = 1.0 + max(c - a, 0.0) / ((1.0 - a) * 3.0);
+  return min(c, a) + (1.0 - a) * (1.0 - 1.0 / (t * t * t));
+}
+/** Develops the picture as a camera does: cleaner blues, a little more depth in the shadows, long soft highlights that keep most of their colour. */
+vec3 finish(vec3 c) {
+  c = max(mat3(1.05, -0.015, 0.0, -0.015, 0.985, -0.015, -0.035, 0.03, 1.015) * c, vec3(0.0)) * uExposure * 1.14;
+  c *= (c + 0.020) / (c + 0.030);
+  float m = max(max(c.r, c.g), max(c.b, 1e-4));
+  c = mix(shoulder(c), c * (shoulder(vec3(m)).r / m), 0.45);
   return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
 }
 `;

@@ -126,8 +126,7 @@ vec3 mirrored(vec3 p, vec3 r, float spread) {
   vec3 up = normalize(vec3(r.x, max(r.y, 0.02), r.z)), sky = skyRadiance(up);
   if (uCloudRect.w > 0.0 && el > 0.05 && uSunDir.y > 0.1) {
     vec2 c = p.xz + d * (uWind.w - p.y) / el;
-    float gnd = uReliefRect.w > 0.5 ? reliefAt(c) : p.y;
-    vec2 uv = (c - uSunDir.xz / uSunDir.y * (uWind.w - gnd) - uCloudRect.xy) * uCloudRect.z + 0.5;
+    vec2 uv = (c - uSunDir.xz / uSunDir.y * (uWind.w - uCloudAlt.x) - uCloudRect.xy) * uCloudRect.z + 0.5;
     if (all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) sky = mix(sky, uSunLight * 0.52 + uAmbient, 0.85 * textureLod(uCloudMap, uv, 0.0).r * smoothstep(0.05, 0.2, el));
   }
 #if MIRROR > 0
