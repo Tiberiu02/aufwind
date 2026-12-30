@@ -64,7 +64,7 @@ describe('springs', () => {
       expect(Math.abs(v - 1 + 2 * Math.exp(-1))).toBeLessThan(0.035);
       expect(c.at).toBeCloseTo(1, 2);
     }
-    const t = new SpringTurn(5), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    const t = new SpringTurn(5, 1), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     for (let i = 0; i <= 600; i++) t.to(q.setFromAxisAngle(up, i / 60), 1 / 60); // more than once round
     expect(t.at.angleTo(q)).toBeLessThan(1e-3);
   });

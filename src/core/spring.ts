@@ -58,7 +58,7 @@ function between(a: THREE.Quaternion, b: THREE.Quaternion, out: THREE.Vector3) {
   return out.set(D.x, D.y, D.z).multiplyScalar(s < 1e-9 ? 2 : (2 * Math.atan2(s, D.w)) / s);
 }
 
-/** The same for an attitude; goes along with even turning. */
+/** The same for an attitude. */
 export class SpringTurn {
   readonly at = new THREE.Quaternion();
   private readonly goal = new THREE.Quaternion();
@@ -67,7 +67,7 @@ export class SpringTurn {
   private readonly u = new THREE.Vector3();
   private fresh = true;
 
-  constructor(private readonly rate: number) {}
+  constructor(private readonly rate: number, private readonly lead = 0) {}
 
   cut() {
     this.fresh = true;
@@ -78,13 +78,13 @@ export class SpringTurn {
     if (this.fresh) { at.copy(goal); this.goal.copy(goal); speed.set(0, 0, 0); this.fresh = false; return at; }
     if (dt <= 0) return at;
     between(goal, this.goal, u).divideScalar(dt);
-    between(at, this.goal, e);
-    const k = Math.exp(-w * dt);
+    const k = Math.exp(-w * dt), rest = (-2 * (1 - this.lead)) / w;
+    between(at, this.goal, e).addScaledVector(u, -rest);
     speed.sub(u).addScaledVector(e, w); // now the constant of the solution
     e.addScaledVector(speed, dt);
     speed.addScaledVector(e, -w).multiplyScalar(k).add(u);
     this.goal.copy(goal);
-    const a = e.multiplyScalar(k).length();
+    const a = e.multiplyScalar(k).addScaledVector(u, rest).length();
     at.copy(goal);
     if (a > 1e-9) at.premultiply(D.setFromAxisAngle(V.copy(e).divideScalar(a), a));
     return at;

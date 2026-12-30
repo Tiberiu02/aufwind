@@ -137,12 +137,12 @@ export class CameraRig {
   private readonly nod = new Spring(20);
   private readonly near = new Spring(9);
   private readonly tilt = new Spring(5);
-  private readonly glance = new Spring(4);
+  private readonly glance = new Spring(3);
   private north = 0;
   private stroll = 0;
   private round = 1;
   // pilot
-  private readonly head = new SpringTurn(7);
+  private readonly head = new SpringTurn(6.5, 0.4);
   private readonly neck = [new Spring(14, 1), new Spring(14, 1), new Spring(14, 1)];
   private shake = 0;
   private bob = 0;
@@ -219,11 +219,13 @@ export class CameraRig {
     const { heading, air, at } = this.subject, zoom = Math.exp(near.at), size = g.flatSpan / 11.8;
     let fov = lens(mode === 'pilot' ? 70 : mode === 'spectator' ? 38 : 58, cam.aspect);
     view.setFirstPerson(mode === 'pilot');
+    // the pilot looks to where the turn leads
+    const into = this.glance.to(flying ? clamp(g.w[1] * 1.6, -0.8, 0.8) : 0, flow);
     cam.up.set(0, 1, 0);
 
-    if (mode === 'pilot') this.inside(dt, flow, s, view, fresh);
+    if (mode === 'pilot') this.inside(into * 0.25, flow, s, view, fresh);
     else {
-      view.pilot.look(this.glance.to(clamp(-g.w[1] * 0.9, -0.7, 0.7), flow), 0);
+      view.pilot.look(into, 0);
       target.copy(at);
       if (mode === 'spectator') {
         target.addScaledVector(this.subject.up, 3);
@@ -255,14 +257,14 @@ export class CameraRig {
   }
 
   /** With the pilot's eyes. */
-  private inside(dt: number, flow: number, s: Session, view: GliderView, fresh: boolean) {
+  private inside(into: number, flow: number, s: Session, view: GliderView, fresh: boolean) {
     const { cam, v, q, e, neck, side, nod } = this, g = s.g, flying = s.phase === 'fly';
     view.hang(v).add(new THREE.Vector3(0, 0.27, 0.27).applyQuaternion(view.quaternion));
     // relative to the glider: only what the body does under it is softened, not the way it flies
     for (let i = 0; i < 3; i++) { const x = v.getComponent(i) - g.pos[i]; if (fresh) neck[i].set(x); else neck[i].to(x, flow); }
     cam.position.set(g.pos[0] + neck[0].at, g.pos[1] + neck[1].at, g.pos[2] + neck[2].at);
     // The head stays more level than the body.
-    q.setFromEuler(e.set(clamp(g.pitch * 0.25, -0.3, 0.3), -g.heading, -g.bank * 0.35));
+    q.setFromEuler(e.set(clamp(g.pitch * 0.25, -0.3, 0.3), -g.heading, -g.bank * 0.2));
     cam.quaternion.copy(this.head.to(this.q.slerp(view.quaternion, 0.45), flow));
     // steps while running, one for each foot
     const run = flying ? 0 : s.runSpeed;
@@ -271,7 +273,7 @@ export class CameraRig {
     cam.position.y += 0.035 * this.stride * Math.cos(2 * this.bob);
     this.shake = damp(this.shake, flying && !this.calm ? Math.min(1.5, s.rough) : 0, 2, flow);
     const t = s.time * 2.6, k = this.shake * 0.012;
-    cam.quaternion.multiply(q.setFromEuler(e.set(nod.at - 0.16 + k * noise3(t, 0.5, 7), side.at + k * 0.7 * noise3(t, 3.5, 2), 0.006 * this.stride * Math.sin(this.bob))));
+    cam.quaternion.multiply(q.setFromEuler(e.set(nod.at - 0.16 + k * noise3(t, 0.5, 7), side.at + into + k * 0.7 * noise3(t, 3.5, 2), 0.006 * this.stride * Math.sin(this.bob))));
     view.pilot.look(wrapPi(side.at), nod.at);
   }
 
