@@ -105,7 +105,8 @@ async function window(z: number, x0: number, y0: number, w: number, h: number, c
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
     const spare = !!A && (tx * DEM < A[0] || ty * DEM < A[1] || tx * DEM > A[2] || ty * DEM > A[3]) && !demCache.has(`${z}/${tx}/${ty}`);
     spared ||= spare;
-    jobs.push(spare ? Promise.resolve(null) : dem(z, tx, ty).catch(() => null));
+    // no line: better no piece at all, and another try later, than one at the height of the sea
+    jobs.push(spare ? Promise.resolve(null) : dem(z, tx, ty));
   }
   const tiles = await Promise.all(jobs);
   const nx = tx1 - tx0 + 1;
@@ -324,7 +325,7 @@ async function drawTile(g: OffscreenCanvasRenderingContext2D, z: number, x: numb
     if (zz < 1) return false;
     if (zz > cfg.imageryMax) continue;
     // no answer for a long time: a coarser picture is better than none
-    const blob = await download(fill(cfg.imageryUrl, zz, x >> up, y >> up), blobOf, signal, 3).catch((e) => { if (signal.aborted) throw e; return null; });
+    const blob = await download(fill(cfg.imageryUrl, zz, x >> up, y >> up), blobOf, signal, 3).catch((e) => { if (signal.aborted || !navigator.onLine) throw e; return null; });
     if (!blob || blob.size < 100) continue;
     const f = 2 ** up, edge = cfg.paint && up > 0, near = new Map<string, Blob>();
     if (edge) {

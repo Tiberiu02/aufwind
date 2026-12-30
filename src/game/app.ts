@@ -954,7 +954,7 @@ export class App {
 
   /** What the player should know when the map servers stay silent. */
   private get trouble() {
-    return this.waiting > 9 && this.world.terrain.failures > 3 ? 'The map servers do not answer. Check the connection and reload the page.' : null;
+    return this.waiting > 9 && this.world.terrain.failures > 3 ? 'The map servers do not answer. Check the connection' : null;
   }
 
   /** Numbers for tests and bug reports. */
