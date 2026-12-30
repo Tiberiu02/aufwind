@@ -136,7 +136,6 @@ uniform vec3 uBark;
 out vec4 fragColor;
 ${FOLIAGE}${NOISE}
 void main() {
-  if (vShown < 1.0 && grainAt(gl_FragCoord.xy) >= vShown) discard;
   vec4 t = texture(uLeaf, vUv);
   vec3 v = normalize(vRel), n = normalize(vN), world = vRel + uCam;
   float a = 1.0;
@@ -159,6 +158,7 @@ void main() {
     if (a < 0.03) discard;
     c = foliage(laden(leafTone(t.rgb * vTint, vChange), n, vLook.x, vSnow, grain), n, v, vLook.x, sun);
   }
+  if (vShown < 1.0 && grainAt(gl_FragCoord.xy) >= vShown) discard; // last, or the differences between neighbours would be lost
   fragColor = vec4(finish(c * vExt + vIns), a);
 }
 `;
@@ -326,7 +326,6 @@ uniform sampler2DArray uNor;
 out vec4 fragColor;
 ${FOLIAGE}${NOISE}
 void main() {
-  if (vPart.z > 0.0 || vPart.w < 1.0) { float g = grainAt(gl_FragCoord.xy); if (g < vPart.z || g >= vPart.w) discard; }
   // which of the two pictures: the same for four neighbours, whose differences set the sharpness
   float pick = grainAt(floor(gl_FragCoord.xy * 0.5) + 17.0);
   bool side = pick < vPart.x, over = fract(pick * 7.0) < vPart.y;
@@ -342,6 +341,7 @@ void main() {
   }
   float a = clamp((t.a - cut) / max(fwidth(t.a), 2e-3) + 0.5, 0.0, 1.0);
   if (a < 0.04) discard;
+  if (vPart.z > 0.0 || vPart.w < 1.0) { float r = grainAt(gl_FragCoord.xy); if (r < vPart.z || r >= vPart.w) discard; }
   vec4 m = texture(uNor, uv);
   vec3 n = normalize(m.xyz * 2.0 - 1.0);
   vec2 turn = side ? vec2(vTurn.x + vTurn.y, vTurn.y - vTurn.x) * 0.70710678 : vTurn.xy; // an eighth of a circle on
