@@ -439,23 +439,27 @@ export class Sound {
     else if (e === 'reopen') { this.burst(0.17, 300, 900, 1.3 * hard, 'lowpass', 0, pan, 0.03); this.burst(0.09, 2600, 1500, 0.3 * hard, 'bandpass', 0.035, pan); }
   }
 
-  /** A pilot's shout, ju-hui: a voice that leaps up an octave, from a dark vowel to a bright one. */
+  /** A pilot's shout, ju-hui: a voice that leaps up an octave, from a dark vowel to a bright one, and comes back from the mountains. */
   private shout(g: number, pan: number) {
-    const c = this.ctx!, t = c.currentTime, o = c.createOscillator(), out = c.createGain(), side = c.createStereoPanner();
+    const c = this.ctx!, t = c.currentTime, o = c.createOscillator(), sway = c.createOscillator(), wide = c.createGain(), out = c.createGain(), side = c.createStereoPanner(), echo = c.createDelay(1), far = c.createBiquadFilter(), back = c.createGain();
     o.type = 'sawtooth';
-    o.frequency.setValueAtTime(300, t); o.frequency.linearRampToValueAtTime(345, t + 0.13); o.frequency.exponentialRampToValueAtTime(690, t + 0.19); o.frequency.setValueAtTime(690, t + 0.34); o.frequency.exponentialRampToValueAtTime(560, t + 0.66);
+    o.frequency.setValueAtTime(300, t); o.frequency.linearRampToValueAtTime(345, t + 0.13); o.frequency.exponentialRampToValueAtTime(690, t + 0.2); o.frequency.setValueAtTime(690, t + 0.36); o.frequency.exponentialRampToValueAtTime(540, t + 0.7);
+    sway.frequency.value = 5.7; wide.gain.value = 9; // no voice stands still
+    sway.connect(wide).connect(o.frequency);
     side.pan.value = pan * 0.8;
-    out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(0.5 * g, t + 0.04); out.gain.setValueAtTime(0.5 * g, t + 0.13); out.gain.linearRampToValueAtTime(0.85 * g, t + 0.22); out.gain.setValueAtTime(0.85 * g, t + 0.4); out.gain.exponentialRampToValueAtTime(0.001, t + 0.72);
-    // two resonances of the mouth, moving from u to i
-    for (const [a, b, q, k] of [[330, 340, 5, 0.5], [820, 2250, 9, 0.4]]) {
+    out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(0.28 * g, t + 0.05); out.gain.setValueAtTime(0.28 * g, t + 0.12); out.gain.linearRampToValueAtTime(g, t + 0.23); out.gain.setTargetAtTime(0, t + 0.42, 0.075);
+    // three resonances of the mouth, moving from u to i
+    for (const [a, b, q, k] of [[340, 700, 4, 0.23], [820, 2150, 7, 0.46], [2400, 3000, 8, 0.25]]) {
       const f = c.createBiquadFilter(), v = c.createGain();
       f.type = 'bandpass'; f.Q.value = q; v.gain.value = k;
-      f.frequency.setValueAtTime(a, t + 0.13); f.frequency.exponentialRampToValueAtTime(b, t + 0.24);
+      f.frequency.setValueAtTime(a, t); f.frequency.setValueAtTime(a, t + 0.12); f.frequency.exponentialRampToValueAtTime(b, t + 0.23);
       o.connect(f).connect(v).connect(out);
     }
+    echo.delayTime.value = 0.93; far.type = 'lowpass'; far.frequency.value = 1300; back.gain.value = 0.22;
     out.connect(side).connect(this.shots);
-    o.start(t); o.stop(t + 0.75);
-    o.onended = () => side.disconnect();
+    out.connect(echo).connect(far).connect(back).connect(this.shots);
+    o.start(t); o.stop(t + 1.9); sway.start(t); sway.stop(t + 1.9);
+    o.onended = () => { side.disconnect(); back.disconnect(); };
   }
 
   private tone(f: number, len: number, g: number, at: number) {
