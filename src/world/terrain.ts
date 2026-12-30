@@ -64,6 +64,7 @@ class Node {
   tex: THREE.Texture | null = null;
   data: NodeResult | null = null;
   heights: Float32Array | null = null;
+  surface: Int8Array | null = null;
   colors: Uint8Array | null = null;
   bare: Uint8Array | null = null;
   maps: THREE.Texture[] = [];
@@ -208,6 +209,7 @@ export class Terrain {
     n.data = m;
     n.min = m.min; n.max = m.max; n.sure = true;
     n.heights = m.heights;
+    n.surface = m.surface;
     n.colors = m.colors;
     n.bare = m.groundColors;
     n.state = S.Loaded;
@@ -218,11 +220,12 @@ export class Terrain {
   /** Were new pictures sent to the graphics card in the last update? */
   sent = false;
 
-  /** Pick nodes for this view, issue downloads, and hand finished nodes to the GPU. */
+  /**
+   * Pick nodes for this view, issue downloads, and hand finished nodes to the GPU.
+   * @param hidden nobody sees the picture yet
+   */
   update(cam: THREE.PerspectiveCamera, viewportHeight: number, uploadsPerFrame = 2, hidden = false) {
     this.frame++;
-    if (!hidden) this.hiddenAt = 0; else this.hiddenAt ||= performance.now();
-    this.ahead = hidden && performance.now() - this.hiddenAt < 8000;
     this.sent = this.uploads.length > 0;
     const p = cam.position;
     const focal = viewportHeight / (2 * Math.tan((cam.fov * Math.PI) / 360));
@@ -236,10 +239,15 @@ export class Terrain {
     this.want.length = 0;
     this.drawn = 0;
     if (this.frame % 40 === 0) this.grow(p.x, p.z);
-    for (const r of this.roots) this.visit(r, p, focal);
+    // Behind the curtain the finest pieces are fetched straight away, without the coarser ones that they would cover.
+    // On a slow line that does not come to an end, so after a while it goes from coarse to fine again.
+    if (!hidden) this.hiddenAt = 0; else this.hiddenAt ||= performance.now();
+    this.joins = 0;
+    if (hidden && performance.now() - this.hiddenAt < 8000) for (const r of this.roots) this.plan(r, p, focal);
+    else for (const r of this.roots) this.visit(r, p, focal);
     this.show.sort((a, b) => a.d - b.d); // what is in front hides the rest before it costs anything
     this.want.sort((a, b) => b.priority - a.priority);
-    this.pending = this.want.length + this.inflight + this.uploads.length;
+    this.pending = this.want.length + this.inflight + this.uploads.length + this.joins;
     const limit = this.workers.length * 4 + 2;
     for (const n of this.want) {
       if (this.inflight >= limit) break;
@@ -258,35 +266,72 @@ export class Terrain {
     }
   }
 
-  /** Lowest and highest ground of a piece that is not there yet, from the outline or from the piece it is part of. */
+  private hiddenAt = 0;
+  /** Coarser pieces put together from their quarters in this picture. */
+  private joins = 0;
+
+  /** Lowest and highest ground of a piece that is not there yet, from the outline. */
   private guess(n: Node) {
-    const s = this.survey, N = 512;
+    const s = this.survey;
     if (!s) return false;
-    const k = (2 ** s.z * N) / 2 ** n.z, x0 = Math.max(0, Math.floor(n.x * k - s.x0) - 1), x1 = Math.min(s.nx - 1, Math.ceil((n.x + 1) * k - s.x0) + 1), y0 = Math.max(0, Math.floor(n.y * k - s.y0) - 1), y1 = Math.min(s.ny - 1, Math.ceil((n.y + 1) * k - s.y0) + 1);
+    const k = 512 * 2 ** (s.z - n.z), x0 = Math.max(0, Math.floor(n.x * k - s.x0) - 1), x1 = Math.min(s.nx - 1, Math.ceil((n.x + 1) * k - s.x0) + 1), y0 = Math.max(0, Math.floor(n.y * k - s.y0) - 1), y1 = Math.min(s.ny - 1, Math.ceil((n.y + 1) * k - s.y0) + 1);
     if (x0 >= x1 || y0 >= y1) return false;
     n.min = Infinity; n.max = -Infinity;
     for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) { const v = s.h[j * s.nx + i]; if (v < n.min) n.min = v; if (v > n.max) n.max = v; }
     return (n.sure = true);
   }
 
-  private split(n: Node) {
-    n.kids = [];
-    for (let k = 0; k < 4; k++) n.kids.push(new Node(n.z + 1, n.x * 2 + (k & 1), n.y * 2 + (k >> 1), n, this.opt.geo));
+  /** Like `visit`, but asks for whole branches at once. @returns whether the piece is there */
+  private plan(n: Node, p: THREE.Vector3, focal: number): boolean {
+    n.used = this.frame;
+    if (!n.sure) this.guess(n);
+    const d = (n.d = Math.max(1, Math.hypot(Math.max(n.ox - p.x, 0, p.x - n.ox - n.size), Math.max(n.min - p.y, 0, p.y - n.max), Math.max(n.oz - p.z, 0, p.z - n.oz - n.size))));
+    this.box.min.set(n.ox, n.min - 60, n.oz);
+    this.box.max.set(n.ox + n.size, n.max + 20, n.oz + n.size);
+    const seen = this.frustum.intersectsBox(this.box), px = (n.px = ((n.size / 512) * focal) / d), base = !n.parent;
+    n.priority = px * (seen ? 1 : 0.3) + (base ? 1e6 : 0);
+    let all = false, own = true;
+    if (n.sure && px > this.opt.detail * (seen ? 1 : 2.2) && n.z < this.maxZ) {
+      all = true; own = base;
+      if (!n.kids) { n.kids = []; for (let k = 0; k < 4; k++) n.kids.push(new Node(n.z + 1, n.x * 2 + (k & 1), n.y * 2 + (k >> 1), n, this.opt.geo)); }
+      for (const k of n.kids) {
+        if (!this.plan(k, p, focal)) all = false;
+        own ||= k.state === S.Failed || (k.state === S.Ready && !k.tex); // it has to stand in for its quarter, or lend it its photo
+      }
+    }
+    if (n.state === S.New) {
+      if (own) this.want.push(n); else if (all && this.joins++ < 6) this.join(n);
+    }
+    if (n.state !== S.Ready) return false;
+    if (!all && seen) { this.show.push(n); this.drawn++; }
+    return true;
   }
 
-  /** Can this square be drawn without a gap, from its own piece or from finer ones? */
-  private whole(n: Node): boolean {
-    return n.state === S.Ready || (!!n.kids && n.kids.every((k) => this.whole(k)));
+  /** Puts a piece together from its quarters, which are all there: it is needed when the view moves away. */
+  private join(n: Node) {
+    const N = this.opt.cells, V = N + 1, q = n.kids!, s = q[0].surface!.length / (V * V), heights = new Float32Array(V * V), surface = new Int8Array(V * V * s);
+    for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
+      const a = +(i > N / 2), b = +(j > N / 2), k = q[b * 2 + a], from = (j * 2 - b * N) * V + i * 2 - a * N, to = j * V + i;
+      heights[to] = k.heights![from];
+      for (let c = 0; c < s; c++) surface[to * s + c] = k.surface![from * s + c];
+    }
+    const [geo, mask, ground] = [0, 1, 2].map((m) => halved(q.map((k) => k.maps[m].image as { data: Uint8Array; width: number })));
+    n.min = Math.min(...q.map((k) => k.min)); n.max = Math.max(...q.map((k) => k.max));
+    n.heights = heights; n.surface = surface;
+    n.colors = halved(q.map((k) => ({ data: k.colors!, width: 64 }))); n.bare = halved(q.map((k) => ({ data: k.bare!, width: 64 })));
+    n.data = { type: 'node', id: 0, heights, surface, min: n.min, max: n.max, image: null, colors: n.colors, geo, mask, ground, groundColors: n.bare };
+    this.upload(n);
+    // the photo is halved where it lies, on the graphics card
+    const t = photo({ width: 512, height: 512 }), half = new THREE.Box2(new THREE.Vector2(), new THREE.Vector2(256, 256));
+    t.source.dataReady = false;
+    t.anisotropy = q[0].tex!.anisotropy;
+    q.forEach((k, i) => { t.mipmapsAutoUpdate = i === 3; this.opt.renderer.copyTextureToTexture(k.tex!, t, half, new THREE.Vector2((i & 1) * 256, (i >> 1) * 256), 1); });
+    n.tex = n.map = t;
+    n.uv[0] = n.uv[1] = 0; n.uv[2] = 1;
+    n.gl[0] = this.batch.handle(t);
   }
-  /**
-   * Nobody sees the picture yet: the finest pieces are fetched straight away, without the coarser ones that they
-   * would cover. On a slow line that does not come to an end, so after a while it goes from coarse to fine again.
-   */
-  private ahead = false;
-  private hiddenAt = 0;
 
-  /** @param ask may it be fetched, if it is missing? @returns whether its square is covered */
-  private visit(n: Node, p: THREE.Vector3, focal: number, ask = true): boolean {
+  private visit(n: Node, p: THREE.Vector3, focal: number) {
     n.used = this.frame;
     const dx = Math.max(n.ox - p.x, 0, p.x - n.ox - n.size);
     const dz = Math.max(n.oz - p.z, 0, p.z - n.oz - n.size);
@@ -295,36 +340,34 @@ export class Terrain {
     this.box.min.set(n.ox, n.min - 60, n.oz);
     this.box.max.set(n.ox + n.size, n.max + 20, n.oz + n.size);
     const seen = this.frustum.intersectsBox(this.box);
-    const px = ((n.size / 512) * focal) / d, ready = n.state === S.Ready;
+    const px = ((n.size / 512) * focal) / d;
     // the base comes before everything else: nothing can start without it
-    n.priority = px * (seen ? 1 : 0.3) + (!n.parent && !ready ? 1e6 : 0);
+    n.priority = px * (seen ? 1 : 0.3) + (!n.parent && n.state !== S.Ready ? 1e6 : 0);
     n.d = d; n.px = px;
+    if (n.state === S.New) {
+      this.want.push(n);
+      return false;
+    }
+    if (n.state !== S.Ready) return false;
     // Behind the camera a coarser level will do until the view turns there.
-    const split = px > this.opt.detail * (seen ? 1 : 2.2) && n.z < this.maxZ;
-    if (split && this.ahead && (ready || n.sure || this.guess(n))) {
-      if (!n.kids) this.split(n);
-      let all = true;
-      for (const k of n.kids!) if (!this.visit(k, p, focal)) all = false;
-      if (all) return true;
-      // the base is always needed, and so is a piece that has to stand in for a finer one, or lend it its picture
-      if (n.state === S.New && (!n.parent || n.kids!.some((k) => k.state === S.Failed || (k.state === S.Ready && !k.tex)))) this.want.push(n);
-      if (ready && seen) { this.show.push(n); this.drawn++; }
-      return ready;
-    }
-    const fine = !!n.kids && n.kids.every((k) => this.whole(k));
-    if (ask && n.state === S.New && !(split && fine)) this.want.push(n);
-    if (fine && (split || !ready)) {
-      for (const k of n.kids!) this.visit(k, p, focal, split);
-      return true;
-    }
-    if (!ready) return false;
-    if (split) {
-      if (!n.kids) this.split(n);
-      for (const k of n.kids!) {
+    if (px > this.opt.detail * (seen ? 1 : 2.2) && n.z < this.maxZ) {
+      if (!n.kids) {
+        n.kids = [];
+        for (let k = 0; k < 4; k++) n.kids.push(new Node(n.z + 1, n.x * 2 + (k & 1), n.y * 2 + (k >> 1), n, this.opt.geo));
+      }
+      let ok = true;
+      for (const k of n.kids) {
         k.used = this.frame;
-        if (k.state !== S.New || this.whole(k)) continue;
-        k.priority = px * (seen ? 1 : 0.3);
-        this.want.push(k);
+        if (k.state === S.Ready) continue;
+        ok = false;
+        if (k.state === S.New) {
+          k.priority = px * (seen ? 1 : 0.3);
+          this.want.push(k);
+        }
+      }
+      if (ok) {
+        for (const k of n.kids) this.visit(k, p, focal);
+        return true;
       }
     }
     if (seen) {
@@ -371,31 +414,13 @@ export class Terrain {
     // Where the survey has no finer picture, borrow the parent's.
     let tex: THREE.Texture | null = null;
     if (d.image) {
-      tex = new THREE.Texture(d.image as unknown as HTMLImageElement);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.flipY = false;
-      tex.generateMipmaps = true;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex = photo(d.image);
       tex.anisotropy = Math.min(8, this.opt.maxAnisotropy);
-      tex.needsUpdate = true;
       tex.onUpdate = () => { (d.image as ImageBitmap).close(); tex!.onUpdate = null; };
     }
     n.tex = tex;
     const R = this.opt.relief;
     n.maps = [picture(d.geo, R), picture(d.mask, R), picture(d.ground, 128, true)];
-    // Send the pictures now, one piece at a time, and not all at once when the piece is first drawn.
-    n.gl = [null, ...n.maps.map((t) => B.handle(t))];
-    this.borrow(n);
-    if (tex) for (const q of this.gpu) if (!q.tex) this.borrow(q); // a parent may arrive after its children
-    n.born = performance.now();
-    this.gpu.add(n);
-    n.state = S.Ready;
-  }
-
-  /** Its own photo, or its part of the closest parent's that has one. */
-  private borrow(n: Node) {
     n.uv[0] = n.uv[1] = 0; n.uv[2] = 1;
     let a: Node = n;
     while (!a.tex && a.parent) {
@@ -405,7 +430,11 @@ export class Terrain {
       a = a.parent;
     }
     n.map = a.tex;
-    n.gl[0] = a.tex ? this.batch.handle(a.tex) : null;
+    // Send the pictures now, one piece at a time, and not all at once when the piece is first drawn.
+    n.gl = [n.map, ...n.maps].map((t) => (t ? B.handle(t) : null));
+    n.born = performance.now();
+    this.gpu.add(n);
+    n.state = S.Ready;
   }
 
   private look(far: boolean) {
@@ -465,7 +494,7 @@ export class Terrain {
     if (n.part) this.batch.drop(n.part);
     n.tex?.dispose();
     for (const t of n.maps) t.dispose();
-    n.part = null; n.map = null; n.gl = []; n.tex = null; n.maps = []; n.heights = null; n.colors = null; n.bare = null; n.kids = null;
+    n.part = null; n.map = null; n.gl = []; n.tex = null; n.maps = []; n.heights = null; n.surface = null; n.colors = null; n.bare = null; n.kids = null;
     n.state = S.New;
     this.last = null;
     this.gpu.delete(n);
@@ -488,7 +517,7 @@ export class Terrain {
         n = n.kids[i + j];
       }
     }
-    this.last = best && !best.kids?.some((k) => k.heights) ? best : null;
+    this.last = best && !best.kids?.some((k) => k.heights || k.kids) ? best : null;
     return best;
   }
 
@@ -563,6 +592,30 @@ function lasting(m: THREE.RawShaderMaterial) {
   const key = JSON.stringify(m.defines) + m.fragmentShader;
   if (!kinds.has(key)) kinds.set(key, m);
   return m;
+}
+
+function photo(image: { width: number; height: number }) {
+  const t = new THREE.Texture(image as HTMLImageElement);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.flipY = false;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  t.needsUpdate = true;
+  return t;
+}
+
+/** Four pictures side by side at half their size. */
+function halved(q: { data: Uint8Array; width: number }[]) {
+  const W = q[0].width, H = W >> 1, out = new Uint8Array(W * W * 4);
+  q.forEach(({ data: d }, k) => {
+    for (let y = 0; y < H; y++) for (let x = 0; x < H; x++) {
+      const o = (y * 2 * W + x * 2) * 4, to = ((y + (k >> 1) * H) * W + x + (k & 1) * H) * 4;
+      for (let c = 0; c < 4; c++) out[to + c] = (d[o + c] + d[o + 4 + c] + d[o + W * 4 + c] + d[o + W * 4 + 4 + c] + 2) >> 2;
+    }
+  });
+  return out;
 }
 
 function picture(d: Uint8Array, n: number, srgb = false) {

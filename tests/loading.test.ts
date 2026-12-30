@@ -15,13 +15,13 @@ beforeAll(() => {
 afterAll(() => { vi.unstubAllGlobals(); });
 
 const gl = new Proxy({}, { get: (_t, k) => (typeof k === 'string' && k === k.toUpperCase() ? 1 : () => ({})) });
-const renderer = { getContext: () => gl, properties: { get: () => ({ __webglTexture: {} }) }, initTexture() {}, state: { activeTexture() {} } } as unknown as THREE.WebGLRenderer;
+const renderer = { getContext: () => gl, properties: { get: () => ({ __webglTexture: {} }) }, initTexture() {}, copyTextureToTexture() {}, state: { activeTexture() {} } } as unknown as THREE.WebGLRenderer;
 
 function answer(m: NodeRequest): FromWorker {
-  const N = 32, V = N + 1, o = geo.tileOrigin(m.z, m.x, m.y), heights = new Float32Array(V * V), four = new Uint8Array(4);
+  const N = 32, V = N + 1, o = geo.tileOrigin(m.z, m.x, m.y), heights = new Float32Array(V * V), full = new Uint8Array(128 * 128 * 4);
   let min = Infinity, max = -Infinity;
   for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) { const h = (heights[j * V + i] = ground(o.x + (i / N) * m.size, o.z + (j / N) * m.size)); min = Math.min(min, h); max = Math.max(max, h); }
-  return { type: 'node', id: m.id, heights, surface: new Int8Array(V * V * 4), min, max, image: { close() {} } as unknown as ImageBitmap, colors: new Uint8Array(64 * 64 * 4), geo: four, mask: four, ground: four, groundColors: new Uint8Array(64 * 64 * 4) };
+  return { type: 'node', id: m.id, heights, surface: new Int8Array(V * V * 4), min, max, image: { close() {} } as unknown as ImageBitmap, colors: new Uint8Array(64 * 64 * 4), geo: full, mask: full, ground: full, groundColors: new Uint8Array(64 * 64 * 4) };
 }
 
 /** Loads the view of a camera; `n` pieces arrive between two pictures. */
@@ -61,11 +61,29 @@ describe('terrain behind the curtain', () => {
     const slow = await load(false, false), fast = await load(true, true);
     expect(slow.done && fast.done).toBe(true);
     // the curtain opens: nothing changes any more, and nothing is missing
+    const { asked } = fast.count();
     expect(fast.settle(false)).toBe(true);
+    expect(fast.count().asked).toBe(asked);
     const key = (p: Piece) => `${p.z}/${p.x}/${p.y}`, a = shown(slow.t).map(key).sort(), b = shown(fast.t).map(key).sort();
     expect(b).toEqual(a);
     expect(apart(shown(fast.t))).toBe(true);
-    expect(fast.count().asked).toBeLessThan(slow.count().asked * 0.9);
+    expect(asked).toBeLessThan(slow.count().asked * 0.85);
+  });
+
+  it('puts the coarser pieces together from finer ones', async () => {
+    const f = await load(true, true), t = f.t as unknown as { roots: Node[] };
+    interface Node { heights: Float32Array | null; ox: number; oz: number; size: number; min: number; max: number; kids: Node[] | null; tex: unknown }
+    let n = 0;
+    const walk = (q: Node) => {
+      if (!q.kids?.every((k) => k.heights)) return;
+      n++;
+      expect(q.heights && q.tex).toBeTruthy();
+      for (const [i, j] of [[0, 0], [5, 9], [16, 16], [17, 30], [32, 32]]) expect(q.heights![j * 33 + i]).toBeCloseTo(ground(q.ox + (i / 32) * q.size, q.oz + (j / 32) * q.size), 0);
+      expect(q.min).toBeLessThanOrEqual(Math.min(...q.heights!) + 0.01);
+      q.kids.forEach(walk);
+    };
+    t.roots.forEach(walk);
+    expect(n).toBeGreaterThan(10);
   });
 
   it('has no holes when the view turns or moves away', async () => {

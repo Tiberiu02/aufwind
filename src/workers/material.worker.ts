@@ -161,11 +161,20 @@ class Painter {
   }
 }
 
-/** Tileable value noise. */
+/** Tileable value noise. The corners between which it is drawn out are worked out once. */
 function noise(x: number, y: number, per: number, s: number) {
-  const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
-  const h = (a: number, b: number) => hash2(((a % per) + per) % per, ((b % per) + per) % per, s);
-  return lerp(lerp(h(xi, yi), h(xi + 1, yi), u), lerp(h(xi, yi + 1), h(xi + 1, yi + 1), u), v);
+  const l = (corners[s * 1024 + per] ??= lattice(per, s)), xf = Math.floor(x), yf = Math.floor(y), fx = x - xf, fy = y - yf, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  let i = xf % per, j = yf % per;
+  if (i < 0) i += per;
+  if (j < 0) j += per;
+  const k = i + 1 < per ? i + 1 : 0, a = j * per, b = j + 1 < per ? a + per : 0, p = l[a + i], q = l[b + i], t = p + (l[a + k] - p) * u;
+  return t + (q + (l[b + k] - q) * u - t) * v;
+}
+const corners: Float64Array[] = [];
+function lattice(per: number, s: number) {
+  const l = new Float64Array(per * per);
+  for (let y = 0; y < per; y++) for (let x = 0; x < per; x++) l[y * per + x] = hash2(x, y, s);
+  return l;
 }
 function fbm(x: number, y: number, per: number, oct: number, s: number, ridge = false) {
   let a = 0, w = 0.5, t = 0;
