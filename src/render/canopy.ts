@@ -194,21 +194,19 @@ void main() {
   float s = vSc.x, c = vSc.y, a = abs(s), side = vSc.z;
   float cell = (s * 0.5 + 0.5) * uCells, f = fract(cell);
   float fw = max(fwidth(cell), 1e-4), ws = max(fwidth(a), 0.002), wc = max(fwidth(c), 0.002);
-  vec3 col;
+  vec3 col, over; // of the cloth one looks at, and of the upper one
   if (uPattern == 0) {
     // leading-edge band, sweeping stripes and tips
-    col = side > 0.0 ? uTop : mix(uBottom, uTop, 0.25);
-    float k = a + (c - 0.5) * 0.22;
-    col = mix(col, uAccent, band(k, 0.42, 0.62, ws));
-    col = mix(col, uAccent2, band(k, 0.62, 0.66, ws));
-    col = mix(col, uAccent, smoothstep(0.86 - ws, 0.86 + ws, k));
-    if (side > 0.0) col = mix(col, uAccent2, 1.0 - smoothstep(0.055, 0.075, c));
+    float k = a + (c - 0.5) * 0.22, stripe = max(band(k, 0.42, 0.62, ws), smoothstep(0.86 - ws, 0.86 + ws, k)), line = band(k, 0.62, 0.66, ws);
+    over = mix(mix(uTop, uAccent, stripe), uAccent2, line);
+    col = side > 0.0 ? mix(over, uAccent2, 1.0 - smoothstep(0.055, 0.075, c)) : mix(mix(mix(uBottom, uTop, 0.25), uAccent, stripe), uAccent2, line);
   } else {
     // printed on the upper cloth, paler where one sees it from below
-    col = livery(s, c, a, ws, wc);
+    col = over = livery(s, c, a, ws, wc);
     if (side < 0.0) col = mix(uBottom, col, 0.72);
   }
   float seam = smoothstep(0.5 - 0.6 * fw - 0.02, 0.5 - 0.1 * fw, abs(f - 0.5));
+  seam = max(seam, 0.8 * smoothstep(0.6 * fw + 0.02, 0.1 * fw, abs(f - 0.5)) * smoothstep(0.835, 0.845, c)); // small ribs keep the trailing edge flat
   float seen = 1.0 - smoothstep(0.35, 1.2, fw);
   // ---- cell openings under the nose
   float mouth = side < 0.0 ? band(c, 0.012, 0.055, 0.004) * step(a, 0.9) * band(f, 0.1, 0.9, 0.04 + fw * 0.5) : 0.0;
@@ -221,15 +219,15 @@ void main() {
   float sun = sunAt(world) * vSun;
   float nl = dot(n, uSunDir);
   // Nylon: soft gloss on the lit side, and plenty of light shining through from behind.
-  vec3 lit = uSunLight * sun * max(nl, 0.0) * 0.92 + uAmbient * (0.8 + 0.4 * n.y);
+  vec3 lit = uSunLight * sun * max(nl, 0.0) * 0.92 + uAmbient * (0.8 + 0.4 * n.y) + uSunLight * uSunDir.y * vec3(0.075, 0.08, 0.055) * (0.5 - 0.5 * n.y);
   // Against the light one sees the inside: ribs, the tapes along the line rows with the slanting ribs that rise from them, the stiffened nose.
   vec3 row = abs(c - vec3(0.10, 0.31, 0.56));
   float ribs = dot(1.6 - 0.6 * smoothstep(0.004, 0.007 + wc, row) - smoothstep(-0.004, 0.006 + wc, row - 0.11 * abs(fract(cell * 0.5) - 0.5)), vec3(1.0));
   vec3 through = uSunLight * sun * max(-nl, 0.0) * 0.66 * (1.0 - seen * (0.30 * seam + 0.13 * ribs + 0.22 * (1.0 - smoothstep(0.05, 0.075, c))));
-  vec3 color = col * lit + col * sqrt(col) * through;
+  vec3 color = col * lit + col * sqrt(mix(col, over, 0.6)) * through; // tinted by both cloths
   color *= 1.0 - 0.32 * seam * seen;
   float h = pow(max(dot(reflect(v, n), uSunDir), 0.0), 26.0);
-  color += uSunLight * h * 0.10 * sun + uAmbient * 0.30 * pow(1.0 - abs(dot(v, n)), 3.0);
+  color += uSunLight * h * 0.10 * sun + uAmbient * 0.30 * pow(max(1.0 - abs(dot(v, n)), 0.0), 3.0);
   if (uPattern == 7) { // metal
     vec3 r = reflect(v, n);
     color = mix(color, col * skyRadiance(normalize(vec3(r.x, max(r.y, 0.02), r.z))) * 1.6 + col * uSunLight * sun * pow(max(dot(r, uSunDir), 0.0), 40.0) * 3.0, 0.55);
@@ -255,6 +253,7 @@ out vec3 vIns;
 vec3 end(vec4 k) {
   int row = int(k.w + 0.5), sd = k.x < 0.0 ? 0 : 1;
   vec3 p = mix(uRiser[sd * 4 + row], canopy(k.x, k.y, -1.0, 0.0), k.z);
+  p.z += uLie * uLie * 1.3 * k.z * (1.0 - k.z); // they hang through while nothing pulls at them
   return (modelViewMatrix * vec4(p, 1.0)).xyz * mat3(viewMatrix);
 }
 void main() {
