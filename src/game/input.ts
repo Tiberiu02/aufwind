@@ -72,6 +72,11 @@ export class Input {
     el.addEventListener('touchmove', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
   }
 
+  /** Is a finger or the mouse holding the view? */
+  get looking() {
+    return this.lookId >= 0;
+  }
+
   release() {
     this.keys.clear();
     this.touches.clear();

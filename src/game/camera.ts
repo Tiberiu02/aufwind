@@ -176,6 +176,11 @@ export class CameraRig {
     this.home = false;
   }
 
+  /** The hand is still there: the view stays where it was turned to. */
+  keep() {
+    this.idle = 0;
+  }
+
   scroll(d: number) {
     this.zoom = clamp(this.zoom * Math.exp(d * 0.0012), 0.35, 4);
   }
@@ -233,7 +238,7 @@ export class CameraRig {
         }
         this.room.place(cam.position, target, yaw, el, dist, this.subject.soon(0.9, this.v), Math.max(dt, flow), fresh);
         cam.lookAt(target);
-        if (!this.calm) cam.rotateZ(-tilt.at * 0.12);
+        if (!this.calm) cam.rotateZ(-tilt.at * 0.12 * Math.cos(side.at));
       }
       if (mode === 'spectator') cam.lookAt(target);
     }

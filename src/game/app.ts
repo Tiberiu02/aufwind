@@ -775,6 +775,7 @@ export class App {
     const { world, stage, mode } = this;
     let s = this.session, steps = 1;
     const inp = this.input.update(dt, s?.phase === 'fly' ? s.g : undefined);
+    if (this.input.looking) this.rig.keep();
 
     if (!world.ready && (mode === 'menu' || mode === 'loading')) {
       this.waiting += dt;
