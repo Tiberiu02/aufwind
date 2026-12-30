@@ -4,6 +4,7 @@ import type { FromWorker, NodeResult, ToWorker } from '../src/workers/protocol';
 /** Mountains with ridges and gullies, by position in the world, 0..1. */
 const ground = (u: number, v: number) => { const x = u * 4e7, y = v * 4e7; return 1500 + 700 * Math.sin(x / 2100) * Math.cos(y / 2600) + 160 * Math.sin(x / 410 + y / 530) + 40 * Math.sin(x / 130 - y / 170); };
 
+let down = false;
 const asked: string[] = [], got: FromWorker[] = [];
 let worker: { onmessage(e: { data: ToWorker }): void };
 interface Pic { url: string; width: number; height: number; close(): void }
@@ -29,7 +30,7 @@ beforeAll(async () => {
   }
   vi.stubGlobal('OffscreenCanvas', Canvas);
   vi.stubGlobal('createImageBitmap', async (b: { url: string }) => ({ url: b.url, width: 256, height: 256, close() {} }));
-  vi.stubGlobal('fetch', async (url: string) => { if (url.includes('mapterhorn')) asked.push(url.replace(/.*com\//, '').replace('.webp', '')); return { ok: true, status: 200, blob: async () => ({ url, size: 9999 }), json: async () => ({ tiles: [] }), arrayBuffer: async () => new ArrayBuffer(0) }; });
+  vi.stubGlobal('fetch', async (url: string) => { if (down) throw new TypeError('no line'); if (url.includes('mapterhorn')) asked.push(url.replace(/.*com\//, '').replace('.webp', '')); return { ok: true, status: 200, blob: async () => ({ url, size: 9999 }), json: async () => ({ tiles: [] }), arrayBuffer: async () => new ArrayBuffer(0) }; });
   worker = { postMessage: (m: FromWorker) => { got.push(m); } } as never;
   vi.stubGlobal('self', worker);
   await import('../src/workers/terrain.worker');
@@ -59,4 +60,14 @@ it('does without the next elevation tile at the edge of one, and looks the same'
     expect(sum / (exact.geo.length * 0.75)).toBeLessThan(1);
     expect(worst).toBeLessThan(40);
   }
+});
+
+it('hands over no piece at all rather than one at the height of the sea when the line is cut', async () => {
+  fresh();
+  down = true;
+  expect((await piece(14, 8541, 5777)).type).toBe('error');
+  down = false;
+  const back = await piece(14, 8541, 5777);
+  expect(back.type).toBe('node');
+  expect(back.min).toBeGreaterThan(300);
 });

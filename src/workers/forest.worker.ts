@@ -63,7 +63,7 @@ const N = 512;
 const MIX = 'https://wmts.geo.admin.ch/1.0.0/ch.bafu.landesforstinventar-waldmischungsgrad/default/current/3857/{z}/{x}/{y}.png';
 const WOOD = 1, WATER = 5, ICE = 4, ROCK = 3;
 
-const blob = (url: string) => download(url, blobOf, undefined, 3).catch(() => null);
+const blob = (url: string) => download(url, blobOf, undefined, 3).catch((e) => { if (!navigator.onLine) throw e; return null; });
 
 /** The part of the world covered by this tile, drawn from map tiles `dz` levels deeper. */
 async function picture(url: string, x: number, y: number, dz: number, size: number, smooth: boolean, veil?: readonly number[]): Promise<Uint8ClampedArray | null> {
@@ -79,7 +79,7 @@ async function picture(url: string, x: number, y: number, dz: number, size: numb
       g.drawImage(m, (i * size) / k, (j * size) / k, size / k, size / k);
       used.push(m);
       any = true;
-    })().catch(() => {}));
+    })().catch((e) => { if (!navigator.onLine) throw e; }));
   } else {
     const f = 2 ** -dz;
     jobs.push((async () => {
@@ -89,7 +89,7 @@ async function picture(url: string, x: number, y: number, dz: number, size: numb
       g.drawImage(m, (x % f) * s, (y % f) * s, s, s, 0, 0, size, size);
       used.push(m);
       any = true;
-    })().catch(() => {}));
+    })().catch((e) => { if (!navigator.onLine) throw e; }));
   }
   await Promise.all(jobs);
   if (veil && any) unveil(g, size, veil);

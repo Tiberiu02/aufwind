@@ -872,8 +872,9 @@ export class App {
       if (this.profileTimer <= 0 && world.terrain.rootsReady && (world.terrain.resolutionAt(world.launch.x, world.launch.z) < 30 || performance.now() - this.curtain.since > 8000)) { this.menu.drawProfile(world); this.profileTimer = 1.5; }
     } else if (mode === 'loading' && s) {
       s.settle();
-      if (this.frames % 4 === 0) this.view?.pilot.refine(); // while nobody waits for a picture
-      if (world.ready) { this.ready(); s.update(dt, this.idle); this.hud.update(dt, s, world); }
+      this.view?.pilot.refine(); // while nobody waits for a picture
+      // the pilot settles in double time: nobody sees it, and whoever starts again is waiting for it
+      if (world.ready) { for (let k = 0; k < 2; k++) { this.ready(); s.update(dt, this.idle); } this.hud.update(dt, s, world); }
       const res = world.terrain.resolutionAt(world.launch.x, world.launch.z), wait = performance.now() - this.loadingSince, done = this.look(), late = (performance.now() - this.curtain.since) / 1000 - this.readyAt; // seconds since the base has been there
       this.curtain.announce(world.site.name, world.ready ? 'Laying out the wing' : this.trouble ?? 'Loading the terrain', world.ready ? 0.25 + 0.75 * (1 - world.missing / this.most) : 0.2 * (1 - Math.exp(-wait / 4000)));
       if (world.ready && (!this.rings || this.rings.ready || this.rings.failed) && ((done && res < 0.9 && this.laid > 40) || (late > 10 && res < 1.5) || (late > 14 && res < 4) || late > 20)) this.begin();
@@ -955,7 +956,7 @@ export class App {
 
   /** What the player should know when the map servers stay silent. */
   private get trouble() {
-    return this.waiting > 9 && this.world.terrain.failures > 3 ? 'The map servers do not answer. Check the connection and reload the page.' : null;
+    return this.waiting > 9 && this.world.terrain.failures > 3 ? 'The map servers do not answer. Check the connection' : null;
   }
 
   /** Numbers for tests and bug reports. */

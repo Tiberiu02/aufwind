@@ -141,7 +141,7 @@ export class Scenery {
       const k = `${cx + i}/${cy + j}`;
       if (this.labelTiles.has(k)) continue;
       this.labelTiles.add(k);
-      void this.ask(10, cx + i, cy + j, true).then((r) => { this.labels.push(...r.labels); this.peaks.push(...r.labels.filter((l) => l.kind === 'peak')); });
+      void this.ask(10, cx + i, cy + j, true).then((r) => { if (!r.ok) setTimeout(() => this.labelTiles.delete(k), 12000); this.labels.push(...r.labels); this.peaks.push(...r.labels.filter((l) => l.kind === 'peak')); });
     }
   }
 
@@ -173,7 +173,7 @@ export class Scenery {
         if (loading++ >= 4) break;
         this.loadTile(w.x, w.y);
       }
-      for (const [k, t] of this.tiles) if (t.state !== 'loading' && this.frame - t.used > 900) { this.dropTile(t); this.tiles.delete(k); }
+      for (const [k, t] of this.tiles) if (t.state !== 'loading' && (this.frame - t.used > 900 || (t.state === 'failed' && this.time - t.raised > 12))) { this.dropTile(t); this.tiles.delete(k); }
       for (const t of this.tiles.values()) if (t.state === 'ready' && t.data) this.refreshHouses(t, cam);
     }
     this.real?.update(dt, cam, hidden);
@@ -194,6 +194,7 @@ export class Scenery {
     void this.ask(Z, x, y, false).then((r) => {
       t.state = r.ok ? 'ready' : 'failed';
       t.data = r;
+      t.raised = this.time;
       if (!r.ok) return;
       this.loadedTiles++;
       this.peaks.push(...r.labels.filter((l) => l.kind === 'peak'));
@@ -559,7 +560,7 @@ export class Scenery {
   /** Land cover of a level 14 tile, once it has arrived. */
   coverOf(x: number, y: number): Uint8Array | null {
     const t = this.tiles.get(`${x}/${y}`);
-    return t?.data ? t.data.cover : null;
+    return t?.state === 'ready' && t.data ? t.data.cover : null;
   }
 
   /** Roads of a level 14 tile as pieces: from x, z to x, z and half the width, in local metres; only those that touch a square. */
