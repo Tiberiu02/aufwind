@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEG, airDensity, wrapPi } from '../src/core/math';
 import { HANG } from '../src/render/canopy';
-import { Session, type Ground, type PilotInput } from '../src/game/session';
+import { STAND, Session, type Ground, type PilotInput } from '../src/game/session';
 import type { Weather } from '../src/sim/weather';
 import { WINGS } from '../src/sim/wings';
 import { GeoFrame } from '../src/world/geo';
@@ -17,7 +17,6 @@ const air = (speed: number, up = 0) => ({
 const ground = (h: (d: number) => number): Ground => ({ heightAt: (_x, z) => h(-z), isWater: () => false, obstacle: () => null });
 const slope = (deg: number) => ground((d) => 1500 - Math.max(-60, d) * Math.tan(deg * DEG));
 /** Where the soles are below the hang point, over ground at 500 m: the legs give, but do not grow. */
-const footY = (s: Session) => (/water|tree|line|fly/.test(s.phase) ? -1.32 : Math.min(-0.92, Math.max(-1.32, 500 - (s.g.pos[1] + s.g.pilotY + HANG))));
 const hands: PilotInput = { brakeL: 0, brakeR: 0, shift: 0, bar: 0, launch: false };
 
 function launch(g: Ground, wind: number, wing = WINGS[1], up = 0) {
@@ -110,18 +109,19 @@ describe('landing', () => {
     const s = new Session(WINGS[1], air(1.5), flat, geo, { lat: 46.7, lon: 7.8, heading: 0 }, { lat: 46.7, lon: 7.8 });
     s.startAirborne(0, 515, 0, 0);
     s.flightTime = 30;
+    const STANDING = 500 + STAND - s.g.pilotY - HANG;
     let bank = 0, y = 0, step = 0, turn = 0, knees = 0, was = '';
     for (let i = 0; i < 60 * 30 && !s.over; i++) {
       s.update(1 / 60, { ...hands, brakeR: 0.35, shift: 0.6 });
       if (was) { step = Math.max(step, Math.abs(s.g.pos[1] - y)); if (s.phase !== was) turn = Math.abs(s.g.bank - bank); }
-      if (s.phase === 'runout') knees = Math.max(knees, footY(s) + 1.32);
+      if (s.phase === 'runout') knees = Math.max(knees, STANDING - s.g.pos[1]);
       bank = s.g.bank; y = s.g.pos[1]; was = s.phase;
     }
     expect(s.phase).toBe('landed');
     expect(turn).toBeLessThan(0.06);
     expect(step).toBeLessThan(0.05);
     expect(knees).toBeGreaterThan(0.03);
-    expect(footY(s)).toBeCloseTo(-1.32, 2);
+    expect(s.g.pos[1]).toBeCloseTo(STANDING, 2);
   });
   it('without a flare the pilot still walks away, but faster', () => {
     const s = approach(0);
@@ -129,8 +129,8 @@ describe('landing', () => {
     expect(s.stats.touchGs).toBeGreaterThan(7);
   });
 
-  it('comes to rest where it belongs: afloat in water, on the ground in front of a wall, up in a tree', () => {
-    for (const [what, y] of [['water', -1.12], ['house', 0], ['tree', 3]] as const) {
+  it('comes to rest where it belongs: in the water, on the ground in front of a wall, up in a tree', () => {
+    for (const [what, y] of [['water', 0], ['house', 0], ['tree', 3]] as const) {
       const g: Ground = { heightAt: () => 500, isWater: () => what === 'water', obstacle: (_x, h, z) => (what !== 'water' && z < -60 && h < 507 ? what : null) };
       const s = new Session(WINGS[1], air(1.5), g, geo, { lat: 46.7, lon: 7.8, heading: 0 }, { lat: 46.7, lon: 7.8 });
       s.startAirborne(0, 512, 0, 0);
@@ -139,7 +139,7 @@ describe('landing', () => {
       for (let i = 0; i < 60 * 30; i++) { s.update(1 / 60, hands); jump = Math.max(jump, Math.abs(s.g.pos[1] - last)); last = s.g.pos[1]; }
       expect(s.phase).toBe(what === 'house' ? 'crashed' : what);
       expect(jump, what).toBeLessThan(0.12); // never moved about in one go
-      const feet = s.g.pos[1] + s.g.pilotY + HANG + footY(s) - 500;
+      const feet = s.g.pos[1] + s.g.pilotY + HANG - STAND - 500;
       if (what === 'tree') expect(feet).toBeGreaterThan(y); else expect(Math.abs(feet - y), what).toBeLessThan(0.1);
       if (what === 'house') expect(s.g.pos[2]).toBeGreaterThan(-61);
     }

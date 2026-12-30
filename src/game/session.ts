@@ -482,11 +482,11 @@ export class Session {
     if (!this.ground.obstacle(f.x + this.slip.x * k, f.y + 0.8, f.z + this.slip.z * k, 0.4)) { f.x += this.slip.x * k; f.z += this.slip.z * k; }
     this.slip.x = damp(this.slip.x, 0, 3.5, dt); this.slip.z = damp(this.slip.z, 0, 3.5, dt);
     if (!caught) {
-      const water = this.phase === 'water', floor = this.ground.heightAt(f.x, f.z) - (water ? 1.12 - 0.04 * Math.sin(this.time * 1.8) : 0); // the harness floats
+      const floor = this.ground.heightAt(f.x, f.z);
       this.vy = Math.max(-6, this.vy - G * dt);
-      if (water || f.y < floor + 0.3) { f.y = damp(f.y, floor, water ? 3 : 6, dt); this.vy = 0; } else f.y = Math.max(floor, f.y + this.vy * dt); // finer terrain may still arrive
+      if (f.y < floor + 0.3) { f.y = damp(f.y, floor, 6, dt); this.vy = 0; } else f.y = Math.max(floor, f.y + this.vy * dt); // finer terrain may still arrive
     }
-    this.dip = damp(this.dip, this.phase === 'crashed' ? 0.4 : 0, 5, dt); // down on the knees
+    this.dip = damp(this.dip, 0, 5, dt);
     this.g.vel.fill(0);
     this.g.w.fill(0);
     this.g.setAttitude(this.heading, damp(this.g.pitch, 0, 3, dt), damp(this.g.bank, 0, 3, dt));
