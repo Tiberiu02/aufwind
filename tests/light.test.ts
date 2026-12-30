@@ -54,7 +54,7 @@ describe('clouds', () => {
     c.clouds.length = 0;
     c.clouds.push({ thermal: -1, x: 1500, y: 2700, z: -800, w: 700, h: 400, life: 1, puffs: new Float32Array(0) });
     c.mesh.visible = false;
-    for (let i = 0; i < 12; i++) c.update(0.02, { x: 0, y: 900, z: 0 } as never); // it takes a few pictures
+    c.update(0.02, { x: 0, y: 900, z: 0 } as never);
     const [cx, cz, k, strength] = shared.uCloudRect.value.toArray(), data = (shared.uCloudMap.value.image as { data: Uint8Array }).data, N = Math.sqrt(data.length);
     expect(strength).toBeGreaterThan(0.7);
     const shade = (x: number, y: number, z: number) => { // as in the shader
