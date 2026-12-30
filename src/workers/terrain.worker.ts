@@ -470,10 +470,14 @@ function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, c
     mask[(y * n + x) * 4 + 3] = (s * 255) / 9;
   }
   // ---- colour of the open ground, holes filled from further and further around
+  // What little ground shows between trees often lies in their shade, and says nothing about its colour.
+  let trees = 0;
+  for (let o = 0; o < N2; o++) trees += obj[o];
+  const shade = !cfg.paint && fine && trees > N2 * 0.25;
   let W = n, c = new Float32Array(N2 * 4);
   // A satellite's pixels are too wide for single trees: there the picture itself is the ground, and nothing is guessed that the next tile would guess differently.
   if (cfg.paint) for (let o = 0; o < N2; o++) obj[o] = cov && fine && cov.b[o * 4] > 60 ? 1 : 0;
-  for (let o = 0; o < N2; o++) { const w = obj[o] ? 0.0005 : cov && cov.a[o * 4] > 60 ? 0.0002 : 1; for (let k = 0; k < 3; k++) c[o * 4 + k] = px[o * 4 + k] * w; c[o * 4 + 3] = w; }
+  for (let o = 0; o < N2; o++) { const w = obj[o] ? 0.0005 : cov && cov.a[o * 4] > 60 ? 0.0002 : shade && lum[o] < 58 ? 0.01 : 1; for (let k = 0; k < 3; k++) c[o * 4 + k] = px[o * 4 + k] * w; c[o * 4 + 3] = w; }
   const pyr: { c: Float32Array; n: number }[] = [];
   while (W > 1) {
     const h = W >> 1, d = new Float32Array(h * h * 4);
@@ -481,6 +485,8 @@ function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, c
     c = d; W = h;
     pyr.push({ c, n: h });
   }
+  // with hardly any open ground in sight, the colour of an ordinary meadow has its say
+  if (shade) { const top = pyr[pyr.length - 1].c, w = N2 * 0.05; [112, 114, 80].forEach((v, k) => { top[k] += v * w; }); top[3] += w; }
   let up: Float32Array | null = null;
   for (let l = pyr.length - 1; l >= 0; l--) {
     const { c: q, n: h } = pyr[l], r = new Float32Array(h * h * 3), full = (n / h) ** 2;
