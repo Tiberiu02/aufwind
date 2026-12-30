@@ -160,8 +160,14 @@ export class Session {
   /** The canopy on the ground behind the pilot: angle back from vertical. */
   private layAngle() {
     const L = this.g.lineLength, bx = this.feet.x - Math.sin(this.heading) * L, bz = this.feet.z + Math.cos(this.heading) * L;
-    const dy = this.ground.heightAt(bx, bz) + 0.25 - (this.feet.y + STAND);
+    const dy = this.ground.heightAt(bx, bz) - (this.feet.y + STAND);
     return clamp(Math.PI / 2 - Math.asin(clamp(dy / L, -0.9, 0.9)), 0.5, 2.2);
+  }
+
+  /** Slope of the ground across the wing that lies behind the pilot; right side up is positive. */
+  get layRoll() {
+    const L = this.g.lineLength, p = this.g.pos, s = Math.sin(this.heading), c = Math.cos(this.heading), bx = p[0] - s * L, bz = p[2] + c * L, W = this.g.arcRadius * Math.sin(this.g.arcHalf) * 0.75;
+    return clamp(Math.atan2(this.ground.heightAt(bx + c * W, bz + s * W) - this.ground.heightAt(bx - c * W, bz - s * W), 2 * W), -0.6, 0.6);
   }
 
   private enter(p: Phase) {

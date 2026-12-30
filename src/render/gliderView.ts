@@ -50,9 +50,11 @@ export class GliderView {
 
   /**
    * @param canopyPitch extra backwards rotation of the canopy about the hang point (launch, landing)
+   * @param layRoll slope of the ground across a wing that lies on it
+   * @param ground height of the ground, for cloth that lies on it
    * @param inflation how much shape the canopy has
    */
-  update(time: number, dt: number, pose: Pose, groundSpeed: number, rough: number, canopyPitch = 0, inflation = 1, footY = -1.32, brakes?: [number, number]) {
+  update(time: number, dt: number, pose: Pose, groundSpeed: number, rough: number, canopyPitch = 0, inflation = 1, footY = -1.32, brakes?: [number, number], layRoll = 0, ground?: (x: number, z: number) => number) {
     const g = this.g;
     this.bodyQ.set(g.q[0], g.q[1], g.q[2], g.q[3]);
     this.group.position.set(g.pos[0], g.pos[1], g.pos[2]);
@@ -70,16 +72,28 @@ export class GliderView {
     hands[0].y += hy; hands[1].y += hy;
     this.canopy.group.position.set(0, 0, 0);
     this.canopy.group.quaternion.identity();
+    const lies = clamp01((canopyPitch - 0.7) / 0.4);
     if (canopyPitch !== 0) {
       // rotate about the hang point
       const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), canopyPitch);
       this.canopy.group.quaternion.copy(q);
-      this.canopy.group.position.set(0, hy, 0).sub(new THREE.Vector3(0, hy, 0).applyQuaternion(q));
+      const at = this.canopy.group.position.set(0, hy, 0).sub(new THREE.Vector3(0, hy, 0).applyQuaternion(q));
+      if (lies * layRoll !== 0) {
+        // on the ground it leans with the slope, about its own middle
+        const mid = new THREE.Vector3(0, g.canopyY, 0).applyQuaternion(q).add(at), lean = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), layRoll * lies);
+        at.sub(mid).applyQuaternion(lean).add(mid);
+        this.canopy.group.quaternion.premultiply(lean);
+      }
     }
-    this.canopy.update(g, time, rough, inflation, hands);
+    if (lies && ground) {
+      this.group.updateMatrix(); this.canopy.group.updateMatrix();
+      this.canopy.drape(this.place.multiplyMatrices(this.group.matrix, this.canopy.group.matrix), ground);
+    }
+    this.canopy.update(g, time, rough, inflation, hands, lies);
     this.shadePilot(pose === 'fly' ? 1 : 0, inflation);
   }
 
+  private readonly place = new THREE.Matrix4();
   private shade = 0;
   /** Does the wing stand between the sun and the pilot? */
   private shadePilot(flying: number, inflation: number) {

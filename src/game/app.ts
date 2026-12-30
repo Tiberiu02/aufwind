@@ -232,6 +232,8 @@ export class App {
     return s;
   }
 
+  private readonly overGround = (x: number, z: number) => this.world.heightAt(x, z);
+
   private dropFlight() {
     if (this.view) { this.stage.scene.remove(this.view.group); this.view.dispose(); }
     this.view = null;
@@ -735,7 +737,7 @@ export class App {
       const pose = s.phase === 'fly' ? (s.agl < 9 && s.flightTime > 6 ? 'stand' : s.flightTime < 1.6 ? 'run' : 'fly') : s.phase === 'crashed' || s.phase === 'tree' ? 'fallen' : s.runSpeed > 0.3 ? 'run' : 'stand';
       const still = mode === 'paused' || mode === 'photo';
       if (mode === 'replay' && this.replay) { this.replay.update(dt); this.smoke?.replay(this.replay.t, this.rec, s, world.weather); }
-      if (!still) v.update(this.time, dt, pose, s.runSpeed, s.rough, s.canopyPitch, s.inflation, s.footY);
+      if (!still) v.update(this.time, dt, pose, s.runSpeed, s.rough, s.canopyPitch, s.inflation, s.footY, undefined, s.canopyPitch > 0.7 ? s.layRoll : 0, this.overGround);
       const film = mode === 'replay' && this.replay?.view === 'film' ? this.replay : null;
       if (this.photo) this.photo.apply(dt); else if (film) film.film.update(dt, film.t, film.speed, s, stage.camera); else this.rig.update(still ? 0 : dt, s, v);
       if (mode === 'menu') this.shiftView(dt);

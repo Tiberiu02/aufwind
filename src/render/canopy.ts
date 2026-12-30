@@ -16,6 +16,8 @@ uniform float uInfl[${STRIPS}];
 uniform vec4 uGeo;   // arc radius, arc centre height, half angle, root chord
 uniform vec4 uCtl;   // brake left, brake right, bar pitch, inflation
 uniform vec2 uLife;  // time, roughness
+uniform float uLie;  // 1 when it lies on the ground
+uniform vec2 uDrape[5]; // how far the ground is above its plane, from the left to the right tip, at the leading and the trailing edge
 
 float inflAt(float s) {
   float f = clamp((s * 0.5 + 0.5) * float(${STRIPS}) - 0.5, 0.0, float(${STRIPS - 1}));
@@ -47,6 +49,19 @@ vec3 canopy(float s, float c, float side, float bulge) {
     p.z += d * ch * 0.4;
     p.x -= sign(s) * d * a * 0.9;
     p += d * 0.13 * vec3(sin(uLife.x * 19.0 + s * 23.0 + c * 5.0), cos(uLife.x * 23.0 + s * 17.0 + c * 3.0), sin(uLife.x * 17.0 + c * 9.0 + s * 11.0));
+  }
+  if (uLie > 0.001) {
+    // Laid out for take-off: on its back in a horseshoe, trailing edge towards the pilot, the openings at the far edge
+    // a little raised. -z is up here.
+    float fold = sin(s * 31.0 + 3.0 * sin(c * 4.0 + s * 9.0)) * sin(c * 7.0 + s * 13.0), wave = 0.5 + 0.5 * sin(s * 9.4 + 1.3), lip = exp(-c * c * 60.0);
+    float up = side < 0.0 ? 0.10 + 0.05 * fold + 0.07 * wave * (1.0 - c) + lip * (0.10 + 0.17 * wave) : 0.02 + lip * 0.05 * wave;
+    up += 0.02 * uLife.y * sin(uLife.x * 5.0 + s * 8.0) * (1.0 - c);
+    float dt = clamp(s, -1.0, 1.0) * 2.0 + 2.0, di = min(floor(dt), 3.0), df = dt - di;
+    df = mix(df, df * df * (3.0 - 2.0 * df), 0.4);
+    vec2 dr = mix(uDrape[int(di)], uDrape[int(di) + 1], df);
+    up += mix(dr.x, dr.y, c);
+    vec3 q0 = n0 * (uGeo.x + (0.35 - c * 0.94) * ch * (1.0 - 0.05 * wave)) + vec3(-sign(s) * a * a * 0.5, uGeo.y, -up);
+    p = mix(p, q0, uLie);
   }
   return p;
 }
@@ -321,7 +336,7 @@ export class CanopyView {
       uInfl: { value: new Array(STRIPS).fill(1) },
       uGeo: { value: new THREE.Vector4(g.arcRadius, g.canopyY - g.arcRadius, g.arcHalf, rootChord) },
       uCtl: { value: new THREE.Vector4(0, 0, 0, 1) },
-      uLife: { value: new THREE.Vector2() },
+      uLife: { value: new THREE.Vector2() }, uLie: { value: 0 }, uDrape: { value: Array.from({ length: 5 }, () => new THREE.Vector2()) },
       uCells: { value: spec.cells },
       uPattern: { value: spec.colors.pattern ?? 0 },
       uTop: { value: new THREE.Vector3(...lin(spec.colors.top)) },
@@ -347,14 +362,29 @@ export class CanopyView {
     this.shadow.frustumCulled = false;
   }
 
-  /** `inflation` 0..1 shapes the canopy while it is being pulled up or collapsing on the ground. */
-  update(g: Glider, time: number, rough: number, inflation: number, hands: [THREE.Vector3, THREE.Vector3]) {
+  /** `inflation` 0..1 shapes the canopy while it is being pulled up or collapsing on the ground, `lie` is 1 when it lies there. */
+  update(g: Glider, time: number, rough: number, inflation: number, hands: [THREE.Vector3, THREE.Vector3], lie = 0) {
+    const t = Math.min(1, Math.max(0, (0.6 - inflation) / 0.4));
+    this.u.uLie.value = lie * t * t * (3 - 2 * t);
     const infl = this.u.uInfl.value as number[];
     for (let i = 0; i < STRIPS; i++) infl[i] = g.infl[i];
     (this.u.uCtl.value as THREE.Vector4).set(g.brakeL, g.brakeR, -g.bar * 0.09, inflation);
     (this.u.uLife.value as THREE.Vector2).set(time % 1000, Math.min(2, rough));
     (this.u.uHand.value as THREE.Vector3[])[0].copy(hands[0]);
     (this.u.uHand.value as THREE.Vector3[])[1].copy(hands[1]);
+  }
+
+  /** Lay it over uneven ground. `place` turns its own coordinates into the world's. */
+  drape(place: THREE.Matrix4, ground: (x: number, z: number) => number) {
+    const D = this.u.uDrape.value as THREE.Vector2[], G = this.u.uGeo.value as THREE.Vector4, p = new THREE.Vector3();
+    for (let i = 0; i < 5; i++) {
+      const s = i / 2 - 1, phi = s * G.z, ch = G.w * Math.sqrt(Math.max(0.004, 1 - Math.pow(0.955 * Math.abs(s), 2.5)));
+      for (let c = 0; c < 2; c++) {
+        const r = G.x + (0.35 - c * 0.94) * ch;
+        p.set(Math.sin(phi) * r - Math.sign(s) * s * s * 0.5, Math.cos(phi) * r + G.y, 0).applyMatrix4(place);
+        D[i].setComponent(c, Math.min(1.6, Math.max(-1.6, ground(p.x, p.z) - p.y + 0.03)));
+      }
+    }
   }
 
   /** Colour of the cloth, for the light that shines through it. */

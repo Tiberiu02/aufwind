@@ -22,6 +22,8 @@ export interface VectorRequest {
   size: number;
   /** Names and peaks only, for distant labels. */
   labelsOnly: boolean;
+  /** Strips for take-off and landing, local metres and half the width: no house stands in the way there. */
+  free: { ax: number; az: number; bx: number; bz: number; r: number }[];
 }
 
 /** Second step: walls and roofs, once the ground under the houses is known. */
@@ -164,6 +166,7 @@ function read(vt: VectorTile, m: VectorRequest, out: VectorReply) {
       if (cx < 0 || cy < 0 || cx >= ext || cy >= ext) continue; // belongs to the neighbour
       const b = plan(ring.map((p): Pt => [p.x * k, p.y * k]), h, Math.abs(h - 5) > 0.01, col, Math.round(m.ox + cx * k) * 31 + Math.round(m.oz + cy * k));
       if (!b) continue;
+      if (m.free.some((c) => b.ring.some(([x, z]) => { const dx = c.bx - c.ax, dz = c.bz - c.az, u = m.ox + x - c.ax, v = m.oz + z - c.az, t = Math.min(1, Math.max(0, (u * dx + v * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(u - dx * t, v - dz * t) < c.r - 6; }))) continue;
       list.push(b);
       for (const x of b.boxes) houses.push(m.ox + x.cx, m.oz + x.cz, x.hl, x.hw, x.a, b.top);
       for (const [x, z] of b.ring) outline.push(x, z);

@@ -13,6 +13,11 @@ import type { Terrain } from './terrain';
 
 const Z = 16;
 
+interface MapOf {
+  coverOf(x: number, y: number): Uint8Array | null;
+  roadsIn(x: number, y: number, ox: number, oz: number, size: number): Float32Array;
+}
+
 export interface ForestQuality {
   /** How far trees are drawn, and how far as full models, m. */
   reach: number;
@@ -169,11 +174,11 @@ export class Forest {
     t.state = r.pos.length ? 'arrived' : 'empty';
   }
 
-  /** @param cover map cover of a level 14 tile, or null while it is not there yet */
-  update(cam: THREE.Vector3, cover: (x: number, y: number) => Uint8Array | null) {
+  /** @param map cover of level 14 tiles, null while they are not there yet, and their roads */
+  update(cam: THREE.Vector3, map: MapOf) {
     const f = this.frame++;
     if (this.flora.update(this.renderer)) { this.shadows?.touch(); return; }
-    if (f % 10 === 0) this.choose(cam, cover);
+    if (f % 10 === 0) this.choose(cam, map);
     // one tile per picture is planted or set on finer ground
     let work: Tile | null = null, best = Infinity;
     for (const t of this.tiles.values()) {
@@ -197,7 +202,7 @@ export class Forest {
     return Math.hypot(Math.max(t.ox - p.x, 0, p.x - t.ox - t.size), Math.max(t.oz - p.z, 0, p.z - t.oz - t.size));
   }
 
-  private choose(cam: THREE.Vector3, cover: (x: number, y: number) => Uint8Array | null) {
+  private choose(cam: THREE.Vector3, map: MapOf) {
     const { geo, q } = this, size = geo.tileSize(Z);
     const a = geo.tileAt(Z, cam.x - q.reach, cam.z - q.reach), b = geo.tileAt(Z, cam.x + q.reach, cam.z + q.reach);
     const want: { x: number; y: number; d: number }[] = [];
@@ -212,15 +217,15 @@ export class Forest {
     this.busy = want.length + loading + this.flora.pending;
     for (const w of want) {
       if (loading >= this.workers.length * 2) break;
-      const big = cover(w.x >> 2, w.y >> 2);
+      const big = map.coverOf(w.x >> 2, w.y >> 2);
       if (!big) continue;
       loading++;
-      this.load(w.x, w.y, big);
+      this.load(w.x, w.y, big, map);
     }
     for (const [k, t] of this.tiles) if (t.state !== 'loading' && this.frame - t.used > 500) { this.drop(t); this.tiles.delete(k); }
   }
 
-  private load(x: number, y: number, big: Uint8Array) {
+  private load(x: number, y: number, big: Uint8Array, map: MapOf) {
     const { geo, terrain } = this, o = geo.tileOrigin(Z, x, y), size = geo.tileSize(Z), key = `${x}/${y}`;
     const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size, data: null, chunks: [], buffers: [], res: Infinity, used: this.frame };
     this.tiles.set(key, t);
@@ -229,7 +234,7 @@ export class Forest {
     const id = this.nextId++;
     this.byId.set(id, t);
     const m: ForestRequest = {
-      id, x, y, size, photoUrl: this.imagery.url, photoMax: this.imagery.maxZoom, lidar: this.swiss, coarse: !!this.imagery.paint, flora: this.kind, larch: this.larch, cover, coverN: n, density: this.q.density,
+      id, x, y, size, photoUrl: this.imagery.url, photoMax: this.imagery.maxZoom, lidar: this.swiss, coarse: !!this.imagery.paint, flora: this.kind, larch: this.larch, cover, coverN: n, density: this.q.density, roads: map.roadsIn(x >> 2, y >> 2, o.x, o.z, size),
       alt: [terrain.heightAt(o.x, o.z), terrain.heightAt(o.x + size, o.z), terrain.heightAt(o.x, o.z + size), terrain.heightAt(o.x + size, o.z + size)],
     };
     this.workers[(x + y * 3) % this.workers.length].postMessage(m);

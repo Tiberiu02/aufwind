@@ -33,6 +33,8 @@ export interface ForestRequest {
   alt: [number, number, number, number];
   /** Share of trees kept, for slow devices. */
   density: number;
+  /** Pieces of road: x, z, x, z from the north-west corner and half the width, m. */
+  roads: Float32Array;
 }
 
 export interface ForestReply {
@@ -142,6 +144,8 @@ function tops(rel: Float32Array, height: (o: number) => number, reach: (h: numbe
   return out;
 }
 
+const dryLand = (m: ForestRequest) => m.flora === 'shrub';
+
 async function plant(m: ForestRequest): Promise<ForestReply> {
   const mpp = m.size / N, seed = (m.x * 7349 + m.y * 9151) | 0;
   const names = FLORA_SPECIES[m.flora] as readonly string[], sp = (n: string) => Math.max(0, names.indexOf(n));
@@ -193,7 +197,7 @@ async function plant(m: ForestRequest): Promise<ForestReply> {
     blur(mean, 24);
     const f = lum.slice();
     blur(f, 2);
-    const dry = m.flora === 'shrub', step = (0.6 * N) / m.coverN;
+    const dry = dryLand(m), step = (0.6 * N) / m.coverN;
     // the map's cells are some fifteen metres wide, and a satellite picture does not show the shore in between
     const shore = (x: number, y: number) => m.coarse && (cover(Math.max(0, x - step), y) === WATER || cover(Math.min(N - 1, x + step), y) === WATER || cover(x, Math.max(0, y - step)) === WATER || cover(x, Math.min(N - 1, y + step)) === WATER);
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -224,6 +228,14 @@ async function plant(m: ForestRequest): Promise<ForestReply> {
       t.r = w ? 0.9 + t.h * 0.13 : 0.8 + t.h * 0.2;
       return true;
     });
+  }
+  if (!m.lidar && m.roads.length) {
+    // nothing grows on the roads
+    const g = new OffscreenCanvas(N, N).getContext('2d', { willReadFrequently: true })!, R = m.roads;
+    g.lineCap = 'round';
+    for (let k = 0; k < R.length; k += 5) { g.lineWidth = (2 * (R[k + 4] + (dryLand(m) ? 0.8 : 2))) / mpp; g.beginPath(); g.moveTo(R[k] / mpp, R[k + 1] / mpp); g.lineTo(R[k + 2] / mpp, R[k + 3] / mpp); g.stroke(); }
+    const on = g.getImageData(0, 0, N, N).data;
+    trees = trees.filter((t) => on[(t.y * N + t.x) * 4 + 3] < 128);
   }
   if (m.density < 1) trees = trees.filter((t) => hash2(t.x, t.y, seed + 9) < m.density);
 

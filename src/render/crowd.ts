@@ -136,6 +136,9 @@ export class Crowd {
 
   /** Does a wing lie here? Nothing grows through it. */
   covers(x: number, z: number) {
+    // where the player's own lies at first
+    const L = this.world.launch, h = this.world.site.launch.heading * DEG, u = x - L.x, v = z - L.z, across = u * Math.cos(h) + v * Math.sin(h), behind = v * Math.cos(h) - u * Math.sin(h);
+    if (Math.abs(across) < 5.6 && Math.abs(behind - 6.6 + 1.6 * (across / 5) ** 2) < 1.9) return true;
     for (const s of this.spots) {
       if (s.kind !== WING) continue;
       const dx = x - s.x, dz = z - s.z, f = Math.sin(s.heading), g = -Math.cos(s.heading), side = dx * -g + dz * f, back = -(dx * f + dz * g);
@@ -198,7 +201,7 @@ export class Crowd {
     const { world: w } = this, t = w.terrain;
     if (due) this.timer = 1.3;
     if (due) [w.launch, w.landing].forEach((p, i) => {
-      if (this.found[i] || t.resolutionAt(p.x, p.z) > 1.6 || Math.hypot(cam.x - p.x, cam.z - p.z) > 900) return;
+      if (this.found[i] || t.resolutionAt(p.x, p.z) > 3 || Math.hypot(cam.x - p.x, cam.z - p.z) > 900) return;
       this.found[i] = true;
       this.settle(i as 0 | 1);
     });

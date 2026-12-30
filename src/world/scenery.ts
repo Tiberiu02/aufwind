@@ -10,6 +10,7 @@ import type { Quality } from '../render/stage';
 import { houseMaterial } from '../render/houses';
 import type { SunShadows } from '../render/shadows';
 import { COVER, COVER_N } from '../workers/cover';
+import { HALF_WIDTH } from '../workers/roads';
 import type { ForgetRequest, Label, RaiseReply, RaiseRequest, VectorReply, VectorRequest } from '../workers/vector.worker';
 import type { GeoFrame } from './geo';
 import type { Falls } from './falls';
@@ -94,7 +95,7 @@ export class Scenery {
   roads: Roads | null = null;
   falls: Falls | null = null;
 
-  constructor(private readonly geo: GeoFrame, private readonly terrain: Terrain, private readonly q: Quality, private readonly alpineHouses: boolean, private readonly shadows: SunShadows) {
+  constructor(private readonly geo: GeoFrame, private readonly terrain: Terrain, private readonly q: Quality, private readonly alpineHouses: boolean, private readonly shadows: SunShadows, private readonly free: VectorRequest['free']) {
     this.worker = new Worker(new URL('../workers/vector.worker.ts', import.meta.url), { type: 'module' });
     this.worker.onmessage = (e: MessageEvent<VectorReply | RaiseReply>) => {
       const d = e.data;
@@ -110,7 +111,7 @@ export class Scenery {
     const id = this.nextId++, o = this.geo.tileOrigin(z, x, y);
     return new Promise((res) => {
       this.waits.set(id, res);
-      this.worker.postMessage({ id, url: this.url, z, x, y, ox: o.x, oz: o.z, size: this.geo.tileSize(z), labelsOnly } satisfies VectorRequest);
+      this.worker.postMessage({ id, url: this.url, z, x, y, ox: o.x, oz: o.z, size: this.geo.tileSize(z), labelsOnly, free: this.free } satisfies VectorRequest);
     });
   }
 
@@ -476,6 +477,22 @@ export class Scenery {
   coverOf(x: number, y: number): Uint8Array | null {
     const t = this.tiles.get(`${x}/${y}`);
     return t?.data ? t.data.cover : null;
+  }
+
+  /** Roads of a level 14 tile as pieces: from x, z to x, z and half the width, in local metres; only those that touch a square. */
+  roadsIn(x: number, y: number, ox: number, oz: number, size: number): Float32Array {
+    const r = this.tiles.get(`${x}/${y}`)?.data?.roads, out: number[] = [];
+    if (!r) return new Float32Array(0);
+    for (let l = 0; l + 1 < r.at.length; l++) {
+      if (r.info[l * 2 + 1] & 1) continue; // tunnels
+      const w = HALF_WIDTH[r.info[l * 2]];
+      for (let k = r.at[l]; k + 1 < r.at[l + 1]; k++) {
+        const ax = r.pts[k * 2] - ox, az = r.pts[k * 2 + 1] - oz, bx = r.pts[k * 2 + 2] - ox, bz = r.pts[k * 2 + 3] - oz;
+        if (Math.max(ax, bx) < -8 || Math.max(az, bz) < -8 || Math.min(ax, bx) > size + 8 || Math.min(az, bz) > size + 8) continue;
+        out.push(ax, az, bx, bz, w);
+      }
+    }
+    return new Float32Array(out);
   }
 
   dispose() {

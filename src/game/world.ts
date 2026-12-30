@@ -78,13 +78,13 @@ export class World implements Ground {
     stage.scene.add(this.terrain.group);
     this.mirror = q.mirror ? new Mirror(this.terrain, IMAGERY[site.imagery].grade) : null;
     this.shadows = new SunShadows(stage.renderer, q.shadows);
-    this.scenery = new Scenery(this.geo, this.terrain, q, site.swiss || site.id === 'chamonix' || site.id === 'annecy' || (!!site.own && site.flora === 'alpine'), this.shadows);
-    stage.scene.add(this.scenery.group);
     const L = this.launch, T = this.landing, hd = site.launch.heading * DEG, a = Math.atan2(L.x - T.x, L.z - T.z);
     const clear = [
       { ax: L.x - Math.sin(hd) * 8, az: L.z + Math.cos(hd) * 8, bx: L.x + Math.sin(hd) * 140, bz: L.z - Math.cos(hd) * 140, r: 24 },
       { ax: T.x, az: T.z, bx: T.x + Math.sin(a) * 60, bz: T.z + Math.cos(a) * 60, r: 32 },
     ];
+    this.scenery = new Scenery(this.geo, this.terrain, q, site.swiss || site.id === 'chamonix' || site.id === 'annecy' || (!!site.own && site.flora === 'alpine'), this.shadows, clear);
+    stage.scene.add(this.scenery.group);
     const u = this.terrain.uniforms;
     clear.forEach((c, i) => { u.uClear.value[i].set(c.ax, c.az, c.bx, c.bz); u.uClearR.value.setComponent(i, c.r); });
     this.forest = new Forest(stage.renderer, this.geo, this.terrain, q.forest, site.flora, IMAGERY[site.imagery], site.swiss, site.larch ?? 0.15, this.shadows, clear);
@@ -256,7 +256,7 @@ export class World implements Ground {
     this.terrain.update(stage.camera, stage.pixels, dt > 0.03 || stage.pace.target < 11 ? 1 : 2);
     this.scenery.update(dt, stage.camera.position, focus);
     const eye = stage.camera.position, under = this.terrain.heightAt(eye.x, eye.z), above = Math.max(0, eye.y - under);
-    this.forest.update(eye, (x, y) => this.scenery.coverOf(x, y));
+    this.forest.update(eye, this.scenery);
     // Shadows matter most where the view meets the ground.
     stage.camera.getWorldDirection(this.ahead);
     const lead = Math.min(q0(above) * 0.55, above * 1.2), flat = Math.hypot(this.ahead.x, this.ahead.z) || 1;

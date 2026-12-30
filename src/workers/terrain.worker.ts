@@ -279,8 +279,23 @@ async function drawTile(g: OffscreenCanvasRenderingContext2D, z: number, x: numb
     } catch {
       continue;
     }
-    const f = 2 ** up, s = bmp.width / f;
-    g.drawImage(bmp, (x % f) * s, (y % f) * s, s, s, dx, dy, ds, ds);
+    const f = 2 ** up, W = bmp.width, s = W / f, sx = (x % f) * s, sy = (y % f) * s;
+    if (cfg.paint && up > 0 && (sx < 1 || sy < 1 || sx + s > W - 1 || sy + s > W - 1)) {
+      // Enlarged across the border of a map tile: without its neighbours a straight edge would show.
+      const M = 2, t = new OffscreenCanvas(s + 2 * M, s + 2 * M), q = t.getContext('2d')!;
+      const xs = [0, ...(sx < 1 ? [-1] : []), ...(sx + s > W - 1 ? [1] : [])], ys = [0, ...(sy < 1 ? [-1] : []), ...(sy + s > W - 1 ? [1] : [])];
+      q.drawImage(bmp, sx, sy, s, s, 0, 0, t.width, t.height); // should a neighbour be missing
+      await Promise.all(xs.flatMap((i) => ys.map(async (j) => {
+        try {
+          const b = i || j ? await getBlob(fill(cfg.imageryUrl, zz, (x >> up) + i, (y >> up) + j), signal) : blob;
+          if (!b || b.size < 100) return;
+          const n = i || j ? await createImageBitmap(b, { colorSpaceConversion: 'none' }) : bmp;
+          q.drawImage(n, i * W - sx + M, j * W - sy + M);
+          if (n !== bmp) n.close();
+        } catch { /* the stretched picture stays */ }
+      })));
+      g.drawImage(t, M, M, s, s, dx, dy, ds, ds);
+    } else g.drawImage(bmp, sx, sy, s, s, dx, dy, ds, ds);
     bmp.close();
     return true;
   }
@@ -438,6 +453,8 @@ function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, c
   }
   // ---- colour of the open ground, holes filled from further and further around
   let W = n, c = new Float32Array(N2 * 4);
+  // A satellite's pixels are too wide for single trees: there the picture itself is the ground, and nothing is guessed that the next tile would guess differently.
+  if (cfg.paint) for (let o = 0; o < N2; o++) obj[o] = cov && fine && cov.b[o * 4] > 60 ? 1 : 0;
   for (let o = 0; o < N2; o++) { const w = obj[o] ? 0.0005 : cov && cov.a[o * 4] > 60 ? 0.0002 : 1; for (let k = 0; k < 3; k++) c[o * 4 + k] = px[o * 4 + k] * w; c[o * 4 + 3] = w; }
   const pyr: { c: Float32Array; n: number }[] = [];
   while (W > 1) {
