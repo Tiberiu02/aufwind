@@ -839,6 +839,7 @@ export class App {
       stage.camera.updateMatrixWorld();
       const here = { x: g.pos[0], y: g.pos[1], z: g.pos[2] };
       world.showLift = (this.store.settings.lift || !!this.climb?.show) && mode !== 'menu';
+      world.terrain.coming = film?.film.coming ?? null;
       world.update(still ? 0 : dt, here, here);
       v.renderShadow(stage.renderer, stage.camera, Math.max(world.heightAt(g.pos[0], g.pos[2]), world.cond.fog && g.pos[1] > world.cond.fog ? world.cond.fog : -1e9));
       const inside = world.clouds?.inside ?? 0;

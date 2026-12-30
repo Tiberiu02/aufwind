@@ -228,6 +228,7 @@ export class Terrain {
     this.drawn = 0;
     if (this.frame % 40 === 0) this.grow(p.x, p.z);
     for (const r of this.roots) this.visit(r, p, focal);
+    if (this.coming) this.prepare(this.coming, viewportHeight);
     this.show.sort((a, b) => a.d - b.d); // what is in front hides the rest before it costs anything
     this.want.sort((a, b) => b.priority - a.priority);
     this.pending = this.want.length + this.inflight + this.uploads.length;
@@ -293,6 +294,26 @@ export class Terrain {
       this.drawn++;
     }
     return true;
+  }
+
+  /** The view after the next cut of a film: what it needs is fetched in time. */
+  coming: THREE.PerspectiveCamera | null = null;
+  private prepare(cam: THREE.PerspectiveCamera, viewportHeight: number) {
+    const p = cam.position, focal = viewportHeight / (2 * Math.tan((cam.fov * Math.PI) / 360));
+    this.frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    const go = (n: Node) => {
+      this.box.min.set(n.ox, n.min - 60, n.oz);
+      this.box.max.set(n.ox + n.size, n.max + 20, n.oz + n.size);
+      const px = ((n.size / 512) * focal) / Math.max(1, this.box.distanceToPoint(p));
+      if (n.state !== S.Ready || px < this.opt.detail || n.z >= this.maxZ || !this.frustum.intersectsBox(this.box)) return;
+      n.kids ??= [0, 1, 2, 3].map((k) => new Node(n.z + 1, n.x * 2 + (k & 1), n.y * 2 + (k >> 1), n, this.opt.geo));
+      for (const k of n.kids) {
+        k.used = this.frame;
+        if (k.state === S.New && !this.want.includes(k)) { k.priority = px * 0.5; this.want.push(k); }
+        go(k);
+      }
+    };
+    this.roots.forEach(go);
   }
 
   private request(n: Node) {

@@ -50,6 +50,10 @@ export class Recorder {
     return a;
   }
 
+  flyingAt(t: number) {
+    return this.count > 1 && this.data[this.find(clamp(t, 0, this.length)) * SIZE + 22] === 3;
+  }
+
   smokeAt(t: number) {
     return this.smoked && this.count > 0 && this.data[this.find(clamp(t, 0, this.length)) * SIZE + 26] > 0.5;
   }
@@ -95,6 +99,8 @@ type Shot = { kind: 'by' | 'side' | 'front' | 'above' | 'tele' | 'behind'; from:
 /** Chooses camera positions like a film crew on the mountain and in the air. */
 export class Film {
   private shot: Shot | null = null;
+  private next: Shot | null = null;
+  private readonly scout = new THREE.PerspectiveCamera(50, 1, 1, 160000);
   private readonly R = rng(20261);
   private readonly subject = new Subject();
   private readonly room: Room;
@@ -112,12 +118,18 @@ export class Film {
   }
 
   cut() {
-    this.shot = null;
+    this.shot = this.next = null;
+  }
+
+  /** What the next shot will look like, a little before it begins, so that the country can be got ready for it. */
+  get coming() {
+    return this.next ? this.scout : null;
   }
 
   /** While somebody looks for a place in the film the camera stays behind the glider. */
   seek(t: number) {
     this.shot = { kind: 'behind', side: 1, from: -1, until: t + 4, spot: new THREE.Vector3(), phase: 0 };
+    this.next = null;
   }
 
   private clear(p: THREE.Vector3, q: THREE.Vector3) {
@@ -150,12 +162,45 @@ export class Film {
     return { kind: 'behind', side: 1, from: t, until: t + secs, spot: new THREE.Vector3(), phase: 0 };
   }
 
+  /** Where a camera that flies along is, and its lens. */
+  private along(q: Shot, c: number, air: number, up: number, drift: number) {
+    if (q.kind === 'side') return { yaw: c - q.side * (Math.PI / 2 + 0.14 + drift * 0.42), el: -0.03 + 0.05 * drift, dist: 15.6, fov: 52 };
+    if (q.kind === 'front') return { yaw: c + Math.PI + drift * 0.42, el: lerp(0.1, -0.2, up), dist: lerp(8, 12, up), fov: 62 };
+    if (q.kind === 'above') return { yaw: c + drift * 0.6, el: 1.22, dist: 21, fov: 54 };
+    return { yaw: c + drift * 0.28, el: 0.21, dist: lerp(12, 17.4, air), fov: 56 };
+  }
+  private lensFor(q: Shot, d: number, size: number, up: number) {
+    return clamp((2 * Math.atan((lerp(8, q.kind === 'by' ? 23 : 21, up) * size) / 2 / Math.max(6, d))) / DEG, q.kind === 'by' ? 24 : 9, 74);
+  }
+
+  /** Chooses the next shot before this one ends. */
+  private plan(t: number, pace: number, size: number, aspect: number) {
+    const q = (this.next = this.choose(t, pace, this.rec.flyingAt(t))), k = this.rec.flyingAt(t) ? 1 : 0, cam = this.scout;
+    const p = this.rec.place(t, new THREE.Vector3()), n = this.rec.place(t + 0.5, this.a), c = Math.atan2(n.x - p.x, -(n.z - p.z));
+    p.y += lerp(1.4, 3 * size, k);
+    cam.position.copy(q.spot);
+    let fov = this.lensFor(q, q.spot.distanceTo(p), size, k);
+    if (q.kind !== 'by' && q.kind !== 'tele') {
+      const f = this.along(q, c, k, k, Math.sin(q.phase + this.clock * 0.25)), h = Math.cos(f.el) * f.dist * size;
+      cam.position.set(p.x - Math.sin(f.yaw) * h, p.y + Math.sin(f.el) * f.dist * size, p.z + Math.cos(f.yaw) * h);
+      fov = f.fov;
+    }
+    cam.lookAt(p);
+    cam.fov = lens(fov, aspect); cam.aspect = aspect;
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+  }
+
   /** @param pace how fast the film runs, 0 while it stands */
   update(dt: number, t: number, pace: number, s: Session, cam: THREE.PerspectiveCamera) {
     const { subject, aim, a } = this;
     let q = this.shot;
     const fresh = !q || t > q.until || t < q.from || this.lost > 0.6;
-    if (!q || fresh) { q = this.shot = this.choose(t, pace || 1, s.phase === 'fly'); this.lost = 0; }
+    if (!q || fresh) {
+      q = this.shot = this.next && Math.abs(t - this.next.from) < 0.2 * pace ? this.next : this.choose(t, pace || 1, s.phase === 'fly');
+      this.next = null;
+      this.lost = 0;
+    }
     const leapt = subject.update(dt * pace, s, fresh), { heading: c, air } = subject, size = s.g.flatSpan / 11.8;
     this.clock += dt * Math.min(1, pace);
     const drift = Math.sin(q.phase + this.clock * 0.25), fixed = q.kind === 'by' || q.kind === 'tele';
@@ -163,23 +208,21 @@ export class Film {
     const up = Math.max(air, 0.8 * smoothstep(1.2, 0.2, s.canopyPitch));
     aim.copy(subject.at);
     aim.y += lerp(1.4, 3 * size, up);
-    let fov = 44;
+    if (pace && !this.next && q.until - t < 1.8 * pace && q.until < this.rec.length) this.plan(q.until, pace, size, cam.aspect);
+    let fov: number;
     if (fixed) {
       // room in front of the glider, and a frame that grows with it
       const v = subject.soon(1, a), l = Math.max(1, v.length());
       aim.addScaledVector(v, ((q.kind === 'by' ? 2.2 : 1.8) * smoothstep(2, 8, l)) / l);
-      const d = Math.max(6, q.spot.distanceTo(aim));
-      fov = clamp((2 * Math.atan((lerp(8, q.kind === 'by' ? 23 : 21, up) * size) / 2 / d)) / DEG, q.kind === 'by' ? 24 : 9, 74);
+      fov = this.lensFor(q, q.spot.distanceTo(aim), size, up);
       cam.position.copy(q.spot);
       cam.position.y = Math.max(q.spot.y, this.heightAt(q.spot.x, q.spot.z) + 1.2);
       if ((this.check -= dt) < 0) { this.check = 0.25; this.lost = this.clear(q.spot, a.set(s.g.pos[0], s.g.pos[1] + 1, s.g.pos[2])) ? 0 : this.lost + 0.25; }
     } else {
-      let yaw = c + drift * 0.28, el = 0.21, dist = 17.4;
-      if (q.kind === 'side') { yaw = c - q.side * (Math.PI / 2 + 0.14 + drift * 0.42); el = -0.03 + 0.05 * drift; dist = 15.6; fov = 52; }
-      else if (q.kind === 'front') { yaw = c + Math.PI + drift * 0.42; el = lerp(0.1, -0.2, up); dist = lerp(8, 12, up); fov = 62; }
-      else if (q.kind === 'above') { yaw = c + drift * 0.6; el = 1.22; dist = 21; aim.y -= 3 * up; fov = 54; }
-      else fov = 56;
-      this.room.place(cam.position, aim, yaw, el, dist * size, subject.soon(0.9, a), dt * Math.max(1, pace), leapt);
+      const f = this.along(q, c, air, up, drift);
+      fov = f.fov;
+      if (q.kind === 'above') aim.y -= 3 * up;
+      this.room.place(cam.position, aim, f.yaw, f.el, f.dist * size, subject.soon(0.9, a), dt * Math.max(1, pace), leapt);
       this.lost = 0;
     }
     cam.up.set(0, 1, 0);
