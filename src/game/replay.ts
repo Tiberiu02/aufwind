@@ -207,7 +207,7 @@ export class Film {
     // on foot the wing lies on the ground or stands overhead
     const up = Math.max(air, 0.8 * smoothstep(1.2, 0.2, s.canopyPitch));
     aim.copy(subject.at);
-    aim.y += lerp(1.4, 3 * size, up);
+    aim.addScaledVector(subject.up, lerp(1.4, 3 * size, up));
     if (pace && !this.next && q.until - t < 1.8 * pace && q.until < this.rec.length) this.plan(q.until, pace, size, cam.aspect);
     let fov: number;
     if (fixed) {
