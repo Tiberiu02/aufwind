@@ -863,7 +863,7 @@ export class App {
       if (s && this.auto && this.curtain.up && this.menuTime > 1.5) { /* wait */ }
       else if (s && this.auto) {
         s.update(dt, this.auto.update(dt));
-        if (s.over || s.phase !== 'fly' || s.agl < 25) { this.cover(); this.demo(); } // the next flight fades in over the last picture of this one
+        if (s.over || s.phase !== 'fly' || s.agl < 25) { this.cover(); this.demo(); s = this.session!; } // the next flight fades in over the last picture of this one
         this.menuTime += dt;
         this.rig.yaw = wrapPi(this.menuYaw - this.menuTime * 0.035);
         this.rig.pitch = 0.05 + 0.04 * Math.sin(this.menuTime * 0.11);
