@@ -20,7 +20,7 @@ export class Subject {
   heading = 0;
   /** 0 on foot, 1 in flight. */
   air = 0;
-  private readonly axes = [new Spring(5.5, 1), new Spring(5.5, 1), new Spring(5.5, 1)];
+  private readonly axes = [new Spring(4.5, 1), new Spring(4.5, 1), new Spring(4.5, 1)];
   private readonly last = [0, 0, 0];
   private way = 0;
   private readonly course = new Spring(3.4, 0.55);
