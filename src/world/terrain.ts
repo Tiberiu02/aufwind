@@ -114,6 +114,8 @@ export class Terrain {
   tris = 0;
   readonly uniforms: Record<string, THREE.IUniform>;
   private readonly source: { vertexShader: string; fragmentShader: string };
+  /** Reads along the view for one pixel of the photo, at most. */
+  private readonly sharp: number;
   private season = true;
   private fog = true;
   private readonly frustum = new THREE.Frustum();
@@ -166,6 +168,8 @@ export class Terrain {
         ...water,
     };
     this.season = opt.season; this.fog = opt.fog;
+    // Sharp ground at low angles costs a phone more than anything else in the picture.
+    this.sharp = Math.min(cells > 32 ? 8 : 4, opt.maxAnisotropy);
     // Everything that stands on the ground is drawn before it, so what it hides need not be painted.
     this.batch = new Batch(opt.renderer, this.look(false), 2, (b, cam) => this.paint(b, cam, false));
     this.beyond = new Batch(opt.renderer, this.look(true), 2.5, (b, cam) => this.paint(b, cam, true));
@@ -173,7 +177,7 @@ export class Terrain {
     this.lend();
     this.group.add(this.batch.mesh, this.beyond.mesh);
     paintGround(opt.surface);
-    makeWaves(opt.maxAnisotropy);
+    makeWaves(this.sharp);
     for (let i = 0; i < opt.workers; i++) {
       const w = new Worker(new URL('../workers/terrain.worker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
@@ -499,7 +503,7 @@ export class Terrain {
     let tex: THREE.Texture | null = null;
     if (d.image) {
       tex = photo(d.image);
-      tex.anisotropy = Math.min(8, this.opt.maxAnisotropy);
+      tex.anisotropy = this.sharp;
       tex.onUpdate = () => { (d.image as ImageBitmap).close(); tex!.onUpdate = null; };
     }
     n.tex = tex;
@@ -709,7 +713,6 @@ function picture(d: Uint8Array, n: number, srgb = false) {
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.magFilter = THREE.LinearFilter;
   t.generateMipmaps = true;
-  t.anisotropy = 2;
   t.needsUpdate = true;
   return t;
 }

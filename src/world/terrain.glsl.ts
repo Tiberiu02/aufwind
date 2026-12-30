@@ -60,6 +60,7 @@ uniform vec2 uClearR;    // and how wide they are
 out vec4 fragColor;
 
 vec2 gDx, gDy; // how far the ground moves from pixel to pixel
+float gFoot; // size of a pixel on the ground, metres, as a power of two
 ${WATER_GLSL}
 float lumOf(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
@@ -70,7 +71,6 @@ vec3 grade(vec3 c) {
 }
 
 // ---- close-up surfaces, mixed by weight and height so that stones stick out of the grass
-float gFoot; // size of a pixel on the ground, metres, as a power of two
 vec4 gMat;   // relief x, z, light and dark, openness
 float gSum;
 /** @param ls size of the pattern in metres, as a power of two */
@@ -97,10 +97,10 @@ vec4 face(vec2 p, float close, float far) {
 void main() {
   vec2 uv = uUv.xy + vUv * uUv.z;
   vec3 raw = texture(uMap, uv, uLike.w).rgb, photo = grade(raw); // blurred a little while it takes the place of a coarser one
-  vec4 g = texture(uGeo, vUv, uLike.x), m = texture(uMask, vUv, uLike.x);
+  vec4 g = texture(uGeo, vUv, uLike.x - 0.4), m = uDepthOfMap > 12.5 ? texture(uMask, vUv, uLike.x) : vec4(0.0); // further out it is empty
   vec3 n = vec3(g.x * 2.00787 - 1.0, 0.0, g.y * 2.00787 - 1.0);
   n.y = sqrt(max(0.02, 1.0 - dot(n.xz, n.xz)));
-  float lake = m.r * step(12.5, uDepthOfMap) * smoothstep(0.90, 0.975, n.y); // water does not climb the banks
+  float lake = m.r * smoothstep(0.90, 0.975, n.y); // water does not climb the banks
   n = normalize(mix(n, vec3(0.0, 1.0, 0.0), lake));
   vec3 slope0 = n;
   float dist = length(vRel);
@@ -170,13 +170,13 @@ void main() {
 #ifdef FAR
   const float close = 0.0;
 #else
-  float close = 1.0 - smoothstep(120.0, 640.0, dist);
+  float close = 1.0 - smoothstep(90.0, 380.0, dist); // blades and stones are smaller than a pixel from there on
 #endif
   float cavity = (g.z - 0.502) * 2.0, open = 1.0;
   vec3 albedo = base;
   // hummocks and tufts between the size of a hand and a few metres, which no survey resolves
 #ifndef FAR
-  float rough = (1.0 - smoothstep(60.0, 900.0, dist)) * (1.0 - max(paved, lake)) * (1.0 - wall) * (1.0 - 0.7 * snow);
+  float rough = (1.0 - smoothstep(60.0, 560.0, dist)) * (1.0 - max(paved, lake)) * (1.0 - wall) * (1.0 - 0.7 * snow);
 #endif
 #ifdef NO_SEASON
   const float lies = 0.0;
@@ -190,7 +190,7 @@ void main() {
     if (close > 0.0 && wall < 0.97) {
       gMat = vec4(0.0); gSum = 1e-5;
       float rest = 1.0 - max(paved, path), w1 = wood * rest, w2 = snow * rest * (1.0 - wood), w3 = sand * rest * (1.0 - wood), w4 = green * rest * (1.0 - wood) * (1.0 - snow);
-      float w5 = max(0.0, rest - w1 - w2 - w3 - w4), tall = smoothstep(0.42, 0.60, textureLod(uMat, vec3(pos / 256.0, 8.0), 0.0).b);
+      float w5 = max(0.0, rest - w1 - w2 - w3 - w4), tall = w4 > 0.04 ? smoothstep(0.42, 0.60, textureLod(uMat, vec3(pos / 256.0, 8.0), 0.0).b) : 0.0;
       if (w4 * (1.0 - tall) > 0.04) layer(0.0, pos, 1.0, w4 * (1.0 - tall));
       if (w4 * tall > 0.04) layer(1.0, pos, 2.0, w4 * tall);
       if (w1 > 0.04) layer(2.0, pos, 2.0, w1);
@@ -224,7 +224,7 @@ void main() {
     }
   }
 #endif
-  if (wall > 0.01 && dist < 14000.0) {
+  if (wall > 0.01 && dist < 6000.0) {
     vec2 side = n.xz * n.xz;
     side *= side * side;
     side /= side.x + side.y + 1e-7;
@@ -251,7 +251,7 @@ void main() {
     float ledge = smoothstep(0.42, 0.66, nr.y + 0.10 * (q.w - 0.8));
     rock = mix(rock, bare * 0.85, ledge * max(green, 0.35 * smoothstep(2300.0, 1500.0, world.y)));
     rock = mix(rock, vec3(0.75, 0.79, 0.85), ledge * snow);
-    float mixIn = wall * mix(0.94, 0.55, smoothstep(700.0, 4200.0, dist));
+    float mixIn = wall * mix(0.94, 0.55, smoothstep(700.0, 4200.0, dist)) * smoothstep(6000.0, 4500.0, dist); // then the photo alone
     albedo = mix(albedo, rock, mixIn);
     n = normalize(mix(n, nr, mixIn));
     open = mix(open, clamp(q.w, 0.25, 1.0), mixIn);
@@ -331,7 +331,7 @@ void main() {
   float wet = max(max(smoothstep(0.75, 0.98, vWater.x) * max(blue, dark), level * blue), smoothstep(0.35, 0.65, lake));
   wet *= 1.0 - ice;
   // At sea level everything is water, except surf and beaches, which are bright. Close by the map draws the coast, not the corners of the grid.
-  float coast = m.r * step(12.5, uDepthOfMap) * smoothstep(3.0, 1.2, world.y), sea = max(smoothstep(0.3, 0.95, vWater.y), smoothstep(0.3, 0.7, coast)), surf = 0.0;
+  float coast = m.r * smoothstep(3.0, 1.2, world.y), sea = max(smoothstep(0.3, 0.95, vWater.y), smoothstep(0.3, 0.7, coast)), surf = 0.0;
   wet *= 1.0 - sea;
   if (sea > 0.0) {
     vec3 calm = grade(textureLod(uMap, uv, clamp(log2(uTexel) + 0.6, 0.0, 4.5)).rgb); // satellite pixels are ten metres wide
