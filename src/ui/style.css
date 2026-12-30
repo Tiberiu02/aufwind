@@ -307,7 +307,7 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
 
 /* ---------------------------------------------------------------- smaller screens */
 
-@media (max-width: 1320px) {
+@media (max-width: 1400px) {
   .minimap { bottom: calc(118px + var(--safe-b)); }
 }
 @media (max-width: 1160px) {
