@@ -7,7 +7,7 @@ import type { Session } from '../game/session';
 import type { Store, Units } from '../game/store';
 import type { World } from '../game/world';
 import { MEDALS, type Medal } from '../game/challenges';
-import { ICON, compass, duration, h, svg } from './dom';
+import { ICON, compass, duration, h, press, svg } from './dom';
 import { MapView, type MapMarks } from './map';
 import { attribution } from '../world/sources';
 
@@ -79,30 +79,34 @@ export class Hud {
 
     this.noticeText = h('span');
     this.notice = h('div', { class: 'notice', role: 'alert' }, this.noticeText);
-    this.mapCanvas = h('canvas', { class: 'minimap', width: 360, height: 360, title: 'Open the map (M)', onclick: () => this.toggleMap() });
+    this.mapCanvas = h('canvas', { class: 'minimap', width: 360, height: 360, title: 'Open the map (M)' });
+    press(this.mapCanvas, () => this.toggleMap());
     this.bigCanvas = h('canvas');
     this.bigMap = h('div', { class: 'bigmap', hidden: true }, this.bigCanvas,
-      h('button', { class: 'tool close', 'aria-label': 'Close map', onclick: () => this.toggleMap() }, svg(ICON.close)));
+      press(h('button', { class: 'tool close', 'aria-label': 'Close map' }, svg(ICON.close)), () => this.toggleMap()));
+    this.pinchMap();
     this.bigCanvas.addEventListener('wheel', (e) => { e.preventDefault(); this.bigScale = clamp(this.bigScale * Math.exp(e.deltaY * 0.001), 0.2, 4); }, { passive: false });
 
-    this.soundBtn = h('button', { class: 'tool', 'aria-label': 'Sound on or off', title: 'Sound (N)', onclick: () => hooks.mute() }, svg(ICON.sound));
+    this.soundBtn = press(h('button', { class: 'tool', 'aria-label': 'Sound on or off', title: 'Sound (N)' }, svg(ICON.sound)), () => hooks.mute());
     const tools = h('div', { class: 'tools' },
-      h('button', { class: 'tool', 'aria-label': 'Pause', title: 'Pause (Esc)', onclick: () => hooks.pause() }, svg(ICON.pause)),
-      h('button', { class: 'tool', 'aria-label': 'Change camera', title: 'Camera (C)', onclick: () => hooks.camera() }, svg(ICON.camera)),
-      h('button', { class: 'tool', 'aria-label': 'Map', title: 'Map (M)', onclick: () => this.toggleMap() }, svg(ICON.map)),
+      press(h('button', { class: 'tool', 'aria-label': 'Pause', title: 'Pause (Esc)' }, svg(ICON.pause)), () => hooks.pause()),
+      press(h('button', { class: 'tool', 'aria-label': 'Change camera', title: 'Camera (C)' }, svg(ICON.camera)), () => hooks.camera()),
+      press(h('button', { class: 'tool', 'aria-label': 'Map', title: 'Map (M)' }, svg(ICON.map)), () => this.toggleMap()),
       this.soundBtn);
 
     this.launchBtn = h('button', { class: 'run', 'aria-label': 'Hold to run' }, 'Hold to run');
-    this.launchBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); input.launchButton = true; this.launchBtn.classList.add('on'); });
+    let runner = -1;
+    this.launchBtn.addEventListener('touchstart', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false }); // holding it is no long press
+    this.launchBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); runner = e.pointerId; input.launchButton = true; this.launchBtn.classList.add('on'); });
     // In the air the speed bar takes this button's place, so lifting the thumb must not count as a tap on it.
-    for (const e of ['pointerup', 'pointercancel', 'blur']) addEventListener(e, () => {
-      if (!input.launchButton) return;
+    for (const n of ['pointerup', 'pointercancel', 'blur']) addEventListener(n, (e) => {
+      if (!input.launchButton || (e instanceof PointerEvent && e.pointerId !== runner)) return;
       input.launchButton = false;
       this.launchBtn.classList.remove('on');
       this.quietUntil = performance.now() + 1000;
     });
-    this.barBtn = h('button', { class: 'barbtn', 'aria-label': 'Speed bar', onclick: () => this.stepBar() }, svg(ICON.foot, 24), h('span', {}, 'Speed bar'));
-    this.earsBtn = h('button', { class: 'barbtn', 'aria-label': 'Big ears', onclick: () => hooks.ears() }, svg(ICON.ears, 24), h('span', {}, 'Big ears'));
+    this.barBtn = press(h('button', { class: 'barbtn', 'aria-label': 'Speed bar' }, svg(ICON.foot, 24), h('span', {}, 'Speed bar')), () => this.stepBar());
+    this.earsBtn = press(h('button', { class: 'barbtn', 'aria-label': 'Big ears' }, svg(ICON.ears, 24), h('span', {}, 'Big ears')), () => hooks.ears());
     const toggle = (side: 0 | 1) => h('div', { class: `brake b${side}` }, h('div', { class: 'cord' }), h('div', { class: 'grip' }, svg('<path d="M12 1.5L4.6 15.2h14.8z" stroke="#0c0f11" stroke-opacity=".45" stroke-width="3.4"/><path d="M12 1.5L4.6 15.2h14.8z" stroke-width="2.2"/><rect x="2.6" y="13.4" width="18.8" height="4.9" rx="2.4" fill="#15181a" stroke="#fff" stroke-opacity=".55" stroke-width=".5"/>', 62)));
     this.toggles = [toggle(0), toggle(1)];
     this.score = h('div', { class: 'score', hidden: true });
@@ -112,6 +116,19 @@ export class Hud {
     // A button that keeps the focus would react to the space bar, which is for running.
     this.root.addEventListener('click', () => (document.activeElement as HTMLElement | null)?.blur());
     parent.append(this.root);
+  }
+
+  /** Two fingers on the big map, like the wheel. */
+  private pinchMap() {
+    const c = this.bigCanvas, at = new Map<number, [number, number]>(), gap = () => { const [a, b] = [...at.values()]; return b ? Math.max(30, Math.hypot(a[0] - b[0], a[1] - b[1])) : 0; };
+    c.addEventListener('pointerdown', (e) => { at.set(e.pointerId, [e.clientX, e.clientY]); });
+    c.addEventListener('pointermove', (e) => {
+      if (!at.has(e.pointerId)) return;
+      const was = gap();
+      at.set(e.pointerId, [e.clientX, e.clientY]);
+      if (was) { this.bigScale = clamp((this.bigScale * was) / gap(), 0.2, 4); this.mapTimer = 0; }
+    });
+    for (const n of ['pointerup', 'pointercancel'] as const) c.addEventListener(n, (e) => at.delete(e.pointerId));
   }
 
   private stepBar() {
@@ -205,6 +222,7 @@ export class Hud {
   say(text: string, seconds = 4) {
     this.noticeText.textContent = text;
     this.notice.classList.toggle('show', !!text);
+    this.notice.classList.toggle('hint', seconds === 0);
     this.noticeUntil = seconds > 0 ? performance.now() + seconds * 1000 : text ? Infinity : 0;
   }
 
@@ -231,6 +249,7 @@ export class Hud {
     const { input } = this, touch = input.touchMode;
     this.root.classList.toggle('touch', touch);
     this.root.classList.toggle('afoot', s.phase !== 'fly');
+    input.free = s.phase === 'ready';
     this.root.classList.toggle('inside', this.rig.mode === 'pilot' && s.phase === 'fly');
     const ground = s.phase !== 'fly' && !s.over;
     const hide = (e: HTMLElement, v: boolean) => { if (e.hidden !== v) e.hidden = v; };
@@ -248,7 +267,7 @@ export class Hud {
       const p = pull.toFixed(2);
       if (e.dataset.pull !== p) { e.dataset.pull = p; e.style.setProperty('--pull', p); }
       if (t) {
-        const y = clamp(t.y, t.y0, t.y0 + input.touchTravel);
+        const y = clamp(t.y, t.y0, t.y0 + t.travel);
         e.style.transform = `translate(${t.x}px, ${y}px)`;
       } else e.style.transform = '';
     }
@@ -288,6 +307,9 @@ export class Hud {
     }
   }
 
+  /** What stands in the fields; reading it back from the page would be slower. */
+  private readonly written: Record<string, string> = {};
+
   private nav(s: Session, world: World) {
     const g = s.g, to = this.goal ?? s.target, dx = to.x - g.pos[0], dz = to.z - g.pos[2], d = Math.hypot(dx, dz);
     const bearing = Math.atan2(dx, -dz), ty = world.heightAt(s.target.x, s.target.z);
@@ -296,11 +318,10 @@ export class Hud {
   }
 
   private fields(s: Session, world: World) {
-    const { f, units: u } = this, g = s.g;
-    const set = (k: string, v: string) => { if (f[k].textContent !== v) f[k].textContent = v; };
+    const { f, units: u } = this, g = s.g, tight = innerWidth < 600 || innerHeight <= 520; // asked before anything is written, or the page would lay itself out twice
+    const was = this.written, set = (k: string, v: string) => { if (was[k] !== v) f[k].textContent = was[k] = v; };
     set('vario', u.vario(s.vario)); set('varioL', u.varioUnit);
     f.vario.className = s.vario > 0.1 ? 'climb' : s.vario < -2 ? 'sink' : '';
-    const tight = innerWidth < 480;
     set('alt', String(u.alt(g.pos[1] - 1))); set('altL', tight ? 'altitude' : `${u.altUnit} altitude`);
     set('agl', String(u.alt(s.agl))); set('aglL', tight ? 'over ground' : `${u.altUnit} above ground`);
     set('speed', String(u.speed(s.groundSpeed))); set('speedL', u.speedUnit);

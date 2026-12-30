@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Session, type PilotInput } from '../src/game/session';
 import { airDensity } from '../src/core/math';
 import { easeHands, Steering } from '../src/game/steering';
+import { moveTo, putDown, readHands } from '../src/game/thumbs';
 import type { Weather } from '../src/sim/weather';
 import { WINGS, type WingSpec } from '../src/sim/wings';
 import { GeoFrame } from '../src/world/geo';
@@ -68,5 +69,29 @@ describe('turning with the brake handles, relaxed', () => {
     expect(full.bank).toBeGreaterThan(some.bank);
     expect(full.worst).toBeLessThan(55);
     expect(full.sink).toBeLessThan(6);
+    // and goes into the turn without swinging past it and back
+    fly(20, pull(0));
+    let most = 0;
+    for (let i = 0; i < 24; i++) { fly(0.25, pull(0.7)); most = Math.max(most, s.g.bank * deg); }
+    expect(most - fly(20, pull(0.7)).bank).toBeLessThan(3);
+  });
+});
+
+describe('letting go of the brake handles, relaxed', () => {
+  for (const wing of WINGS) for (const deep of [0.35, 1]) it(`${wing.name} levels out from ${deep === 1 ? 'a deep' : 'a gentle'} pull instead of swinging to the other side`, () => {
+    const { s, fly } = airborne(wing, true), st = new Steering(), h = { left: 0, right: 0, shift: 0 }, t = putDown([], 1, 1, 300, 200, 664);
+    moveTo(t, 300, 200 + t.travel * deep);
+    const thumb = (down: boolean) => () => {
+      readHands(down ? [t] : [], h);
+      if (down) { easeHands(h, s.g); st.handed(1 / 60); return { brakeL: h.left, brakeR: Math.min(0.62, h.right), shift: h.shift }; }
+      const u = st.update(1 / 60, 0, false, s.g);
+      return { brakeL: u.left, brakeR: u.right, shift: u.shift };
+    };
+    fly(8, thumb(false));
+    expect(fly(10, thumb(true)).bank).toBeGreaterThan(deep === 1 ? 30 : 12);
+    let least = 0;
+    for (let i = 0; i < 20; i++) { fly(0.5, thumb(false)); least = Math.min(least, s.g.bank * deg); }
+    expect(least).toBeGreaterThan(-4);
+    expect(Math.abs(s.g.bank * deg)).toBeLessThan(2);
   });
 });

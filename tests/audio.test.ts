@@ -87,7 +87,7 @@ describe('what is heard at a place', () => {
     season: { line: 9999, amount: 0, gold: 0, bare: 0 }, sun: [0, 1, 0], cond: { windSpeed: 5 },
   } as unknown as World;
   const session = () => { const g = new Glider(WINGS[1]); g.reset(0, 1002, -15, 0); return { g, phase: 'fly', heading: 0, runSpeed: 0, canopyPitch: 0, inflation: 1, wind: [0, 0, 0], rough: 0, vario: 1 } as unknown as Session; };
-  const hear = (heading: number, y?: number, dt = 1 / 60) => { look(heading, y); const e = new Ears(), s = session(); let o = e.hear(dt, world, s, cam, { presence: 1, vario: true, head: false, steps: 0 }); for (let i = 0; i < 60; i++) o = e.hear(dt, world, s, cam, { presence: 1, vario: true, head: false, steps: 0 }); return o; };
+  const hear = (heading: number, y?: number, dt = 1 / 60) => { look(heading, y); const e = new Ears(), s = session(); let o = e.hear(dt, world, s, cam, { presence: 1, vario: true, steps: 0 }); for (let i = 0; i < 60; i++) o = e.hear(dt, world, s, cam, { presence: 1, vario: true, steps: 0 }); return o; };
   it('comes from where it is, whichever way one looks', () => {
     const north = hear(0), south = hear(Math.PI), east = hear(Math.PI / 2);
     expect(north.wood.pan).toBeGreaterThan(0.4); expect(north.falls.pan).toBeGreaterThan(0.8); expect(Math.abs(north.cows[0].pan)).toBeLessThan(0.05);

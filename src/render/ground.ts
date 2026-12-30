@@ -1,6 +1,7 @@
-/** Close-up surfaces of the ground as one stack of pictures, painted in a worker once per visit. */
+/** Close-up surfaces of the ground as one stack of pictures, painted by workers (see paint.ts). */
 import * as THREE from 'three';
-import { DEPTH, type MaterialReply } from '../workers/material.worker';
+import { DEPTH } from '../workers/layout';
+import { painted } from './paint';
 
 const blank = (() => {
   const t = new THREE.DataArrayTexture(new Uint8Array(DEPTH * 4).fill(128), 1, 1, DEPTH);
@@ -18,15 +19,16 @@ export const groundMaterials = {
 /** Have the surfaces been painted? */
 export const groundPainted = () => groundMaterials.uMat.value !== blank;
 
+/** Those that take longest come first, so that the painters finish together: rock, meadow, litter, turf, stones, asphalt, sand, snow, hummocks. */
+const ORDER = [4, 1, 2, 0, 3, 7, 6, 5, 8];
 let asked = 0;
 export function paintGround(size: number, ready?: () => void) {
   if (asked >= size) { ready?.(); return; }
   asked = size;
-  const w = new Worker(new URL('../workers/material.worker.ts', import.meta.url), { type: 'module' });
-  w.onmessage = (e: MessageEvent<MaterialReply>) => {
-    const { size: S, data } = e.data;
-    w.terminate();
-    const t = new THREE.DataArrayTexture(data as Uint8Array<ArrayBuffer>, S, S, DEPTH);
+  const n = size * size * 4, data = new Uint8Array(n * DEPTH);
+  void Promise.all(ORDER.map((layer) => painted({ size, layer }).then((d) => data.set(d, layer * n)))).then(() => {
+    if (size < asked) return;
+    const t = new THREE.DataArrayTexture(data, size, size, DEPTH);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.minFilter = THREE.LinearMipmapLinearFilter;
     t.magFilter = THREE.LinearFilter;
@@ -34,8 +36,7 @@ export function paintGround(size: number, ready?: () => void) {
     t.needsUpdate = true;
     if (groundMaterials.uMat.value !== blank) groundMaterials.uMat.value.dispose();
     groundMaterials.uMat.value = t;
-    groundMaterials.uMatN.value = Math.log2(S);
+    groundMaterials.uMatN.value = Math.log2(size);
     ready?.();
-  };
-  w.postMessage({ size });
+  });
 }
