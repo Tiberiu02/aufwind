@@ -35,7 +35,7 @@ Sink in a turn follows the load on the wing (the power 1.5 of the load) plus 5 t
 
 ## What is simplified
 
-The canopy is a rigid arc apart from its folding strips; lines are always tight; a pulled-in or folded part keeps a fixed share of its lift and drag. How a half-folded wing banks (the load moves to the open side), how quickly a surging canopy is slowed and how far a fresh gust holds the wing back are set to match certification tests and what pilots report, not derived. Cravats, line overs and B-stalls do not exist. Relaxed flying, the default, keeps the wing open, softens the turbulence, and feeds in the brakes for the landing when both hands go down.
+The canopy is a rigid arc apart from its folding strips; lines are always tight; a pulled-in or folded part keeps a fixed share of its lift and drag. How a half-folded wing banks (the load moves to the open side), how quickly a surging canopy is slowed and how far a fresh gust holds the wing back are set to match certification tests and what pilots report, not derived. Cravats, line overs and B-stalls do not exist. Relaxed flying, the default, keeps the wing open, softens the turbulence, pulls a little brake at the end of the take-off run where no wind helps, and feeds in the brakes for the landing when both hands go down.
 
 It is a game. It cannot teach you to fly: for that, find a certified school.
 
