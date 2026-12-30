@@ -79,7 +79,7 @@ export class ThermalLesson {
     const next = () => { this.step++; this.t = 0; this.turned = 0; this.held = 9; };
     const turn = this.side > 0 ? (T ? 'pull the right side down' : 'hold D or →') : T ? 'pull the left side down' : 'hold A or ←';
     if (this.step === 0) {
-      if (away > this.thermal.radius * 0.62 || s.vario < 0.3) return this.t < 6 ? 'Warm air rises here: watch the golden streaks. Fly into them' : `Fly into the rising air, ${Math.round(away / 10) * 10} m to go`;
+      if (away > this.thermal.radius * 0.62 || s.vario < 0.3) return this.t < 6 ? 'Warm air rises here: watch the golden streaks. Fly into them' : `Fly into the rising air, ${this.altitude(away)} to go`;
       this.side = Math.cos(g.heading) * dx + Math.sin(g.heading) * dz > 0 ? 1 : -1;
       next();
     }

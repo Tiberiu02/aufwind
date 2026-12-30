@@ -553,8 +553,8 @@ export class App {
     if ((this.xcTimer -= dt) < 0 && s.flightTime > 60) { this.xcTimer = 8; this.xc = scoreFlight([...s.track, { x: s.g.pos[0], z: s.g.pos[2] }], 60); }
     const race = this.task, xc = this.xc;
     if (r?.ready && !r.finished) hud.setScore(`${r.hits} of ${r.rings.length}`, r.index - r.hits ? `rings, ${r.index - r.hits} missed` : 'rings');
-    else if (race && race.finish === null && s.flightTime > 0) hud.setScore(duration(s.flightTime), this.rivals ? this.rivals.standing(race.remaining(s.g.pos[0], s.g.pos[2])) : `gold under ${duration(raceLevels(race.length)[2])}`);
-    else if (judge.pass > 20) hud.setScore(`${Math.round(judge.pass)} m`, 'low pass');
+    else if (race && race.finish === null && s.flightTime > 0) hud.setScore(duration(s.flightTime), this.rivals ? this.rivals.standing(race.remaining(s.g.pos[0], s.g.pos[2]), (m) => u.dist(m)) : `gold under ${duration(raceLevels(race.length)[2])}`);
+    else if (judge.pass > 20) hud.setScore(u.dist(judge.pass), 'low pass');
     else if (judge.chain && judge.points) hud.setScore(`${judge.points}`, 'points for tricks');
     else if (!r && !race && xc && xc.distance > 2500 && s.phase === 'fly') hud.setScore(u.dist(xc.distance), `${XC_NAMES[xc.kind]}, ${xc.points.toFixed(1)} points`);
     else hud.setScore('');
@@ -566,7 +566,7 @@ export class App {
     if (xc) this.check('xc', xc.points, `${u.dist(xc.distance)}, ${xc.points.toFixed(1)} points`);
     if (r) this.check('rings', r.hits, `${r.hits} of ${r.rings.length}`);
     if (race?.finish) this.check('race', race.finish, duration(race.finish));
-    if (s.phase === 'landed') this.check('spot', st.toTarget, `${st.toTarget.toFixed(1)} m from the middle`);
+    if (s.phase === 'landed') this.check('spot', st.toTarget, `${u.near(st.toTarget)} from the middle`);
   }
 
   /** The end of a course: keep the way if it is the best one so far, and have it ready for a friend. */
