@@ -289,7 +289,7 @@ void main() {
   vTint = iTint.rgb * iTint.rgb * 4.0;
   vTurn = vec3(cos(eff), sin(eff), iMore.y);
   vUp = clamp(0.5 + (up.y * corner.y * hy) / H, 0.0, 1.0);
-  if (d < 400.0) rel.xz += lean(root.xz + uCam.xz, H, rnd * 37.0) * vUp * vUp;
+  if (d < 400.0) rel.xz += lean(root.xz + uCam.xz, H, rnd * 37.0) * vUp * vUp * smoothstep(400.0, 200.0, d);
   vec3 world = centre + uCam;
   vSun = sunAt(world);
   vChange = uFall.x + uFall.y > 0.0 ? autumnOf(uFalls[sp], rnd) : vec4(0.0);

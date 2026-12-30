@@ -10,6 +10,7 @@
 import { blobOf, download } from '../core/net';
 import { clamp, hash2, lerp, smoothstep } from '../core/math';
 import { fill } from '../world/sources';
+import { FLORA_SPECIES, FOREST_SPLIT } from './cover';
 import { HALF, LIDAR, SCALE, heights } from './lidar';
 
 export interface ForestRequest {
@@ -52,17 +53,6 @@ export interface ForestReply {
   /** First tree of each chunk, plus the total. */
   start: Uint32Array;
 }
-
-/** Chunks per side. */
-export const FOREST_SPLIT = 3;
-/** Order of species in the replies, per flora. */
-export const FLORA_SPECIES = {
-  alpine: ['spruce', 'larch', 'beech', 'maple', 'shrub'],
-  mixed: ['spruce', 'beech', 'maple', 'shrub'],
-  pine: ['pine', 'shrub'],
-  tropical: ['tropic', 'palm', 'shrub'],
-  shrub: ['shrub', 'pine'],
-} as const;
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 const N = 512;
