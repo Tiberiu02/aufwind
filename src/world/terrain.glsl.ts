@@ -243,7 +243,8 @@ void main() {
     float fl = lumOf(wide);
     vec3 stone = mix(vec3(fl), wide, 0.45);
     stone *= mix(0.15, 0.32, smoothstep(0.04, 0.32, fl)) / max(fl, 0.02); // dark in the photo is mostly shade: hardly any stone is that dark
-    vec3 rock = stone * q.z;
+    // from further away the photo knows the bands and gullies of this very face
+    vec3 rock = stone * q.z * mix(1.0, clamp(lumOf(photo) / max(fl, 0.02), 0.55, 1.8), 0.75 * smoothstep(150.0, 900.0, dist));
     // grass and snow settle on the ledges
     float ledge = smoothstep(0.42, 0.66, nr.y + 0.10 * (q.w - 0.8));
     rock = mix(rock, bare * 0.85, ledge * max(green, 0.35 * smoothstep(2300.0, 1500.0, world.y)));
