@@ -22,8 +22,11 @@ export class MapView {
   private readonly cache = new Map<string, HTMLImageElement>();
   private readonly url: string;
   private readonly maxZ: number;
+  /** A drawn map, not a photo. */
+  private readonly drawn: boolean;
 
   constructor(site: Site, private readonly geo: GeoFrame) {
+    this.drawn = site.swiss;
     if (site.swiss) {
       this.url = 'https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.pixelkarte-farbe/default/current/3857/{z}/{x}/{y}.jpeg';
       this.maxZ = 16;
@@ -60,6 +63,7 @@ export class MapView {
       const o = geo.tileOrigin(z, x, y), i = this.tile(z, x, y);
       if (i) g.drawImage(i, (o.x - cx) / mpp + w / 2, (o.z - cz) / mpp + hgt / 2, px + 0.6, px + 0.6);
     }
+    if (!this.drawn) { g.globalCompositeOperation = 'screen'; g.fillStyle = 'rgb(58,60,50)'; g.fillRect(0, 0, w, hgt); g.globalCompositeOperation = 'source-over'; } // photos are dark next to a drawn map
     const X = (x: number) => (x - cx) / mpp + w / 2, Y = (zz: number) => (zz - cz) / mpp + hgt / 2;
     g.lineJoin = g.lineCap = 'round';
 

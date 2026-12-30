@@ -41,6 +41,7 @@ uniform vec3 uPhotoSun;
 uniform float uTexel;
 uniform float uDepthOfMap;
 uniform vec2 uWrap;
+uniform float uSpace; // the pictures were taken from space, ten metres to a pixel
 uniform float uDune; // everything that is not green is sand
 uniform vec2 uTrees;
 uniform float uReliefN;   // pixels a side of uGeo, as a power of two
@@ -114,6 +115,7 @@ void main() {
   if (trees > 0.0) {
     float node = log2(uRel.z);
     bare = mix(photo, textureLod(uGround, vUv, gFoot + 7.0 - node).rgb, smoothstep(0.0, 0.25, trees)); // graded in the worker
+    bare = mix(bare, photo, m.r); // the bare ground of a lake is only guessed from its shores
     // under a closed canopy, not under single trees: the mean height over some fifteen metres
     wood = smoothstep(2.6, 7.5, textureLod(uGeo, vUv, clamp(3.9 - node + uReliefN, 0.0, 6.0)).a * 51.0) * trees;
   }
@@ -271,7 +273,8 @@ void main() {
     vec3 calm = grade(textureLod(uMap, uv, clamp(log2(uTexel) + 0.6, 0.0, 4.5)).rgb); // satellite pixels are ten metres wide
     float foam = smoothstep(0.32, 0.6, dot(raw, vec3(0.3, 0.6, 0.1)));
     // From space the white specks are clouds and glint; only sand, which is yellowish, is real.
-    foam *= mix(1.0, smoothstep(1.03, 1.22, raw.r / max(raw.b, 0.01)), smoothstep(2.0, 6.0, uTexel));
+    foam *= 1.0 - smoothstep(5000.0, 9000.0, dist); // the seams between the pictures out there would look like it
+    foam *= mix(1.0, smoothstep(1.03, 1.22, raw.r / max(raw.b, 0.01)), uSpace);
     // Surveys leave the open sea blank white.
     float blank = max(smoothstep(0.72, 0.82, dot(textureLod(uMap, uv, 6.0).rgb, vec3(0.3, 0.6, 0.1))), smoothstep(0.88, 0.95, dot(textureLod(uMap, uv, 3.0).rgb, vec3(0.3, 0.6, 0.1))));
     vec3 m4 = textureLod(uMap, uv, 4.0).rgb;
@@ -279,7 +282,7 @@ void main() {
     foam *= 1.0 - blank;
     calm = mix(calm, vec3(0.012, 0.055, 0.11), blank);
     albedo = mix(albedo, calm, sea * blank);
-    albedo = mix(albedo, max(calm, vec3(0.006, 0.026, 0.05)), sea * (1.0 - foam) * smoothstep(1.2, 4.0, uTexel));
+    albedo = mix(albedo, max(calm, vec3(0.006, 0.026, 0.05)), sea * (1.0 - foam) * max(uSpace, smoothstep(1.2, 4.0, exp2(gFoot))));
     wet = max(wet, sea * (1.0 - foam));
   }
   if (wet > 0.0) c = mix(c, waterLight(vRel, mix(photo, albedo, sea), sunny, sea), wet);
