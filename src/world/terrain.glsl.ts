@@ -97,10 +97,10 @@ vec4 face(vec2 p, float close, float far) {
 void main() {
   vec2 uv = uUv.xy + vUv * uUv.z;
   vec3 raw = texture(uMap, uv, uLike.w).rgb, photo = grade(raw); // blurred a little while it takes the place of a coarser one
-  vec4 g = texture(uGeo, vUv, uLike.x), m = texture(uMask, vUv, uLike.x);
+  vec4 g = texture(uGeo, vUv, uLike.x), m = uDepthOfMap > 12.5 ? texture(uMask, vUv, uLike.x) : vec4(0.0); // further out it is empty
   vec3 n = vec3(g.x * 2.00787 - 1.0, 0.0, g.y * 2.00787 - 1.0);
   n.y = sqrt(max(0.02, 1.0 - dot(n.xz, n.xz)));
-  float lake = m.r * step(12.5, uDepthOfMap) * smoothstep(0.90, 0.975, n.y); // water does not climb the banks
+  float lake = m.r * smoothstep(0.90, 0.975, n.y); // water does not climb the banks
   n = normalize(mix(n, vec3(0.0, 1.0, 0.0), lake));
   vec3 slope0 = n;
   float dist = length(vRel);
@@ -190,7 +190,7 @@ void main() {
     if (close > 0.0 && wall < 0.97) {
       gMat = vec4(0.0); gSum = 1e-5;
       float rest = 1.0 - max(paved, path), w1 = wood * rest, w2 = snow * rest * (1.0 - wood), w3 = sand * rest * (1.0 - wood), w4 = green * rest * (1.0 - wood) * (1.0 - snow);
-      float w5 = max(0.0, rest - w1 - w2 - w3 - w4), tall = smoothstep(0.42, 0.60, textureLod(uMat, vec3(pos / 256.0, 8.0), 0.0).b);
+      float w5 = max(0.0, rest - w1 - w2 - w3 - w4), tall = w4 > 0.04 ? smoothstep(0.42, 0.60, textureLod(uMat, vec3(pos / 256.0, 8.0), 0.0).b) : 0.0;
       if (w4 * (1.0 - tall) > 0.04) layer(0.0, pos, 1.0, w4 * (1.0 - tall));
       if (w4 * tall > 0.04) layer(1.0, pos, 2.0, w4 * tall);
       if (w1 > 0.04) layer(2.0, pos, 2.0, w1);
@@ -331,7 +331,7 @@ void main() {
   float wet = max(max(smoothstep(0.75, 0.98, vWater.x) * max(blue, dark), level * blue), smoothstep(0.35, 0.65, lake));
   wet *= 1.0 - ice;
   // At sea level everything is water, except surf and beaches, which are bright. Close by the map draws the coast, not the corners of the grid.
-  float coast = m.r * step(12.5, uDepthOfMap) * smoothstep(3.0, 1.2, world.y), sea = max(smoothstep(0.3, 0.95, vWater.y), smoothstep(0.3, 0.7, coast)), surf = 0.0;
+  float coast = m.r * smoothstep(3.0, 1.2, world.y), sea = max(smoothstep(0.3, 0.95, vWater.y), smoothstep(0.3, 0.7, coast)), surf = 0.0;
   wet *= 1.0 - sea;
   if (sea > 0.0) {
     vec3 calm = grade(textureLod(uMap, uv, clamp(log2(uTexel) + 0.6, 0.0, 4.5)).rgb); // satellite pixels are ten metres wide
