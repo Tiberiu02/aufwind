@@ -78,6 +78,7 @@ export class Friends {
   /** Clock of the simulation, which runs more evenly than the pictures come, ms. */
   private clock = performance.now();
   private wait = 0;
+  private ticked = performance.now();
   private second = 0;
   private last: Moment | null = null;
   private said = '';
@@ -412,6 +413,9 @@ export class Friends {
   tick(dt: number) {
     const { app } = this, now = performance.now(), w = app.world;
     if (w !== this.world) { this.world = w; for (const f of this.list.values()) this.clear(f, true); }
+    // in the pause the game's own time crawls, but the others want to hear from us all the same
+    const real = Math.min(1, (now - this.ticked) / 1000);
+    this.ticked = now;
     const d = now - (this.clock += dt * 1000);
     this.clock += Math.abs(d) > 250 ? d : d * 0.03;
     if (!this.room) return;
@@ -427,8 +431,8 @@ export class Friends {
       this.mix();
       this.tellThermals();
     }
-    this.tell(dt, film);
-    if ((this.second -= dt) <= 0) this.everySecond(now);
+    this.tell(real, film);
+    if ((this.second -= real) <= 0) this.everySecond(now);
     if (!still && !film) this.draw(dt, here);
     else if (film) this.hide();
     if (app.mode === 'photo' || app.curtain.up) app.labels.people = [];
@@ -452,7 +456,7 @@ export class Friends {
     const still = app.mode === 'paused' || app.mode === 'photo', often = app.mode === 'flying' && s.phase !== 'ready';
     this.wait -= dt;
     if (this.wait > 0) return;
-    this.wait = Math.max(0, this.wait + 1 / (often ? OFTEN : SELDOM));
+    this.wait = Math.max(-0.02, this.wait + 1 / (often ? OFTEN : SELDOM));
     const g = s.g;
     // in the film the glider goes back in time; the others see it where it has landed
     if (!film || !this.last) this.last = momentOf(s, this.clock, this.flight, g.pos[1] - app.world.heightAt(g.pos[0], g.pos[2]), app.store.settings.smoke && s.phase === 'fly', still);
@@ -593,8 +597,14 @@ export class Friends {
     });
   }
 
+  /** White cloth would be lost on a map. */
+  private markOf(a: About) {
+    const c = this.colorOf(a), [r, g, b] = [1, 3, 5].map((i) => parseInt(c.top.slice(i, i + 2), 16));
+    return Math.min(r, g, b) > 200 ? c.accent : c.top;
+  }
+
   get marks() {
-    return [...this.list.values()].flatMap((f) => { const m = f.now; return m ? [{ x: m.p[0], z: m.p[2], course: m.phase === 'fly' ? Math.atan2(m.v[0], -m.v[2]) : m.heading, name: f.about!.name, color: this.colorOf(f.about!).top }] : []; });
+    return [...this.list.values()].flatMap((f) => { const m = f.now; return m ? [{ x: m.p[0], z: m.p[2], course: m.phase === 'fly' ? Math.atan2(m.v[0], -m.v[2]) : m.heading, name: f.about!.name, color: this.markOf(f.about!) }] : []; });
   }
 
   private seated = 0;

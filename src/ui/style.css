@@ -645,7 +645,8 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
 .others th[scope=col] { font-size: 13.5px; color: var(--quiet); }
 .others th[scope=row] { text-align: left; font-weight: 700; }
 @media (max-width: 860px), (max-height: 520px) {
-  .tools .call { position: absolute; left: 50px; top: 0; }
+  .tools .call { position: absolute; left: 0; top: 50px; }
+  .hud:has(.call:not([hidden])) .score { left: calc(64px + var(--safe-l)); }
 }
 @media (max-width: 759px) and (min-height: 521px) {
   .tools .call { left: auto; right: 0; top: 152px; }
