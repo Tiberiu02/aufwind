@@ -103,6 +103,7 @@ export class World implements Ground {
     stage.scene.add(this.roads.group, this.boats.group, this.falls.group);
     this.applySun();
     this.weather = this.makeWeather();
+    void this.startWeather();
     this.props = new Props(this);
     this.crowd = new Crowd(this);
     this.traffic = new Traffic(this, q.name === 'low' ? 6 : 10, q.name === 'low' ? 3 : 6);
@@ -111,7 +112,6 @@ export class World implements Ground {
     const space = site.imagery === 'sentinel';
     this.grass = site.id === 'pilat' ? null : new Grass(this.terrain, IMAGERY[site.imagery].grade, q.name, this.landing, site.flora === 'alpine' || site.flora === 'mixed' ? 0.13 : 0.03, (x, z) => this.scenery.waterAt(x, z) || this.crowd.covers(x, z), space ? (x, z) => this.forest.cleared(x, z) && this.scenery.kindAt(x, z) === COVER.wood : undefined);
     if (this.grass) stage.scene.add(this.grass.group);
-    void this.startWeather();
   }
 
   private makeWeather() {

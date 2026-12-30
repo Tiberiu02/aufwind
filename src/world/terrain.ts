@@ -175,6 +175,8 @@ export class Terrain {
     const cx = Math.floor(c.x - 0.5), cy = Math.floor(c.y - 0.5);
     // Two or three roots per axis, so at least half a root lies on every side of the site.
     for (let y = cy; y <= cy + 1; y++) for (let x = cx; x <= cx + 1; x++) this.roots.push(new Node(ROOT_Z, x, y, null, geo));
+    // the workers start on the base while the page still builds everything else
+    for (const r of this.roots) this.request(r);
   }
 
   /** The grid that all pieces have in common. */
