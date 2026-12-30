@@ -217,7 +217,8 @@ export class Units {
     return this.ft ? 'ft' : 'm';
   }
   altText(m: number) {
-    return `${this.alt(m)} ${this.altUnit}`;
+    const v = this.alt(m);
+    return `${Math.abs(v) < 10000 ? v : v.toLocaleString('en')} ${this.altUnit}`;
   }
   speed(ms: number) {
     return Math.round(this.ft ? ms * 2.23694 : ms * 3.6);
@@ -232,6 +233,23 @@ export class Units {
   }
   get varioUnit() {
     return this.ft ? 'ft/min' : 'm/s';
+  }
+  /** A rate of climb or sink without its sign, with the unit. */
+  rate(ms: number) {
+    return `${this.vario(ms).replace(/^[+−]/, '')} ${this.varioUnit}`;
+  }
+  /** Short distances, where the decimetres count. */
+  near(m: number) {
+    return this.ft ? `${Math.round(m * 3.28084)} ft` : `${m < 10 ? +m.toFixed(1) : Math.round(m)} m`;
+  }
+  /** Written text with its metres and kilometres turned into the player's units. */
+  prose(t: string) {
+    if (!this.ft) return t;
+    return t.replace(/(\d+(?:\.\d+)?) (m|metres|km|kilometres)\b/g, (_, n: string, unit: string) => {
+      if (unit[0] === 'k') return `${(Number(n) / 1.60934).toFixed(1)} ${unit === 'km' ? 'mi' : 'miles'}`;
+      const v = Number(n) * 3.28084, step = v >= 1000 ? 100 : v >= 100 ? 10 : v >= 20 ? 5 : 1;
+      return `${Math.round(v / step) * step} ${unit === 'm' ? 'ft' : 'feet'}`;
+    });
   }
   dist(m: number) {
     if (this.ft) return m < 300 ? `${Math.round(m * 3.28084)} ft` : `${(m / 1609.34).toFixed(1)} mi`;

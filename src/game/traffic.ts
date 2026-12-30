@@ -21,6 +21,10 @@ interface Flier {
   wx: number; wy: number; wz: number;
   think: number;
   dodge: number; dodgeBank: number;
+  /** Radius of the circle compared to the usual one. */
+  wide: number;
+  /** Rising air along the slope that carries one who has sunk too low, m/s. */
+  hold: number;
   scale: number;
 }
 
@@ -39,6 +43,9 @@ export class Traffic {
   private readonly p = new THREE.Vector3();
   private readonly R: () => number;
   private started = false;
+  private time = 0;
+  /** Everybody in a thermal circles the same way round, as those who came first. */
+  private readonly ways = new WeakMap<Thermal, number>();
   private home: { x: number; z: number };
 
   constructor(private readonly world: World, pilots: number, birds: number) {
@@ -61,7 +68,7 @@ export class Traffic {
       this.fliers.push({
         bird, x: 0, y: 0, z: 0, heading: this.R() * 6.28, bank: 0, speed: bird ? 8.6 : 10.1 + this.R() * 0.7, sink: bird ? 0.75 : 1.08 + this.R() * 0.12,
         circleBank: (bird ? 24 + this.R() * 8 : 20 + this.R() * 9) * DEG, thermal: null, tx: 0, tz: 0, side: this.R() < 0.5 ? -1 : 1, climb: 1, poor: 0,
-        wx: 0, wy: 0, wz: 0, think: this.R(), dodge: 0, dodgeBank: 0, scale: bird ? 0.95 + this.R() * 0.15 : 0.95 + this.R() * 0.1,
+        wx: 0, wy: 0, wz: 0, think: this.R(), dodge: 0, dodgeBank: 0, hold: 0, wide: 1, scale: bird ? 0.95 + this.R() * 0.15 : 0.95 + this.R() * 0.1,
       });
     }
   }
@@ -75,26 +82,32 @@ export class Traffic {
     return this.world.weather.thermals.filter((t) => t.active > 0.3);
   }
 
+  private join(f: Flier, t: Thermal | null) {
+    f.thermal = t;
+    if (!t || f.bird) return;
+    if (!this.ways.has(t)) this.ways.set(t, f.side);
+    f.side = this.ways.get(t)!;
+  }
+
   /** Put a flier somewhere sensible, out of sight of `cam` if it is given. */
   private place(f: Flier, cam?: THREE.Vector3) {
     const { world, R } = this, L = this.home, w = world.weather;
     const list = this.usable().filter((t) => Math.hypot(t.x - L.x, t.z - L.z) < 9000 && (!cam || Math.hypot(t.x - cam.x, t.z - cam.z) > 1300));
     list.sort((a, b) => Math.hypot(a.x - L.x, a.z - L.z) - Math.hypot(b.x - L.x, b.z - L.z));
     const t = list[Math.floor(R() ** 1.6 * Math.min(list.length, 14))];
+    this.join(f, t ?? null);
     if (t) {
-      f.thermal = t;
       f.y = t.ground + (0.2 + 0.65 * R()) * Math.max(250, world.cond.base - t.ground);
       const l = w.lean(t, f.y), a = R() * 6.28, r = 25 + R() * 20;
       f.x = t.x + l.x + Math.cos(a) * r; f.z = t.z + l.z + Math.sin(a) * r;
     } else {
       // No thermals: patrol the slope in front of launch.
       const hd = world.site.launch.heading * DEG, d = 80 + R() * 250, o = (R() - 0.5) * 1400;
-      f.thermal = null;
       f.x = L.x + Math.sin(hd) * d + Math.cos(hd) * o; f.z = L.z - Math.cos(hd) * d + Math.sin(hd) * o;
       f.y = Math.max(world.heightAt(L.x, L.z), world.heightAt(f.x, f.z)) + 30 + R() * 120;
       this.patrol(f);
     }
-    f.climb = 1; f.poor = 0;
+    f.climb = 1; f.poor = f.hold = f.dodge = 0;
   }
 
   private patrol(f: Flier) {
@@ -108,7 +121,7 @@ export class Traffic {
     const reach = (f.y - world.heightAt(f.x, f.z) - 120) * 6.5;
     const list = this.usable().filter((t) => t !== f.thermal).map((t) => ({ t, d: Math.hypot(t.x - f.x, t.z - f.z) })).filter((q) => q.d < reach);
     list.sort((a, b) => a.d / a.t.strength - b.d / b.t.strength);
-    f.thermal = list[Math.floor(R() ** 2 * Math.min(4, list.length))]?.t ?? null;
+    this.join(f, list[Math.floor(R() ** 2 * Math.min(4, list.length))]?.t ?? null);
     f.poor = 0; f.climb = 1;
     if (!f.thermal) this.patrol(f);
   }
@@ -118,6 +131,7 @@ export class Traffic {
     if (!w.ready || !world.terrain.rootsReady) return;
     if (!this.started) { this.started = true; for (const f of this.fliers) this.place(f); }
     dt = Math.min(dt, 0.1);
+    this.time += dt;
     // On a long flight the others are where the player is, not back at launch.
     if (player && Math.hypot(player.x - this.home.x, player.z - this.home.z) > 6000) this.home = { x: player.x, z: player.z };
     let nw = 0, nb = 0;
@@ -130,36 +144,44 @@ export class Traffic {
         f.climb += (f.wy - f.sink - f.climb) * 0.05;
         if (f.thermal) {
           const l = w.lean(f.thermal, f.y), d = Math.hypot(f.x - f.thermal.x - l.x, f.z - f.thermal.z - l.z);
+          // a wider circle for whoever is on the heels of another
+          const tail = this.fliers.some((o) => o !== f && o.thermal === f.thermal && Math.abs(o.y - f.y) < 14 && Math.hypot(o.x - f.x, o.z - f.z) < 34 && (o.x - f.x) * Math.sin(f.heading) - (o.z - f.z) * Math.cos(f.heading) > 0);
+          f.wide += clamp((tail ? 1.5 : 1) - f.wide, -0.02, 0.05);
           if (d < 160) f.poor = f.climb < 0.15 ? f.poor + 0.28 : 0;
           if (f.poor > 14 || f.y > world.cond.base - 90 || f.thermal.active < 0.08) this.decide(f);
         } else if (Math.hypot(f.tx - f.x, f.tz - f.z) < 90) this.decide(f);
-        // Look ahead for terrain, and leave the player some room.
-        let worst = 1e9, at = 0;
+        // Look ahead for terrain, and turn to the side where there is more room.
+        let worst = 1e9, left = 1e9, right = 1e9;
         for (const a of [-0.8, -0.4, 0, 0.4, 0.8]) for (const d of [50, 110]) {
-          const c = f.y - 4 - this.world.heightAt(f.x + Math.sin(f.heading + a) * d, f.z - Math.cos(f.heading + a) * d);
-          if (c < worst) { worst = c; at = a; }
+          const c = f.y - 4 - world.heightAt(f.x + Math.sin(f.heading + a) * d, f.z - Math.cos(f.heading + a) * d);
+          worst = Math.min(worst, c);
+          if (a <= 0) left = Math.min(left, c);
+          if (a >= 0) right = Math.min(right, c);
         }
-        if (worst < 28) { f.dodge = 1.1; f.dodgeBank = at > 0 ? -0.75 : 0.75; if (worst < 6 && f.climb < 0) this.place(f, cam); }
+        if (worst < 28) { if (f.dodge <= 0) f.dodgeBank = left > right ? -0.7 : 0.7; f.dodge = 1.1; }
         if (player && !f.bird) {
           const dx = player.x - f.x, dz = player.z - f.z, d = Math.hypot(dx, dz);
           if (d < 55 && Math.abs(player.y - f.y) < 25) { const rel = wrapPi(Math.atan2(dx, -dz) - f.heading); if (Math.abs(rel) < 1.9) { f.dodge = 0.5; f.dodgeBank = rel > 0 ? -0.55 : 0.55; } }
         }
-        if (f.y - world.heightAt(f.x, f.z) < 14 || Math.hypot(f.x - this.home.x, f.z - this.home.z) > 16000) this.place(f, cam);
+        // Whoever is low finds the lift along the slope while somebody looks, and starts anew elsewhere when nobody does.
+        const agl = f.y - world.heightAt(f.x, f.z), seen = Math.hypot(f.x - cam.x, f.z - cam.z) < (f.bird ? 700 : 3000);
+        f.hold = clamp((55 - Math.min(agl, worst + 20)) / 25, 0, 2) * 1.6;
+        if (Math.hypot(f.x - this.home.x, f.z - this.home.z) > 16000 || agl < -30 || (!seen && agl < 35)) this.place(f, cam);
       }
       let want: number;
       if (f.dodge > 0) { f.dodge -= dt; want = f.dodgeBank; }
       else if (f.thermal) {
         const l = w.lean(f.thermal, f.y), dx = f.x - f.thermal.x - l.x, dz = f.z - f.thermal.z - l.z, d = Math.hypot(dx, dz);
-        const R = (f.speed * f.speed) / (G * Math.tan(f.circleBank)), out = Math.atan2(dx, -dz);
+        const R = ((f.speed * f.speed) / (G * Math.tan(f.circleBank))) * f.wide, out = Math.atan2(dx, -dz);
         const aim = out + f.side * (Math.PI / 2 + clamp((d - R) / (1.6 * R), -0.7, 1) * (Math.PI / 2));
         const err = wrapPi(aim - f.heading);
-        want = d < R * 2.6 ? f.side * f.circleBank + clamp(err * 0.9, -0.35, 0.35) : clamp(err * 0.9, -0.42, 0.42);
+        want = d < R * 2.6 ? f.side * Math.atan(Math.tan(f.circleBank) / f.wide) + clamp(err * 0.9, -0.35, 0.35) : clamp(err * 0.9, -0.42, 0.42);
       } else want = clamp(wrapPi(Math.atan2(f.tx - f.x, -(f.tz - f.z)) - f.heading) * 0.8, -0.45, 0.45);
       f.bank = damp(f.bank, want, 1.5, dt);
       f.heading = wrapPi(f.heading + ((G * Math.tan(f.bank)) / f.speed) * dt);
       f.x += (Math.sin(f.heading) * f.speed + f.wx) * dt;
       f.z += (-Math.cos(f.heading) * f.speed + f.wz) * dt;
-      f.y += (f.wy - f.sink / Math.pow(Math.cos(f.bank), 1.5)) * dt;
+      f.y += (Math.max(f.wy, f.hold) - f.sink / Math.pow(Math.cos(f.bank), 1.5)) * dt;
 
       const d = Math.hypot(f.x - cam.x, f.y - cam.y, f.z - cam.z);
       if (d > (f.bird ? 700 : 9000)) continue;
@@ -167,7 +189,10 @@ export class Traffic {
       this.q.setFromEuler(this.e);
       // Far gliders are drawn a little larger, or they would vanish between pixels long before the eye loses them.
       const s = f.scale * (1 + clamp01((d - 700) / 4000) * 0.9);
-      this.m.compose(this.p.set(f.x, f.y, f.z), this.q, this.s.setScalar(s));
+      this.s.setScalar(s);
+      // a kite glides most of the time and beats its wings now and then: they are all that stands out of its flat shape
+      if (f.bird) this.s.y *= 1 + 1.7 * clamp01(3 * Math.sin(this.time * 0.6 + f.scale * 99) - 2.1 + (f.climb < -0.4 ? 0.5 : 0)) * Math.sin(this.time * 12 + f.scale * 50);
+      this.m.compose(this.p.set(f.x, f.y, f.z), this.q, this.s);
       if (f.bird) this.birds.setMatrixAt(nb++, this.m); else this.wings.setMatrixAt(nw++, this.m);
     }
     this.wings.count = nw; this.birds.count = nb;
