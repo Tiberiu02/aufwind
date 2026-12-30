@@ -517,26 +517,32 @@ function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, c
 
 /** What the ground looks like without the light in the photo: the same steps as in the shader, done once here instead of in every picture. */
 function develop(ground: Uint8Array, geo: Uint8Array, n: number) {
-  const [sat, gamma, gain] = cfg.grade, [sx, sy, sz] = cfg.photoSun, q = n / GROUND, c = [0, 0, 0];
+  const [sat, gamma, gain] = cfg.grade, [sx, sy, sz] = cfg.photoSun, q = Math.max(1, n / GROUND), [tr, tg, tb] = cfg.tint;
+  // powers are slow, and there are six in every pixel: look them up
+  const T = 2047 / 2;
+  if (tableOf !== gamma) { tableOf = gamma; for (let i = 0; i < 2049; i++) power[i] = Math.pow(i / T, gamma); }
+  const raised = (v: number) => { if (v <= 0) return 0; const u = Math.min(v * T, 2047), i = u | 0; return power[i] + (power[i + 1] - power[i]) * (u - i); };
   for (let y = 0; y < GROUND; y++) for (let x = 0; x < GROUND; x++) {
     const o = (y * GROUND + x) * 4;
-    for (let k = 0; k < 3; k++) c[k] = LINEAR[ground[o + k]];
-    let l = lum3(c);
-    const hi = Math.max(c[0], c[1], c[2]), s = (hi - Math.min(c[0], c[1], c[2])) / Math.max(hi, 1e-3), t = Math.min(1, Math.max(0, (s - 0.45) / 0.5)), v = sat + (0.8 - sat) * t * t * (3 - 2 * t);
-    let nx = 0, nz = 0, w = 0;
-    for (let j = 0; j < Math.max(1, q); j++) for (let i = 0; i < Math.max(1, q); i++) { const g = (Math.floor(y * q + j) * n + Math.floor(x * q + i)) * 4; nx += geo[g] / 127 - 1; nz += geo[g + 1] / 127 - 1; w++; }
-    nx /= w; nz /= w;
+    let r = LINEAR[ground[o]], g = LINEAR[ground[o + 1]], b = LINEAR[ground[o + 2]], l = r * 0.2126 + g * 0.7152 + b * 0.0722;
+    const hi = Math.max(r, g, b), s = (hi - Math.min(r, g, b)) / Math.max(hi, 1e-3), t = Math.min(1, Math.max(0, (s - 0.45) / 0.5)), v = sat + (0.8 - sat) * t * t * (3 - 2 * t);
+    let nx = 0, nz = 0;
+    for (let j = 0; j < q; j++) for (let i = 0; i < q; i++) { const k = ((y * q + j) * n + x * q + i) * 4; nx += geo[k]; nz += geo[k + 1]; }
+    nx = nx / (127 * q * q) - 1; nz = nz / (127 * q * q) - 1;
     const sun = Math.min(1.7, Math.max(0.35, (nx * sx + Math.sqrt(Math.max(0.02, 1 - nx * nx - nz * nz)) * sy + nz * sz) / sy)), f = 1 / (1 + 0.35 * (sun - 1));
-    for (let k = 0; k < 3; k++) c[k] = Math.pow(Math.max(0, l + (c[k] - l) * v) * gain, gamma) * f * cfg.tint[k];
-    l = lum3(c);
+    r = raised((l + (r - l) * v) * gain) * f * tr; g = raised((l + (g - l) * v) * gain) * f * tg; b = raised((l + (b - l) * v) * gain) * f * tb;
+    l = r * 0.2126 + g * 0.7152 + b * 0.0722;
     // shadows are blue from the sky; the ground itself hardly ever is
     const e = Math.min(1, Math.max(0, (l - 0.05) / 0.11)), dim = 1 - e * e * (3 - 2 * e);
-    c[2] += (Math.min(c[2], 0.82 * Math.max(c[0], c[1])) - c[2]) * dim;
-    for (let k = 0; k < 3; k++) { const a = Math.min(1, c[k]); ground[o + k] = Math.round((a <= 0.0031308 ? a * 12.92 : 1.055 * Math.pow(a, 1 / 2.4) - 0.055) * 255); }
+    b += (Math.min(b, 0.82 * Math.max(r, g)) - b) * dim;
+    ground[o] = SCREEN[Math.min(4095, (r * 4095 + 0.5) | 0)]; ground[o + 1] = SCREEN[Math.min(4095, (g * 4095 + 0.5) | 0)]; ground[o + 2] = SCREEN[Math.min(4095, (b * 4095 + 0.5) | 0)];
   }
 }
+const power = new Float32Array(2049);
+let tableOf = -1;
+/** From linear light, in 4095 steps, to a colour value. */
+const SCREEN = Uint8Array.from({ length: 4096 }, (_, i) => { const a = i / 4095; return Math.round((a <= 0.0031308 ? a * 12.92 : 1.055 * Math.pow(a, 1 / 2.4) - 0.055) * 255); });
 const LINEAR = Float32Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
-const lum3 = (c: number[]) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
 
 // ------------------------------------------------------------------ messages
 
