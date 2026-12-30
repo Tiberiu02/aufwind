@@ -31,11 +31,13 @@ export interface Settings {
   smoke: boolean;
   /** The list of challenges in the menu is unfolded. */
   challengesOpen: boolean;
+  /** For flying with friends. */
+  name: string;
 }
 
 const DEFAULTS: Settings = {
   quality: 'auto', tuned: '', tunedAt: 0, rate: 'max', counter: false, volume: 0.8, vario: true, units: 'metric', relaxed: true, camera: 'chase', labels: true, lift: false, tilt: false,
-  wing: 'kite', site: 'interlaken', traffic: true, taught: false, livery: '', smoke: false, challengesOpen: true,
+  wing: 'kite', site: 'interlaken', traffic: true, taught: false, livery: '', smoke: false, challengesOpen: true, name: '',
 };
 
 export interface Best {

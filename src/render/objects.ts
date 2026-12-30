@@ -116,7 +116,7 @@ void main() {
   vec3 c = base * light;
   if (vColor.a > 0.02) {
     vec3 v = normalize(vRel), r = reflect(v, n);
-    float f = 0.04 + 0.6 * vColor.a * pow(1.0 - max(dot(-v, n), 0.0), 4.0);
+    float f = 0.04 + 0.6 * vColor.a * pow(clamp(1.0 + dot(v, n), 0.0, 1.0), 4.0);
     float s = mix(20.0, 400.0, vColor.a);
     c += skyRadiance(normalize(vec3(r.x, max(r.y, 0.02), r.z))) * f * vColor.a * step(0.0, r.y + 0.3);
     c += uSunLight * pow(max(dot(r, uSunDir), 0.0), s) * vColor.a * sun * 0.8;

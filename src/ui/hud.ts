@@ -13,6 +13,8 @@ import { attribution } from '../world/sources';
 
 export interface HudHooks {
   ears(): void;
+  /** A shout to the friends who fly along. */
+  call(): void;
   pause(): void;
   camera(): void;
   mute(): void;
@@ -40,6 +42,7 @@ export class Hud {
   private readonly score: HTMLElement;
   private readonly feats: HTMLElement;
   private readonly soundBtn: HTMLElement;
+  private readonly callBtn: HTMLElement;
   private readonly attrib: HTMLElement;
   private map: MapView | null = null;
   private timer = 0;
@@ -58,8 +61,9 @@ export class Hud {
 
   constructor(parent: HTMLElement, private readonly input: Input, private readonly rig: CameraRig, private readonly units: Units, private readonly store: Store, private readonly hooks: HudHooks) {
     const cv = document.createElement('canvas');
-    cv.width = 256; cv.height = 156;
+    cv.width = 384; cv.height = 234;
     this.deck = cv.getContext('2d')!;
+    this.deck.scale(1.5, 1.5);
     this.deckTexture = new THREE.CanvasTexture(cv);
     this.deckTexture.colorSpace = THREE.NoColorSpace;
 
@@ -95,7 +99,8 @@ export class Hud {
       press(h('button', { class: 'tool', 'aria-label': 'Pause', title: 'Pause (Esc)' }, svg(ICON.pause)), () => hooks.pause()),
       press(h('button', { class: 'tool', 'aria-label': 'Change camera', title: 'Camera (C)' }, svg(ICON.camera)), () => hooks.camera()),
       press(h('button', { class: 'tool', 'aria-label': 'Map', title: 'Map (M)' }, svg(ICON.map)), () => this.toggleMap()),
-      this.soundBtn);
+      this.soundBtn,
+      this.callBtn = press(h('button', { class: 'tool call', hidden: true, 'aria-label': 'Call your friends', title: 'Call your friends (J)' }, svg(ICON.hand)), () => hooks.call()));
 
     this.launchBtn = h('button', { class: 'run', 'aria-label': 'Hold to run' }, 'Hold to run');
     let runner = -1;
@@ -228,6 +233,11 @@ export class Hud {
       this.rects = [...this.root.querySelectorAll<HTMLElement>('.lcd, .minimap, .tool, .notice.show, .score, .won, .attrib')].filter((e) => !e.closest('.bigmap') && e.style.visibility !== 'hidden').map((e) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom] as [number, number, number, number]; }).filter((b) => b[2] - b[0] > 4);
     }
     return this.rects;
+  }
+
+  /** Friends fly along. */
+  company(there: boolean) {
+    if (this.callBtn.hidden === there) this.callBtn.hidden = !there;
   }
 
   setMuted(m: boolean) {
@@ -367,31 +377,50 @@ export class Hud {
     set('time', duration(s.flightTime));
   }
 
+  /** The same numbers on the flight deck, in less room: arrows instead of words. */
   private drawDeck(s: Session, world: World) {
-    const c = this.deck, u = this.units, W = 256, H = 156;
+    const c = this.deck, u = this.units, W = 256, H = 156, ink = '#0c120c', n = this.nav(s, world);
     c.fillStyle = '#d5dbce'; c.fillRect(0, 0, W, H);
-    c.fillStyle = '#0c120c'; c.strokeStyle = '#0c120c';
-    c.textBaseline = 'alphabetic';
     // vario tape
     const v = clamp(s.vario / 5, -1, 1);
-    c.strokeRect(6.5, 6.5, 22, 143);
     c.fillStyle = v >= 0 ? '#0b7a3b' : '#c4261a';
     c.fillRect(8, 78 - Math.max(0, v) * 70, 19, Math.abs(v) * 70);
-    c.fillStyle = '#0c120c'; c.fillRect(6, 77, 23, 2);
-    c.font = '700 46px "B612", sans-serif'; c.textAlign = 'left';
-    c.fillText(u.vario(s.vario), 38, 50);
-    c.font = '700 27px "B612", sans-serif';
-    c.fillText(String(u.alt(s.g.pos[1] - 1)), 38, 96);
-    c.fillText(String(u.speed(s.groundSpeed)), 38, 140);
-    c.textAlign = 'right';
-    const n = this.nav(s, world);
-    c.fillText(u.dist(n.d), 248, 140);
-    c.fillText(String(u.alt(s.agl)), 248, 96);
-    c.font = '400 13px "B612", sans-serif';
-    c.textAlign = 'left';
-    c.fillText(u.varioUnit, 176, 50); c.fillText(u.altUnit, 106, 96); c.fillText(u.speedUnit, 82, 140);
+    c.fillStyle = c.strokeStyle = ink;
+    c.fillRect(6, 77, 23, 2);
     c.lineWidth = 1;
-    c.beginPath(); c.moveTo(34, 62); c.lineTo(250, 62); c.moveTo(34, 106); c.lineTo(250, 106); c.stroke();
+    c.strokeRect(6.5, 6.5, 22, 143);
+    c.beginPath(); c.moveTo(34, 60); c.lineTo(250, 60); c.moveTo(34, 107); c.lineTo(250, 107); c.stroke();
+    /** A number with its unit, from the left or up to the right edge; returns where it begins. */
+    const put = (t: string, unit: string, y: number, right: boolean, size = 28) => {
+      const big = `700 ${size}px "B612", sans-serif`, small = '400 13px "B612", sans-serif';
+      c.font = small;
+      const end = unit ? c.measureText(unit).width + 4 : 0;
+      c.font = big;
+      const w = c.measureText(t).width, x = right ? 249 - end - w : 37;
+      c.fillText(t, x, y);
+      c.font = small;
+      c.fillText(unit, x + w + 4, y);
+      return x;
+    };
+    const arrow = (x: number, y: number, a: number, solid: boolean) => {
+      c.save();
+      c.translate(x, y); c.rotate(a);
+      c.beginPath();
+      if (solid) { c.moveTo(0, -11); c.lineTo(8, 10); c.lineTo(0, 5); c.lineTo(-8, 10); c.closePath(); c.fill(); }
+      else { c.moveTo(0, 10); c.lineTo(0, -9); c.moveTo(-6, -2); c.lineTo(0, -9); c.lineTo(6, -2); c.lineWidth = 2.6; c.stroke(); }
+      c.restore();
+    };
+    const climb = u.vario(s.vario), wind = Math.hypot(s.wind[0], s.wind[2]), facing = s.phase === 'fly' ? s.g.heading : s.heading;
+    put(/^\d/.test(climb) ? `+${climb}` : climb, u.varioUnit, 48, false, u.varioUnit.length > 4 ? 36 : 44);
+    arrow(put(String(u.speed(wind)), '', 45, true) - 17, 35, Math.atan2(s.wind[0], -s.wind[2]) - facing, false);
+    const feet = u.altUnit === 'ft'; // five digits
+    put(String(u.alt(s.g.pos[1] - 1)), u.altUnit, 95, false, feet ? 24 : 28);
+    const x = put(String(u.alt(s.agl)), feet ? '' : u.altUnit, 95, true, feet ? 24 : 28) - 16; // height over ground: an arrow down to a line
+    arrow(x, 80, Math.PI, false);
+    c.fillRect(x - 9, 93, 18, 2.5);
+    put(String(u.speed(s.groundSpeed)), u.speedUnit, 143, false);
+    const [far, unit] = u.dist(n.d).split(' ');
+    arrow(put(far, unit, 143, true) - 17, 133, n.bearing - facing, true);
     this.deckTexture.needsUpdate = true;
   }
 

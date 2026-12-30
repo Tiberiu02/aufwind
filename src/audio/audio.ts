@@ -48,7 +48,7 @@ class Layer {
 interface Songbird { kind: number; bearing: number; far: number; next: number; left: number }
 interface Ringing { at: number; every: number; left: number; pitch: number }
 
-export type SoundEvent = 'touchdown' | 'crash' | 'branches' | 'water' | 'collapse' | 'reopen' | 'goal' | 'medal' | 'summit' | 'trick' | 'missed' | { ring: number };
+export type SoundEvent = 'touchdown' | 'crash' | 'branches' | 'water' | 'collapse' | 'reopen' | 'goal' | 'medal' | 'summit' | 'trick' | 'missed' | 'call' | { ring: number };
 
 /** At the usual volume setting. */
 const LOUD = 1.4;
@@ -214,7 +214,7 @@ export class Sound {
     this.clock = now;
     if (this.stuck > 1.5) { this.stuck = -3; void c.suspend().then(() => c.resume()).catch(() => {}); return; }
     // the ear judges loudness by ratios
-    this.master.to(s ? (this.volume / 0.8) ** 1.8 * LOUD * s.presence : 0, now, s ? 0.3 : 0.15);
+    this.master.to(s ? (this.volume / 0.8) ** 1.8 * LOUD * s.presence : 0, now, s?.presence ? 0.3 / s.presence : 0.15);
     if (!s) return;
     this.t += dt;
     this.air(dt, now, s);
@@ -429,6 +429,7 @@ export class Sound {
     else if (e === 'trick') { this.tone(880, 0.07, 0.07, 0); this.tone(1175, 0.12, 0.07, 0.06); }
     else if (e === 'missed') { this.tone(294, 0.12, 0.08, 0); this.tone(220, 0.2, 0.08, 0.1); }
     else if (e === 'goal') [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.16, 0.11, i * 0.11));
+    else if (e === 'call') this.shout(hard, pan);
     // ---- body and cloth
     else if (e === 'touchdown') { const g = clamp(0.35 + 0.3 * hard, 0.35, 1.7); this.burst(0.2, 420, 130, 1.5 * g); this.burst(0.16, 2600, 900, 0.3 * g, 'bandpass', 0.01, pan, 0.012); if (hard > 2.2) this.burst(0.45, 1500, 500, 0.3 * (g - 0.7), 'bandpass', 0.07, 0, 0.05); }
     else if (e === 'crash') { this.burst(0.42, 520, 110, 2.6); this.burst(0.3, 2400, 600, 1, 'bandpass', 0.02); this.burst(1.1, 1500, 420, 0.4, 'bandpass', 0.22, 0, 0.12); }
@@ -436,6 +437,25 @@ export class Sound {
     else if (e === 'water') { this.burst(0.35, 900, 160, 1.7); this.burst(1.3, 3200, 700, 0.6, 'bandpass', 0.04, 0, 0.05); this.burst(1.6, 900, 300, 0.5, 'bandpass', 0.35, 0, 0.3); }
     else if (e === 'collapse') { this.burst(0.3, 1900, 260, 1.5 * hard, 'lowpass', 0, pan); this.burst(0.22, 3800, 1300, 0.5 * hard, 'bandpass', 0.05, pan); }
     else if (e === 'reopen') { this.burst(0.17, 300, 900, 1.3 * hard, 'lowpass', 0, pan, 0.03); this.burst(0.09, 2600, 1500, 0.3 * hard, 'bandpass', 0.035, pan); }
+  }
+
+  /** A pilot's shout, ju-hui: a voice that leaps up an octave, from a dark vowel to a bright one. */
+  private shout(g: number, pan: number) {
+    const c = this.ctx!, t = c.currentTime, o = c.createOscillator(), out = c.createGain(), side = c.createStereoPanner();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(300, t); o.frequency.linearRampToValueAtTime(345, t + 0.13); o.frequency.exponentialRampToValueAtTime(690, t + 0.19); o.frequency.setValueAtTime(690, t + 0.34); o.frequency.exponentialRampToValueAtTime(560, t + 0.66);
+    side.pan.value = pan * 0.8;
+    out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(0.5 * g, t + 0.04); out.gain.setValueAtTime(0.5 * g, t + 0.13); out.gain.linearRampToValueAtTime(0.85 * g, t + 0.22); out.gain.setValueAtTime(0.85 * g, t + 0.4); out.gain.exponentialRampToValueAtTime(0.001, t + 0.72);
+    // two resonances of the mouth, moving from u to i
+    for (const [a, b, q, k] of [[330, 340, 5, 0.5], [820, 2250, 9, 0.4]]) {
+      const f = c.createBiquadFilter(), v = c.createGain();
+      f.type = 'bandpass'; f.Q.value = q; v.gain.value = k;
+      f.frequency.setValueAtTime(a, t + 0.13); f.frequency.exponentialRampToValueAtTime(b, t + 0.24);
+      o.connect(f).connect(v).connect(out);
+    }
+    out.connect(side).connect(this.shots);
+    o.start(t); o.stop(t + 0.75);
+    o.onended = () => side.disconnect();
   }
 
   private tone(f: number, len: number, g: number, at: number) {

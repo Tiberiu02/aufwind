@@ -175,7 +175,7 @@ export class Clouds {
     this.shadowTex.unpackAlignment = 1;
     shared.uCloudMap.value = this.shadowTex;
     shared.uCloudRect.value.set(centre.x, centre.z, 1 / SHADOW_WIDE, 0);
-    shared.uCloudAlt.value.set(Math.max(0, groundY(centre.x, centre.z)), base);
+    shared.uCloudAlt.value.set(0, 0, Math.max(0, groundY(centre.x, centre.z)), base);
   }
 
   setWeather(w: Weather) {
@@ -266,7 +266,7 @@ export class Clouds {
     const s = shared.uSunDir.value.clone(), N = SHADOW_N, E = SHADOW_WIDE, m = this.shadow, dome = this.dome, rough = (frays ??= fray());
     if (s.y < 0.1) { shared.uCloudRect.value.w = 0; return; }
     let n = 0;
-    const { x: cx, z: cz } = this.centre, ref = shared.uCloudAlt.value.x;
+    const { x: cx, z: cz } = this.centre, alt = shared.uCloudAlt.value, ref = alt.z;
     dome.fill(0);
     const put = (px: number, pz: number, pr: number, top: number) => {
       const x = ((px - cx) / E + 0.5) * N, z = ((pz - cz) / E + 0.5) * N, r = (pr / E) * N;
@@ -286,10 +286,12 @@ export class Clouds {
       if (++n % 10 === 0) yield;
     }
     for (let k = 0; k < m.length; k++) {
-      m[k] = dome[k] > 0 ? 255 * smoothstep(0, 0.3, Math.sqrt(dome[k]) * 1.45 - rough[k]) : 0;
+      const i = k % N, j = (k - i) / N, rim = Math.min(i, j, N - 1 - i, N - 1 - j) / 14;
+      m[k] = dome[k] > 0 ? 255 * smoothstep(0, 0.3, Math.sqrt(dome[k]) * 1.45 - rough[k]) * Math.min(1, rim) : 0;
       if (k % 16384 === 16383) yield;
     }
     this.shadowTex.needsUpdate = true;
+    alt.x = s.x / s.y; alt.y = s.z / s.y;
     shared.uCloudRect.value.set(cx, cz, 1 / E, 0.8 * smoothstep(0.1, 0.3, s.y));
   }
 

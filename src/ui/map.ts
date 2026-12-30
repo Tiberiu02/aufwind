@@ -17,6 +17,8 @@ export interface MapMarks {
   launch?: { x: number; z: number };
   circles?: { x: number; z: number; r: number; color: string; label?: string; fill?: boolean }[];
   others?: { x: number; z: number }[];
+  /** Friends who fly along. */
+  friends?: { x: number; z: number; course: number; name: string; color: string }[];
   line?: { x: number; z: number }[];
   /** Summits, and whether they are in the collection. */
   peaks?: { x: number; z: number; mine: boolean }[];
@@ -119,14 +121,24 @@ export class MapView {
     }
     for (const o of m.others ?? []) this.dot(g, X(o.x), Y(o.z), 3 * scale, '#1b5fa8', '#fff');
 
-    // ---- the glider: a small canopy seen from above
+    for (const f of m.friends ?? []) {
+      const x = X(f.x), y = Y(f.z);
+      if (x < -20 || y < -20 || x > w + 20 || y > hgt + 20) continue;
+      this.wing(g, x, y, f.course, scale * 0.8, f.color);
+      this.text(g, f.name, x, y + 14 * scale, scale * 0.9, 'center');
+    }
+    this.wing(g, X(m.x), Y(m.z), m.course, scale, '#f5c400');
+  }
+
+  /** A glider: a small canopy seen from above. */
+  private wing(g: CanvasRenderingContext2D, x: number, y: number, course: number, scale: number, color: string) {
     g.save();
-    g.translate(X(m.x), Y(m.z));
-    g.rotate(m.course);
+    g.translate(x, y);
+    g.rotate(course);
     g.scale(scale, scale);
     g.beginPath();
     g.moveTo(-11, 4); g.quadraticCurveTo(0, -9, 11, 4); g.quadraticCurveTo(0, -1, -11, 4); g.closePath();
-    g.fillStyle = '#f5c400'; g.strokeStyle = '#000'; g.lineWidth = 1.6; g.fill(); g.stroke();
+    g.fillStyle = color; g.strokeStyle = '#000'; g.lineWidth = 1.6; g.fill(); g.stroke();
     g.beginPath(); g.moveTo(0, -6); g.lineTo(0, -15); g.stroke();
     g.restore();
   }

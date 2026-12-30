@@ -145,6 +145,14 @@ export class Session {
     this.placeOnGround(this.feet.x, this.feet.z);
   }
 
+  /** Another place to start from, while the wing still lies on the ground. */
+  stand(x: number, z: number) {
+    if (this.phase !== 'ready') return;
+    this.launchPos.x = x; this.launchPos.z = z;
+    this.placeOnGround(x, z);
+    this.canopyPitch = this.layAngle();
+  }
+
   /** Start in the air, for practice and for the menu backdrop. */
   startAirborne(x: number, y: number, z: number, heading: number) {
     this.g.reset(x, y, z, heading);

@@ -198,6 +198,7 @@ export class Forest {
     if (!t) return;
     t.data = r;
     t.state = r.pos.length ? 'arrived' : 'empty';
+    if (!r.ok) setTimeout(() => { if (this.tiles.get(t.key) === t) this.tiles.delete(t.key); }, 12000); // no line: once more later
     this.due = true;
   }
   /** A worker has nothing to do: look for the next tile right away. */

@@ -25,7 +25,7 @@ vec3 cirrus(vec3 d, vec3 c) {
   float patches = smoothstep(0.50, 0.86, texture(uDetail, p * vec2(0.42, 0.36) + 0.2).b * 0.75 + texture(uDetail, q * vec2(1.3, 0.9)).b * 0.25);
   if (patches <= 0.0) return c;
   float fibre = texture(uDetail, q * vec2(1.3, 5.5)).b * 0.5 + texture(uDetail, q * vec2(3.1, 14.0) + 0.4).b * 0.3 + texture(uDetail, q * vec2(7.0, 26.0) + 0.7).b * 0.2;
-  vec3 light = mix(uSunLight, vec3(dot(uSunLight, vec3(0.25, 0.65, 0.10))), 0.45); // less air above it than above us
+  vec3 light = mix(uSunLight, vec3(dot(uSunLight, vec3(0.25, 0.65, 0.10))), 0.75); // less air above it than above us
   float a = patches * mix(0.20, 1.0, smoothstep(0.34, 0.72, fibre)) * uCirrus * smoothstep(0.03, 0.40, d.y), toSun = max(dot(d, uSunDir), 0.0);
   return c * (1.0 - 0.15 * a) + (light * (0.30 + 0.10 * toSun * toSun + 0.55 * pow(toSun, 14.0)) + uAmbient * 0.15) * a;
 }
@@ -45,14 +45,12 @@ void main() {
     float far = exp(-length(gFogAt - uCam) * 2.5e-5);
     if (gFogShare > 0.0) c = mix(c, c * ext + ins, d.y < 0.0 && uCam.y > uFog.x ? far : 1.0);
   }
-  // ordered noise hides banding in the smooth gradient
-  float dn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
-  fragColor = vec4(finish(c) + dn / 255.0, 1.0);
+  fragColor = vec4(finish(c) + DITHER, 1.0);
 }
 `;
 
-/** The sky table, and the colours of sun and shade, brightness of the sky and exposure that go with it. */
-interface Light { lut: Float32Array; sunY: number; more: number[] }
+/** The sky table, how bright it is, and the colours of sun and shade, brightness of the sky and exposure that go with it. */
+interface Light { lut: Float32Array; sunY: number; dim: number; more: number[] }
 
 const REF = 0.81; // sun + sky on level ground at clear noon, in table units
 
@@ -91,7 +89,7 @@ export class Sky {
       this.mat.uniformsNeedUpdate = true;
     };
     this.worker = new Worker(new URL('../workers/sky.worker.ts', import.meta.url), { type: 'module' });
-    this.worker.onmessage = (e: MessageEvent<SkyResult>) => { this.busy = false; this.apply(e.data); };
+    this.worker.onmessage = (e: MessageEvent<SkyResult>) => { this.busy = false; if (e.data.req.sunY === this.last?.sunY && e.data.req.haze === this.last.haze) this.apply(e.data); };
   }
 
   set cirrus(v: number) {
@@ -111,6 +109,8 @@ export class Sky {
       this.fade = Math.min(1, this.fade + dt / 1.6);
       if ((this.fadeTimer -= dt) <= 0 || this.fade === 1) { this.fadeTimer = 0.1; this.show(); }
     }
+    // somebody turns the clock: keep up with it
+    if (this.fade < 1 && Math.abs(this.last!.sunY - this.sunDir.y) > 0.012) { this.fade = 1; this.show(); this.rush = true; }
     if (this.busy || this.fade < 1) return;
     const req: SkyRequest = { sunY: this.sunDir.y, altitude: clamp(altitude, 50, 9000), haze: this.haze };
     const l = this.last;
@@ -132,22 +132,24 @@ export class Sky {
   private to: Light | null = null;
   private fade = 1;
   private fadeTimer = 0;
+  private rush = false;
 
   private apply(r: SkyResult) {
     const y = Math.max(0, r.req.sunY), old = this.to;
     // Eyes and cameras adapt to the blue of the shade and to the red of the evening sun; so does this, a little.
-    const lum = (c: number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], al = lum(r.ambient), sl = lum(r.sun);
+    const lum = (c: number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], al = lum(r.ambient), sl = lum(r.sun), e = (sl * y + al) / 0.8;
     const soft = (c: number[], l: number, k: number) => c.map((v) => lerp(v, l, k) / REF);
     this.to = {
-      lut: r.lut, sunY: r.req.sunY, more: [
+      lut: r.lut, sunY: r.req.sunY, dim: al, more: [
         ...soft(r.sun, sl, 0.1), ...soft(r.ambient, al, 0.22).map((v) => v * 1.3), // the country around gives some light back
         // When the sun is low the sky is far brighter than the country; cameras hold it back.
         8 * lerp(0.56, 1, smoothstep(0, 0.3, y)),
-        // Like an eye or a camera: open up as the light goes, but let evenings stay darker than noon.
-        Math.pow(clamp((sl * y + al) / 0.8, 0.002, 1.2), -0.57) * lerp(1.1, 1.06, smoothstep(0, 0.5, y)),
+        // Like an eye or a camera: open up as the light goes, but let evenings stay darker than noon; after sunset ever more, up to the blue hour.
+        clamp(e, 0.01, 1.2) ** -0.57 * clamp(e / 0.01, 0.004, 1) ** -0.8 * lerp(1.1, 1.06, smoothstep(0, 0.5, y)),
       ],
     };
-    this.from = old && this.fade === 1 && Math.abs(old.sunY - r.req.sunY) < 0.03 ? old : this.to;
+    this.from = old && !this.rush && Math.abs(old.sunY - r.req.sunY) < 0.03 ? old : this.to;
+    this.rush = false;
     this.fade = this.from === this.to ? 1 : 0;
     if (this.fade === 1) this.show();
     this.ready = true;
@@ -155,11 +157,12 @@ export class Sky {
 
   private show() {
     const a = this.from!, b = this.to!, k = this.fade, at = (i: number) => lerp(a.more[i], b.more[i], k);
-    for (let i = 0; i < b.lut.length; i++) this.half[i] = THREE.DataUtils.toHalfFloat(Math.min(60000, a.lut[i] + (b.lut[i] - a.lut[i]) * k));
+    const gain = 0.1 / lerp(a.dim, b.dim, k); // the last light of a day would be too little for numbers of 16 bits
+    for (let i = 0; i < b.lut.length; i++) this.half[i] = THREE.DataUtils.toHalfFloat(Math.min(60000, (a.lut[i] + (b.lut[i] - a.lut[i]) * k) * gain));
     this.tex.needsUpdate = true;
     shared.uSunLight.value.set(at(0), at(1), at(2));
     this.clearAir.set(at(3), at(4), at(5));
-    shared.uSkyScale.value = at(6);
+    shared.uSkyScale.value = at(6) / gain;
     this.base = at(7);
     this.overcast();
     this.expose();
