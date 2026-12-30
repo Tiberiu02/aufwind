@@ -872,7 +872,7 @@ export class App {
       if (this.profileTimer <= 0 && world.terrain.rootsReady && (world.terrain.resolutionAt(world.launch.x, world.launch.z) < 30 || performance.now() - this.curtain.since > 8000)) { this.menu.drawProfile(world); this.profileTimer = 1.5; }
     } else if (mode === 'loading' && s) {
       s.settle();
-      this.view?.pilot.refine(); // while nobody waits for a picture
+      if (this.frames % 4 === 0) this.view?.pilot.refine(); // while nobody waits for a picture
       if (world.ready) { this.ready(); s.update(dt, this.idle); this.hud.update(dt, s, world); }
       const res = world.terrain.resolutionAt(world.launch.x, world.launch.z), wait = performance.now() - this.loadingSince, done = this.look(), late = (performance.now() - this.curtain.since) / 1000 - this.readyAt; // seconds since the base has been there
       this.curtain.announce(world.site.name, world.ready ? 'Laying out the wing' : this.trouble ?? 'Loading the terrain', world.ready ? 0.25 + 0.75 * (1 - world.missing / this.most) : 0.2 * (1 - Math.exp(-wait / 4000)));
@@ -908,7 +908,8 @@ export class App {
       const v = this.view, g = s.g;
       const still = mode === 'paused' || mode === 'photo';
       if (mode === 'replay' && this.replay) { this.replay.update(dt); this.retell(s, this.replay.t); this.smoke?.replay(this.replay.t, this.rec, s, world.weather); }
-      if (!still) v.update(this.time, dt, s, this.overGround);
+      const tape = mode === 'replay' ? this.replay : null;
+      if (!still) v.update(tape ? tape.t : this.time, dt * (tape ? tape.pace : steps), s, this.overGround); // in slow motion cloth and legs are slow too
       const film = mode === 'replay' && this.replay?.view === 'film' ? this.replay : null;
       if (this.photo) this.photo.apply(dt); else if (film) film.film.update(dt, film.t, film.pace, s, stage.camera); else this.rig.update(still ? 0 : dt, s, v, mode === 'flying' ? steps : mode === 'replay' && this.replay ? this.replay.pace : 1);
       if (!this.photo) this.shiftView(dt);
