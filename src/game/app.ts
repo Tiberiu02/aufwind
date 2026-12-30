@@ -114,7 +114,7 @@ export class App {
     this.counter.hidden = !s.counter;
     this.stage.pace.saver = s.rate === 'save';
     this.input = new Input(canvas);
-    this.rig = new CameraRig(this.stage.camera, (x, z) => this.world.heightAt(x, z), (x, y, z) => this.world.obstacle(x, y, z, 0.6) === 'house');
+    this.rig = new CameraRig(this.stage.camera, (x, z) => this.world.heightAt(x, z), (x, y, z) => { const o = this.world.obstacle(x, y, z, 0.6); return o === 'house' || o === 'tree'; });
     this.hud = new Hud(ui, this.input, this.rig, this.units, this.store, { ears: () => this.act('ears'), pause: () => this.pause(), camera: () => this.act('camera'), mute: () => this.act('mute'), marks: () => this.marks() });
     this.menu = new Menu(ui, this.store, this.units, {
       select: (site) => { this.recall(); this.seeking = this.eager = null; this.failure = false; this.open(site); },
@@ -726,9 +726,9 @@ export class App {
     const ms = now - this.last;
     if (this.mode === 'paused' && ms < 180) return; // nothing moves
     this.last = now;
-    const dt = Math.min(0.1, Math.max(0.001, ms / 1000));
+    const dt = this.mode === 'paused' ? 1 / 60 : Math.min(0.1, this.stage.pace.step(ms) / 1000);
     this.frames++;
-    if (this.mode !== 'photo') this.time += dt;
+    if (this.mode !== 'photo' && this.mode !== 'paused') this.time += dt;
     const t0 = performance.now();
     this.stage.begin();
     this.tick(dt);
@@ -773,8 +773,9 @@ export class App {
 
   tick(dt: number) {
     const { world, stage, mode } = this;
-    let s = this.session;
+    let s = this.session, steps = 1;
     const inp = this.input.update(dt, s?.phase === 'fly' ? s.g : undefined);
+    if (this.input.looking) this.rig.keep();
 
     if (!world.ready && (mode === 'menu' || mode === 'loading')) {
       this.waiting += dt;
@@ -787,7 +788,7 @@ export class App {
       if (s && this.auto && this.curtain.up && this.menuTime > 1.5) { /* wait */ }
       else if (s && this.auto) {
         s.update(dt, this.auto.update(dt));
-        if (s.over || s.phase !== 'fly' || s.agl < 25) this.demo();
+        if (s.over || s.phase !== 'fly' || s.agl < 25) { this.cover(); this.demo(); } // the next flight fades in over the last picture of this one
         this.menuTime += dt;
         this.rig.yaw = wrapPi(this.menuYaw - this.menuTime * 0.035);
         this.rig.pitch = 0.05 + 0.04 * Math.sin(this.menuTime * 0.11);
@@ -802,7 +803,7 @@ export class App {
       if (world.ready && (!this.rings || this.rings.ready || this.rings.failed) && ((done && res < 0.9 && this.laid > 40) || (wait > 7000 && res < 1.5) || (wait > 10000 && res < 4) || wait > 15000)) { this.begin(); }
     } else if (mode === 'flying' && s) {
       s.settle();
-      const steps = s.phase === 'fly' && s.agl > 60 ? this.warp : 1;
+      steps = s.phase === 'fly' && s.agl > 60 ? this.warp : 1;
       for (let i = 0; i < steps; i++) { s.update(dt, inp); this.rec.update(dt, s, this.store.settings.smoke); this.writer?.update(s.flightTime, s); }
       this.smoke?.trail(this.rec.time, s, world.weather, this.store.settings.smoke);
       this.ghost?.update(s.flightTime, s.g.pos[0], s.g.pos[2]);
@@ -834,11 +835,12 @@ export class App {
       if (mode === 'replay' && this.replay) { this.replay.update(dt); this.smoke?.replay(this.replay.t, this.rec, s, world.weather); }
       if (!still) v.update(this.time, dt, pose, s.runSpeed, s.rough, s.canopyPitch, s.inflation, s.footY, undefined, s.canopyPitch > 0.7 ? s.layRoll : 0, this.overGround);
       const film = mode === 'replay' && this.replay?.view === 'film' ? this.replay : null;
-      if (this.photo) this.photo.apply(dt); else if (film) film.film.update(dt, film.t, film.speed, s, stage.camera); else this.rig.update(still ? 0 : dt, s, v);
+      if (this.photo) this.photo.apply(dt); else if (film) film.film.update(dt, film.t, film.pace, s, stage.camera); else this.rig.update(still ? 0 : dt, s, v, mode === 'flying' ? steps : mode === 'replay' && this.replay ? this.replay.pace : 1);
       if (!this.photo) this.shiftView(dt);
       stage.camera.updateMatrixWorld();
       const here = { x: g.pos[0], y: g.pos[1], z: g.pos[2] };
       world.showLift = (this.store.settings.lift || !!this.climb?.show) && mode !== 'menu';
+      world.terrain.coming = film?.film.coming ?? null;
       world.update(still ? 0 : dt, here, here);
       v.renderShadow(stage.renderer, stage.camera, Math.max(world.heightAt(g.pos[0], g.pos[2]), world.cond.fog && g.pos[1] > world.cond.fog ? world.cond.fog : -1e9));
       const inside = world.clouds?.inside ?? 0;

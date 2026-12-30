@@ -86,9 +86,30 @@ export class Pace {
     if (this.slower >= 3) { this.refresh = c; this.slower = 0; }
   }
 
+  private even = 0;
+  private broke = false;
+  /**
+   * How far everything moves on for this picture, ms. The clocks of browsers are coarse or tremble and now and
+   * then a picture comes late, but the eye sees every uneven step: so small differences are spread over the next
+   * tenth of a second, and after a break the motion goes on as if nothing had been.
+   * @param ms time since the last picture
+   */
+  step(ms: number) {
+    this.even ||= this.target;
+    if (ms > 250) {
+      if (this.broke) this.even = 100; // no break but a very slow machine
+      this.broke = true;
+      return this.even;
+    }
+    this.broke = false;
+    this.even += (clamp(ms, 0, this.even * 3) - this.even) * (1 - Math.exp(-this.even / 110));
+    return this.even;
+  }
+
   /** Forget what was learned about this machine's limits, after the quality or the window changed. */
   reset(scale = this.scale) {
     this.scale = scale;
+    this.even = 0;
     this.ceiling = 9; this.wait = 8000; this.retry = 0; this.before = 0; this.futile = 0; this.rest = 0; this.pause = 40000; this.calm = 0;
     this.time = this.count = this.late = this.cpuSum = 0;
   }
