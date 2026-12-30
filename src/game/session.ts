@@ -378,7 +378,8 @@ export class Session {
       const fwd = rx * dx + rz * dz;
       const gamma = Math.atan2(-ry, Math.max(0.5, fwd)); // descent angle through the air
       this.pitchNow = damp(this.pitchNow, clamp(0.1 - gamma, -0.55, 0.3) * smoothstep(0, 2, fwd), 5, dt);
-      this.bankNow = damp(this.bankNow, 0, 5, dt);
+      // The wing overhead leans the way it is steered, and leaves the ground like that.
+      this.bankNow = damp(this.bankNow, ((g.brakeR - g.brakeL) * 0.22 + g.shift * 0.08) * smoothstep(2, 6, fwd) * clamp01(1 - this.canopyPitch * 2), 4, dt);
       g.setAttitude(this.heading, this.pitchNow, this.bankNow);
       g.power = this.inflation * clamp01(1.15 - Math.abs(this.canopyPitch) / 0.9);
       g.infl.fill(1); g.att.fill(1);

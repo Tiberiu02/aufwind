@@ -53,6 +53,23 @@ describe('launching', () => {
   });
 });
 
+describe('steering on the run', () => {
+  it('leans the wing and carries the turn into the air without a jump', () => {
+    const s = new Session(WINGS[1], air(2), slope(24), geo, { lat: 46.7, lon: 7.8, heading: 0 }, { lat: 46.72, lon: 7.8 });
+    s.assist = true;
+    let lean = 0, jump = 0, was = 0;
+    for (let i = 0; i < 60 * 8 && s.flightTime < 1.5; i++) {
+      s.update(1 / 60, { ...hands, launch: s.phase !== 'fly', brakeR: 0.35, shift: 0.5 });
+      jump = Math.max(jump, Math.abs(s.g.bank - was)); was = s.g.bank;
+      if (s.phase === 'run') lean = s.g.bank;
+    }
+    expect(s.phase).toBe('fly');
+    expect(lean).toBeGreaterThan(0.03);
+    expect(jump).toBeLessThan(0.02);
+    expect(s.g.heading).toBeGreaterThan(0.15);
+  });
+});
+
 describe('a hop that comes down at the launch again', () => {
   // A short bump throws the pilot into the air, then the ground goes on level.
   const bump = ground((d) => (d < 14 ? 100 : 100 - Math.min(3, (d - 14) * 0.5)));
