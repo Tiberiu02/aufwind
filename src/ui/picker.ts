@@ -22,7 +22,7 @@ interface Place { name: string; latitude: number; longitude: number; country?: s
 
 export class Picker {
   readonly root: HTMLElement;
-  private readonly cv = h('canvas', { class: 'world', tabindex: '0', 'aria-label': 'Map of the world. Click a mountainside to launch from it.' });
+  private readonly cv = h('canvas', { class: 'world', tabindex: '0', 'aria-label': 'Map of the world. Choose a mountainside to launch from it. The arrow keys move the map, plus and minus zoom, Enter chooses the middle.' });
   private readonly info = h('div', { class: 'info', 'aria-live': 'polite' });
   private readonly found = h('ul', { class: 'found' });
   private readonly field: HTMLInputElement;
@@ -36,6 +36,8 @@ export class Picker {
   private result: Scout | null = null;
   private asked = 0;
   private dirty = true;
+  /** The map is moved with the keys, and Enter chooses its middle: mark it. */
+  private cross = false;
   private raf = 0;
   private readonly release: () => void;
   private readonly fingers = new Map<number, { x: number; y: number }>();
@@ -64,9 +66,15 @@ export class Picker {
   private readonly touch = () => { this.dirty = true; };
   private readonly key = (e: KeyboardEvent) => {
     if (e.key === 'Escape') { e.stopPropagation(); if (this.found.childElementCount) this.found.replaceChildren(); else this.close(); return; }
+    const hits = [...this.found.querySelectorAll('button')], at = hits.indexOf(document.activeElement as HTMLButtonElement);
+    if (hits.length && (at >= 0 || e.target === this.field) && /^Arrow(Up|Down)$/.test(e.key)) { // through what the search has found
+      (hits[at + (e.key === 'ArrowDown' ? 1 : -1)] ?? this.field).focus();
+      e.preventDefault(); e.stopPropagation();
+      return;
+    }
     if (e.target instanceof HTMLInputElement) { e.stopPropagation(); return; }
     const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-    if (d) { this.x += d[0] * 90 * this.m; this.y += d[1] * 90 * this.m; this.dirty = true; }
+    if (d) { this.x += d[0] * 90 * this.m; this.y += d[1] * 90 * this.m; this.cross = this.dirty = true; }
     else if (e.key === '+') this.zoom(0.5, innerWidth / 2, innerHeight / 2);
     else if (e.key === '-') this.zoom(2, innerWidth / 2, innerHeight / 2);
     else if (e.key === 'Enter' && e.target === this.cv) void this.pick({ lat: latOf(this.y), lon: lonOf(this.x) });
@@ -96,7 +104,7 @@ export class Picker {
 
   private wire() {
     const c = this.cv, f = this.fingers;
-    c.addEventListener('pointerdown', (e) => { c.setPointerCapture(e.pointerId); this.found.replaceChildren(); if (!f.size) this.moved = 0; f.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
+    c.addEventListener('pointerdown', (e) => { c.setPointerCapture(e.pointerId); this.found.replaceChildren(); this.cross = false; if (!f.size) this.moved = 0; f.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
     c.addEventListener('pointermove', (e) => {
       const p = f.get(e.pointerId);
       if (!p) return;
@@ -150,6 +158,7 @@ export class Picker {
       h('p', {}, `Launch at ${u.altText(L.altitude)}, facing ${compass(L.heading)}, ${Math.round(L.slope)}° steep${L.moved > 60 ? `, ${u.dist(L.moved)} from there` : ''}. Landing ${u.dist(T.distance)} away and ${u.altText(L.altitude - T.altitude)} lower.`),
       s.imagery === 'sentinel' ? h('p', { class: 'note' }, 'Only satellite pictures exist here: the ground looks coarse from close by.') : '',
       h('button', { class: 'go', onclick: () => { this.close(); this.choose(s); } }, 'Fly here'));
+    if (document.activeElement === this.cv) this.info.querySelector<HTMLElement>('.go')!.focus({ preventScroll: true });
     // show both ends
     const lx = mercX(L.lon), ly = mercY(L.lat), tx = mercX(T.lon), ty = mercY(T.lat), room = Math.min(innerWidth - 60, 620), need = Math.max(Math.abs(lx - tx) / room, Math.abs(ly - ty) / Math.max(220, innerHeight - 380));
     if (need > this.m || Math.abs(tx - this.x) > innerWidth * 0.42 * this.m || Math.abs(ty - this.y) > innerHeight * 0.34 * this.m) { this.m = Math.max(this.m, need * 1.15); this.x = (lx + tx) / 2; this.y = (ly + ty) / 2 + (innerHeight < 700 ? 90 * this.m : 0); }
@@ -257,6 +266,7 @@ export class Picker {
       g.restore();
       dot(a[0], a[1], 8, '#f5c400', '#000');
     } else if (this.point) dot(X(this.point.lon), Y(this.point.lat), 7, '#fff', '#000');
+    if (this.cross) for (const [w, col] of [[5, '#fff'], [2, '#000']] as const) { g.beginPath(); g.moveTo(W / 2 - 14, H / 2); g.lineTo(W / 2 + 14, H / 2); g.moveTo(W / 2, H / 2 - 14); g.lineTo(W / 2, H / 2 + 14); g.lineWidth = w; g.strokeStyle = col; g.stroke(); }
   }
 
   /** Names over the satellite picture. */

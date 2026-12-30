@@ -7,7 +7,7 @@ import { blobOf, download } from '../core/net';
 import { fill } from '../world/sources';
 import { EXT, LEVEL, paintMap, shapes, type Shapes } from './mapPaint';
 import { vegetation } from './lidar';
-import { unveil } from './veil';
+import { down, unveil } from './veil';
 import type { FromWorker, GridRequest, InitMsg, NodeRequest, ToWorker } from './protocol';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -105,7 +105,8 @@ async function window(z: number, x0: number, y0: number, w: number, h: number, c
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
     const spare = !!A && (tx * DEM < A[0] || ty * DEM < A[1] || tx * DEM > A[2] || ty * DEM > A[3]) && !demCache.has(`${z}/${tx}/${ty}`);
     spared ||= spare;
-    jobs.push(spare ? Promise.resolve(null) : dem(z, tx, ty).catch(() => null));
+    // no line: better no piece at all, and another try later, than one at the height of the sea
+    jobs.push(spare ? Promise.resolve(null) : dem(z, tx, ty));
   }
   const tiles = await Promise.all(jobs);
   const nx = tx1 - tx0 + 1;
@@ -324,7 +325,7 @@ async function drawTile(g: OffscreenCanvasRenderingContext2D, z: number, x: numb
     if (zz < 1) return false;
     if (zz > cfg.imageryMax) continue;
     // no answer for a long time: a coarser picture is better than none
-    const blob = await download(fill(cfg.imageryUrl, zz, x >> up, y >> up), blobOf, signal, 3).catch((e) => { if (signal.aborted) throw e; return null; });
+    const blob = await download(fill(cfg.imageryUrl, zz, x >> up, y >> up), blobOf, signal, 3).catch((e) => { if (signal.aborted || !navigator.onLine) throw e; return null; });
     if (!blob || blob.size < 100) continue;
     const f = 2 ** up, edge = cfg.paint && up > 0, near = new Map<string, Blob>();
     if (edge) {
@@ -341,7 +342,7 @@ async function drawTile(g: OffscreenCanvasRenderingContext2D, z: number, x: numb
     used.push(bmp);
     if (up < 5 && blob.size < 2600 && white(bmp)) continue; // beyond the border of the country; coarser pictures often go on there
     const W = bmp.width, s = W / f, sx = (x % f) * s, sy = (y % f) * s;
-    if (!near.size) g.drawImage(bmp, sx, sy, s, s, dx, dy, ds, ds);
+    if (!near.size) g.drawImage(cfg.space && zz <= cfg.space.upTo ? down(bmp, cfg.space) : bmp, sx, sy, s, s, dx, dy, ds, ds);
     else {
       const M = 2, t = new OffscreenCanvas(s + 2 * M, s + 2 * M), q = t.getContext('2d')!;
       q.drawImage(bmp, sx, sy, s, s, 0, 0, t.width, t.height); // should a neighbour be missing
@@ -483,9 +484,10 @@ function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, c
     }
   }
   else for (let o = 0; o < N2; o++) {
-    // far away only the colour tells forest from pasture
+    // far away the map, and beyond it only the colour, tells forest from pasture
     const r = px[o * 4], g = px[o * 4 + 1], b = px[o * 4 + 2];
-    if (lum[o] < 76 && g > r * 0.96 && g > b * 0.98) geo[o * 4 + 3] = Math.min(45, (76 - lum[o]) * 2.6);
+    if (cov && cov.b[o * 4 + 1] > 127 && lum[o] < 116 && g > r * 0.92) geo[o * 4 + 3] = 45;
+    else if (lum[o] < 76 && g > r * 0.96 && g > b * 0.98) geo[o * 4 + 3] = Math.min(45, (76 - lum[o]) * 2.6);
   }
   if (fine) {
     if (cov) for (let o = 0; o < N2; o++) if (cov.b[o * 4] > 60) obj[o] = 1;

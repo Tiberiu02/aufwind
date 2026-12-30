@@ -34,6 +34,7 @@ Launches and landing fields are where they are in reality, mostly as mapped in O
 - **Cross-country.** The world has no edge. Climb under a cloud, glide to the next one, and see your flight scored as pilots do it: distance over up to three turning points, more for a triangle.
 - **Flight of the day.** Everyone gets the same site, weather, glider and task; fly it every day to keep your streak.
 - **Ghosts and friends.** On rings and races your best flight flies along. The report turns a finished course into a link: whoever opens it flies against your ghost, in the same weather and with the same wing. The whole flight is in the link; there is no server.
+- **Flying together.** Send a link and up to eight friends take off beside you, in the same place, weather and thermals. The browsers connect with each other directly, so there is still no server; [docs/together.md](docs/together.md) says how, and which public services help with the first contact.
 - **Seasons and weather.** Snow down to the snow line of the date, golden larches in October, bare trees in winter, a sea of fog with a glory around your shadow, or the weather at the site right now.
 - **Replay and photos.** Watch a flight again with film cameras, or stop time, move the camera, the sun and the lens, and save a 4K picture.
 
@@ -50,6 +51,7 @@ Launches and landing fields are where they are in reality, mostly as mapped in O
 | Weight shift only | | slide a thumb sideways, or tilt the phone (in the settings) |
 | Camera, map | `C`, `M` | buttons |
 | Photo mode, smoke | `F`, `X` | in the pause menu |
+| Call your friends | `J` | hand button |
 | Time ×4 | `T` | in the pause menu |
 | Look around, zoom | drag, wheel | drag or pinch in the middle |
 

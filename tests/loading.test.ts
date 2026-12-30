@@ -137,4 +137,14 @@ describe('flying over the terrain', { timeout: 60000 }, () => {
     expect(changes).toBeGreaterThan(20);
     expect(worst).toBeLessThan(0.1); // pixels from one picture to the next; ten times as much when finer pieces replace coarser ones at once
   });
+
+  it('comes back after the graphics card has forgotten everything', async () => {
+    const f = await load(true, true), before = shown(f.t).length, h = f.t.heightAt(300, -200);
+    f.t.renew();
+    expect(f.t.gpuNodes).toBe(0);
+    expect(f.t.heightAt(300, -200)).toBe(h); // nobody falls through the ground meanwhile
+    expect(f.settle(true) && f.settle(false)).toBe(true);
+    expect(shown(f.t).length).toBe(before);
+    expect(apart(shown(f.t))).toBe(true);
+  });
 });

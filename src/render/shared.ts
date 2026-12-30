@@ -45,6 +45,9 @@ export const shared = {
   uGliderMap: { value: tex1(0, 0, 0) as THREE.Texture },
   uGliderMat: { value: new THREE.Matrix4().makeScale(0, 0, 0) },
   uGliderShade: { value: 0 },
+  /** The wing lying on the ground: middle of its arc (x, z) and the direction its middle lies in; then radius, half angle, chord and how far it is down. */
+  uLain: { value: new THREE.Vector4(0, 0, 0, 1) },
+  uLainGeo: { value: new THREE.Vector4() },
   uGliderLod: { value: 0 },
   /** Sun shadow maps: axes of the sun's view, then per map the camera relative to its middle and 1 / half width. */
   uSunRight: { value: new THREE.Vector3(1, 0, 0) },

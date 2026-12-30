@@ -93,6 +93,8 @@ export class Crowd {
   private time = 0;
   private joy = 0;
   private readonly e = new THREE.Euler();
+  /** Where friends of the player lay out their wings: nobody else stands there. */
+  taken: { x: number; z: number }[] = [];
 
   constructor(private readonly world: World) {}
 
@@ -215,7 +217,7 @@ export class Crowd {
     });
     const n = this.meshes.map(() => 0), before = this.meshes.reduce((a, o) => a + o.count, 0), m = new THREE.Matrix4(), q = new THREE.Quaternion(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), size = new THREE.Vector3();
     for (const s of this.spots) {
-      if (Math.hypot(s.x - cam.x, s.z - cam.z) > 700) continue;
+      if (Math.hypot(s.x - cam.x, s.z - cam.z) > 700 || this.taken.some((p) => Math.hypot(p.x - s.x, p.z - s.z) < 11)) continue;
       turn.setFromAxisAngle(up, -s.heading);
       q.copy(turn);
       size.setScalar(1);
