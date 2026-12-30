@@ -107,4 +107,22 @@ describe('behaviour in flight', () => {
     expect(g.vel[1]).toBeGreaterThan(-1.8);
     expect(Math.abs(g.bank * DEG)).toBeLessThan(8);
   });
+
+  it('has hands that start and stop softly but reach the seat in half a second', () => {
+    const g = new Glider(wingById('kite'));
+    g.reset(0, 1000, 0, 0);
+    settle(g, input, 6);
+    let v = 0, before = 0, jerk = 0, t = 0, load = g.gLoad, kick = 0;
+    for (let i = 0; i < 240; i++) {
+      g.updateControls({ ...input, brakeL: 0.6, brakeR: 0.6 }, 1 / 240);
+      g.step(1 / 240, RHO);
+      const now = (g.brakeR - before) * 240;
+      jerk = Math.max(jerk, Math.abs(now - v)); v = now; before = g.brakeR;
+      kick = Math.max(kick, Math.abs(g.gLoad - load) * 240); load = g.gLoad;
+      if (!t && g.brakeR > 0.57) t = i / 240;
+    }
+    expect(jerk).toBeLessThan(0.4); // the hand's speed never jumps
+    expect(kick).toBeLessThan(2.5); // and nor does the load, g per second
+    expect(t).toBeLessThan(0.5);
+  });
 });

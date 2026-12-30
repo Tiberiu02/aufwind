@@ -97,6 +97,8 @@ export class Glider {
   /** Actual control positions, lagging behind the hands. */
   brakeL = 0;
   brakeR = 0;
+  /** Speed of both arms and of the legs on the bar. */
+  private readonly limbs = [0, 0, 0];
   shift = 0;
   bar = 0;
   ears = 0;
@@ -408,12 +410,18 @@ export class Glider {
   updateControls(input: GliderInput, dt: number) {
     // Brakes pull harder the faster the wing flies; in a spiral no arm holds them deep.
     const q = 0.5 * RHO_REF * this.airspeed * this.airspeed, lim = Math.min(this.forgiving ? 0.86 : 1, 1.15 * Math.pow(100 / Math.max(20, q), 0.8));
-    this.brakeL = approach(this.brakeL, clamp01(input.brakeL) * lim, 3.4 * dt);
-    this.brakeR = approach(this.brakeR, clamp01(input.brakeR) * lim, 3.4 * dt);
+    this.brakeL = this.reach(0, this.brakeL, clamp01(input.brakeL) * lim, 3.8, dt);
+    this.brakeR = this.reach(1, this.brakeR, clamp01(input.brakeR) * lim, 3.8, dt);
     this.shift = damp(this.shift, clamp(input.shift, -1, 1), 3.2, dt);
-    this.bar = approach(this.bar, clamp01(input.bar), 0.9 * dt);
+    this.bar = this.reach(2, this.bar, clamp01(input.bar), 1.1, dt);
     const ears = input.ears ?? 0;
     this.ears = approach(this.ears, ears, (ears > this.ears ? 1.6 : 0.8) * dt);
+  }
+
+  /** Arms and legs speed up, move, and slow down before they get there. */
+  private reach(k: number, from: number, to: number, top: number, dt: number) {
+    const want = clamp((to - from) * top * 4.2, -top, top), v = (this.limbs[k] = approach(this.limbs[k], want, top * 12 * dt));
+    return clamp01(from + v * dt);
   }
 
   /** Advance the free-flying glider by dt seconds (use small steps, ~1/240 s). */
@@ -509,6 +517,7 @@ export class Glider {
     this.infl.fill(1);
     this.att.fill(1);
     this.ears = this.brakeL = this.brakeR = this.shift = this.bar = this.surge[0] = this.surge[1] = 0;
+    this.limbs.fill(0);
     this.windS.fill(0);
     this.windP.fill(0);
   }
