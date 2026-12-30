@@ -6,6 +6,7 @@ import type { CameraMode, CameraRig as Rig } from '../src/game/camera';
 import { Session, type Ground, type PilotInput } from '../src/game/session';
 import { HANG } from '../src/render/canopy';
 import type { GliderView } from '../src/render/gliderView';
+import { gait } from '../src/render/pilot';
 import type { Weather } from '../src/sim/weather';
 import { WINGS } from '../src/sim/wings';
 import { GeoFrame } from '../src/world/geo';
@@ -24,7 +25,7 @@ function film(mode: CameraMode, steps: () => number, solid?: (x: number, y: numb
   const s = new Session(WINGS[1], air, ground, geo, { ...at, heading: 0 }, at), g = s.g, q = new THREE.Quaternion(), cam = new THREE.PerspectiveCamera(58, 1.6, 0.5, 1e5), rig = new CameraRig(cam, height, solid);
   s.assist = true;
   rig.set(mode);
-  const view = { quaternion: q, setFirstPerson() {}, pilot: { look() {} }, hang: (o: THREE.Vector3) => o.set(0, g.pilotY + HANG, 0).applyQuaternion(q).add(new THREE.Vector3(g.pos[0], g.pos[1], g.pos[2])) } as unknown as GliderView;
+  const view = { quaternion: q, setFirstPerson() {}, pilot: { look() {}, stride: -1 }, hang: (o: THREE.Vector3) => o.set(0, g.pilotY + HANG, 0).applyQuaternion(q).add(new THREE.Vector3(g.pos[0], g.pos[1], g.pos[2])) } as unknown as GliderView;
   const out: { t: number; dt: number; phase: string; p: THREE.Vector3; q: THREE.Quaternion; g: THREE.Vector3; fov: number }[] = [];
   for (let t = 0, over = 0; over < 9 && t < 120;) {
     const dt = steps(), f = s.flightTime, turn = f > 8 && f < 13 ? 1 : f > 14 && f < 19 ? -1 : 0, flare = s.phase === 'runout' || (f > 6 && s.agl < 2.5) ? 1 : 0;
@@ -33,6 +34,7 @@ function film(mode: CameraMode, steps: () => number, solid?: (x: number, y: numb
     s.update(dt, hands);
     if (s.over) over += dt;
     q.set(g.q[0], g.q[1], g.q[2], g.q[3]);
+    view.pilot.stride = s.phase !== 'fly' && s.runSpeed > 0.3 ? (Math.max(0, view.pilot.stride) + gait(s.runSpeed).rate * dt) % 1 : -1;
     each(t, rig, s);
     rig.update(dt, s, view);
     out.push({ t, dt, phase: s.phase, p: cam.position.clone(), q: cam.quaternion.clone(), g: new THREE.Vector3(g.pos[0], g.pos[1], g.pos[2]), fov: cam.fov });

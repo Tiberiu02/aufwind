@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { DEG, TAU, clamp, clamp01, damp, lerp, noise3, smoothstep, wrapPi } from '../core/math';
 import { Spring, SpringTurn } from '../core/spring';
 import type { GliderView } from '../render/gliderView';
+import { gait } from '../render/pilot';
 import type { Session } from './session';
 
 export type CameraMode = 'chase' | 'pilot' | 'orbit' | 'spectator';
@@ -156,8 +157,8 @@ export class CameraRig {
   private readonly head = new SpringTurn(6.5, 0.4);
   private readonly neck = [new Spring(14, 1), new Spring(14, 1), new Spring(14, 1)];
   private shake = 0;
-  private bob = 0;
-  private stride = 0;
+  private foot = 0;
+  private sway = 0;
   // spectator
   private readonly spot = new THREE.Vector3();
   private spotAge = 0;
@@ -224,7 +225,7 @@ export class CameraRig {
     }
     side.rate = nod.rate = this.idle < 2.2 || mode === 'orbit' ? 20 : 7;
     const fresh = this.subject.update(flow, s, this.fresh);
-    if (this.fresh) { side.set(this.yaw); nod.set(this.pitch); near.set(Math.log(this.zoom)); tilt.set(mode === 'chase' && flying ? g.bank : 0); this.head.cut(); this.shake = this.stride = 0; this.north = this.subject.heading; }
+    if (this.fresh) { side.set(this.yaw); nod.set(this.pitch); near.set(Math.log(this.zoom)); tilt.set(mode === 'chase' && flying ? g.bank : 0); this.head.cut(); this.shake = this.sway = 0; this.north = this.subject.heading; }
     else { side.turn(this.yaw, dt); nod.to(this.pitch, dt); near.to(Math.log(this.zoom), dt); tilt.to(mode === 'chase' && flying ? g.bank : 0, flow); }
     this.fresh = false;
     const { heading, air, tall, at } = this.subject, zoom = Math.exp(near.at), size = g.flatSpan / 11.8;
@@ -277,14 +278,14 @@ export class CameraRig {
     // The head stays more level than the body.
     q.setFromEuler(e.set(clamp(g.pitch * 0.25, -0.3, 0.3), -g.heading, -g.bank * 0.2));
     cam.quaternion.copy(this.head.to(this.q.slerp(view.quaternion, 0.45), flow));
-    // steps while running, one for each foot
-    const run = flying ? 0 : s.runSpeed;
-    this.bob = (this.bob + run * flow * 1.65) % TAU;
-    this.stride = damp(this.stride, this.calm ? 0 : Math.min(1, run / 3), 5, flow);
-    cam.position.y += 0.035 * this.stride * Math.cos(2 * this.bob);
+    // running shows: the head is lowest while a foot carries the body
+    const run = flying ? 0 : s.runSpeed, step = view.pilot.stride;
+    if (step >= 0) this.foot = (step - gait(run).down / 2) * TAU;
+    this.sway = damp(this.sway, this.calm || step < 0 ? 0 : Math.min(1, run / 3), 5, flow);
+    cam.position.y -= 0.035 * this.sway * Math.cos(2 * this.foot);
     this.shake = damp(this.shake, flying && !this.calm ? Math.min(1.5, s.rough) : 0, 2, flow);
     const t = s.time * 2.6, k = this.shake * 0.012;
-    cam.quaternion.multiply(q.setFromEuler(e.set(nod.at - 0.16 + k * noise3(t, 0.5, 7), side.at + into + k * 0.7 * noise3(t, 3.5, 2), 0.006 * this.stride * Math.sin(this.bob))));
+    cam.quaternion.multiply(q.setFromEuler(e.set(nod.at - 0.16 + k * noise3(t, 0.5, 7), side.at + into + k * 0.7 * noise3(t, 3.5, 2), 0.006 * this.sway * Math.sin(this.foot))));
     view.pilot.look(wrapPi(side.at), nod.at);
   }
 
