@@ -136,7 +136,7 @@ export class App {
     this.stage.pace.saver = s.rate === 'save';
     this.input = new Input(canvas);
     this.rig = new CameraRig(this.stage.camera, (x, z) => this.world.heightAt(x, z), (x, y, z) => { const o = this.world.obstacle(x, y, z, 0.6); return o === 'house' || o === 'tree'; });
-    this.hud = new Hud(ui, this.input, this.rig, this.units, this.store, { ears: () => this.act('ears'), pause: () => this.pause(), camera: () => this.act('camera'), mute: () => this.act('mute'), marks: () => this.marks() });
+    this.hud = new Hud(ui, this.input, this.rig, this.units, this.store, { ears: () => this.act('ears'), call: () => this.act('call'), pause: () => this.pause(), camera: () => this.act('camera'), mute: () => this.act('mute'), marks: () => this.marks() });
     this.menu = new Menu(ui, this.store, this.units, {
       select: (site) => { this.recall(); this.friends?.stray(); this.seeking = this.eager = null; this.failure = false; this.open(site); },
       weather: (c) => { this.recall(); void this.world.setConditions(c).then(() => this.demo()); this.friends?.stray(); },
@@ -205,9 +205,9 @@ export class App {
   }
 
   /** Flying with friends. Its code is loaded only when somebody asks for it, or comes with an invitation. */
-  private async together(hash: string | null = null, closed?: () => void) {
+  private async together(hash: string | null = null) {
     const m = await import('./friends').catch(() => null);
-    if (m) m.together(this, hash, closed);
+    if (m) m.together(this, hash);
     else this.menu.setStatus('This part of the game could not be loaded. Check the connection and try again.');
   }
 
@@ -321,7 +321,7 @@ export class App {
   private newFlight(airborne: boolean) {
     this.dropFlight();
     const { world, store } = this, site = world.site;
-    const s = new Session(this.wing, world.weather, world, world.geo, (airborne ? null : this.friends?.spot(world)) ?? site.launch, site.landing);
+    const s = new Session(this.wing, world.weather, world, world.geo, site.launch, site.landing);
     s.assist = store.settings.relaxed;
     this.session = s;
     this.view = new GliderView(s.g, this.hud.deckTexture, this.stage.quality.name !== 'low');
@@ -824,6 +824,7 @@ export class App {
       if (s?.phase !== 'fly' || s.flightTime < 15 || now < this.sure) this.restart(); else { this.sure = now + 3000; this.hud.say('Press R again to go back to launch', 3); }
     }
     else if (a === 'ears') { if (this.session?.phase === 'fly') { this.input.ears = !this.input.ears; this.hud.say(this.input.ears ? 'Big ears: wingtips in, sinking faster. Steer by leaning' : 'Wingtips open again', 2.6); } }
+    else if (a === 'call') this.friends?.call();
     else if (a === 'fast') this.rush();
   }
 
@@ -910,6 +911,7 @@ export class App {
       if (this.profileTimer <= 0 && world.terrain.rootsReady && (world.terrain.resolutionAt(world.launch.x, world.launch.z) < 30 || performance.now() - this.curtain.since > 8000)) { this.menu.drawProfile(world); this.profileTimer = 1.5; }
     } else if (mode === 'loading' && s) {
       s.settle();
+      this.friends?.seat(s);
       this.view?.pilot.refine(); // while nobody waits for a picture
       if (world.ready) { this.ready(); s.update(dt, this.idle); this.hud.update(dt, s, world); }
       const res = world.terrain.resolutionAt(world.launch.x, world.launch.z), wait = performance.now() - this.loadingSince, done = this.look();

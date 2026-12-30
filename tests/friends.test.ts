@@ -47,7 +47,7 @@ async function country(cond: Conditions, shade = 0, at = site) {
     colorAt: (x, z, o) => { o[0] = 110 + shade * Math.sin(x / 300); o[1] = 125 + shade * Math.sin(z / 270); o[2] = 80; return true; },
   }, false);
   await weather.init();
-  return { site: at, cond, geo: g, terrain, weather, launch: L, landing: T, traffic: { birdsOnly: false }, heightAt: h, isWater: () => false, obstacle: () => null, adopted: 0, adopt(l: Thermal[]) { this.adopted++; weather.adopt(l); } };
+  return { site: at, cond, geo: g, terrain, weather, launch: L, landing: T, traffic: { birdsOnly: false }, crowd: { taken: [] as { x: number; z: number }[], timer: 0 }, heightAt: h, isWater: () => false, obstacle: () => null, adopted: 0, adopt(l: Thermal[]) { this.adopted++; weather.adopt(l); } };
 }
 type Country = Awaited<ReturnType<typeof country>>;
 
@@ -67,7 +67,7 @@ class Game {
     this.app = {
       ui: new El('div'), units: new Units(this.settings as never), store: { settings: this.settings, points: 200, save() {}, spots: [] },
       stage: { scene: new THREE.Scene(), camera, quality: { name: 'high' } }, get world() { return game.world; }, session: null, mode: 'menu', replay: null, searching: false, curtain: { up: false }, friends: null,
-      hud: { say: (t: string) => this.said.push(t), deckTexture: new THREE.Texture() }, sound: { event: (e: unknown) => this.heard.push(e) }, labels: { people: [] as Person[] },
+      hud: { company() {}, say: (t: string) => this.said.push(t), deckTexture: new THREE.Texture() }, sound: { event: (e: unknown) => this.heard.push(e) }, labels: { people: [] as Person[] },
       menu: { refresh() {}, root: { classList: { add() {} } }, addOwn() {}, pickAir: (s: { id: string }, c: Conditions) => { this.picked.push(s.id); this.next = { id: s.id, c }; } },
       alone() {},
     } as unknown as App;
@@ -87,7 +87,8 @@ class Game {
   }
   /** Takes off, or is put into the air. */
   fly(x: number, y: number, z: number, heading = 0) {
-    const w = this.world, L = this.f.spot(w as never) ?? site.launch, s = new Session({ ...wingById(this.settings.wing) }, w.weather, w as never, w.geo, L, site.landing);
+    const w = this.world, s = new Session({ ...wingById(this.settings.wing) }, w.weather, w as never, w.geo, site.launch, site.landing);
+    this.f.seat(s);
     s.assist = true;
     if (y) s.startAirborne(x, y, z, heading);
     (this.app as { session: Session }).session = s;
@@ -119,13 +120,14 @@ describe('friends in the air', () => {
       const real = (crypto.subtle[n] as (...a: unknown[]) => Promise<unknown>).bind(crypto.subtle);
       vi.spyOn(crypto.subtle, n).mockImplementation((async (...a: unknown[]) => { busy++; try { return await real(...a); } finally { busy--; } }) as never);
     }
-    url = new URL('http://localhost/?site=interlaken&signal=local');
+    url = new URL('http://localhost/?site=interlaken');
     const page = { createElement: (t: string) => new El(t), addEventListener() {}, hidden: false };
     vi.stubGlobal('document', page);
     vi.stubGlobal('addEventListener', () => {});
     vi.stubGlobal('location', { get search() { return url.search; }, get hash() { return url.hash; }, hostname: 'localhost', origin: 'http://localhost', pathname: '/', reload() {} });
     vi.stubGlobal('history', { replaceState: (_a: unknown, _b: string, u: string) => { url = new URL(u, 'http://localhost/'); } });
     vi.stubGlobal('sessionStorage', { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; }, removeItem: (k: string) => { delete store[k]; } });
+    vi.stubGlobal('localStorage', { getItem: (k: string) => (k === 'aufwind.signal' ? 'local' : null), setItem() {} });
     vi.stubGlobal('RTCPeerConnection', class { constructor() { return new Peer(owner) as never; } });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] });
     Peer.walls.clear();
@@ -134,7 +136,7 @@ describe('friends in the air', () => {
 
   it('meet over a link, in one air, though their devices would have made two', async () => {
     const a = new Game('Ana', await country(day)), link = await a.enter(null);
-    expect(link).toMatch(/^\?site=interlaken&signal=local#fly=/);
+    expect(link).toMatch(/^\?site=interlaken#fly=/);
     await run(20);
     const other = await country(unpackWeather(link.split('.').at(-1)!)!, 14);
     const mine = other.weather.thermals.map((t) => Math.round(t.x)).join(), hers = a.world.weather.thermals.map((t) => Math.round(t.x)).join();
@@ -193,6 +195,7 @@ describe('friends in the air', () => {
     for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) expect(Math.hypot(all[i].g.pos[0] - all[j].g.pos[0], all[i].g.pos[2] - all[j].g.pos[2])).toBeGreaterThan(13);
     const seen = (g: Game, n: string) => [...g.f.list.values()].find((f) => f.about!.name === n)!;
     expect(seen(a, 'Ben').now!.phase).toBe('ready');
+    expect(a.world.crowd.taken).toHaveLength(3);
     expect(seen(a, 'Ben').puppet!.view.g.pos[1]).toBeCloseTo(all[1].g.pos[1], 1);
     b.input = { ...hands, launch: true };
     const phases = new Set<string>();

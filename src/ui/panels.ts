@@ -533,6 +533,8 @@ export function creditsPanel(parent: HTMLElement) {
     h('p', {}, 'It is a game. It cannot teach you to fly: for that, find a certified school.'),
     h('h3', {}, 'Data'),
     h('ul', {}, ...Object.values(IMAGERY).map((i) => h('li', {}, a(i.credit, i.link))), h('li', {}, a(ELEVATION.credit, ELEVATION.link)), h('li', {}, a(VECTOR.credit, VECTOR.link)), h('li', {}, a(FOREST.credit, FOREST.link)), h('li', {}, a('Swiss National Map © swisstopo', 'https://www.swisstopo.admin.ch')), h('li', {}, a('Weather right now and place search: Open-Meteo.com', 'https://open-meteo.com'))),
+    h('h3', {}, 'Flying with friends'),
+    h('p', {}, 'Your browsers talk to each other directly. To find each other they leave short encrypted notes with public Nostr relays, and ask servers of Cloudflare and Google for their own internet address. Only then, and only if you ask for it. There is no account, and the game keeps nothing about you.'),
     h('h3', {}, 'Code'),
     h('p', {}, 'Open source under the MIT licence: ', a('github.com/Tiberiu02/aufwind', 'https://github.com/Tiberiu02/aufwind'), '. Built with three.js. Typefaces: Istok Web and B612.'),
     h('footer', { class: 'foot' }, h('button', { class: 'go', onclick: () => d.close() }, 'Close')));
@@ -625,16 +627,18 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
   return d;
 }
 
-/** Hands a text to the phone's share sheet, or to the clipboard. */
-export async function share(text: string, b: HTMLButtonElement) {
+/** Hands a text to the phone's share sheet, or to the clipboard; returns whether it has been copied, or null if it has been sent. */
+export async function share(text: string, b?: HTMLButtonElement): Promise<boolean | null> {
   try {
-    if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ text });
-    else {
-      const was = b.dataset.was ??= b.textContent ?? '', copied = await navigator.clipboard.writeText(text).then(() => true, () => false);
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ text }); return null; }
+    const copied = await navigator.clipboard.writeText(text).then(() => true, () => false);
+    if (b) {
+      const was = b.dataset.was ??= b.textContent ?? '';
       b.textContent = copied ? 'Copied, now paste it to a friend' : 'The browser did not allow copying';
       setTimeout(() => (b.textContent = was), 2600);
     }
-  } catch { /* closed without sharing */ }
+    return copied;
+  } catch { return null; /* closed without sharing */ }
 }
 
 function drawBaro(cv: HTMLCanvasElement, s: Session, u: Units, world: World) {

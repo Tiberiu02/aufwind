@@ -14,7 +14,6 @@ import { Smoke } from '../render/smoke';
 import type { Conditions, Thermal } from '../sim/weather';
 import { wingById, type WingSpec } from '../sim/wings';
 import type { Person } from '../ui/labels';
-import { share } from '../ui/panels';
 import { Party, askPanel } from '../ui/party';
 import { scout } from './anywhere';
 import type { App } from './app';
@@ -143,9 +142,9 @@ export class Friends {
     history.replaceState(null, '', this.search);
     void secrets(this.code).then(({ topic, key }) => {
       if (this.off.signal.aborted) return;
-      const how = new URLSearchParams(location.search).get('signal') ?? '', here = /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
-      // on the developer's own machine: tabs of one browser, or a relay there
-      const signal = here && how === 'local' ? new LocalSignal(topic) : new NostrSignal(topic, here && /^\d+$/.test(how) ? [`ws://127.0.0.1:${how}`] : undefined);
+      // on the developer's own machine: 'local' for tabs of one browser, or the port of a relay there
+      const how = /^(127\.0\.0\.1|localhost)$/.test(location.hostname) ? localStorage.getItem('aufwind.signal') ?? '' : '';
+      const signal = how === 'local' ? new LocalSignal(topic) : new NostrSignal(topic, /^\d+$/.test(how) ? [`ws://127.0.0.1:${how}`] : undefined);
       this.room = new Room(this.me, signal, key, {
         join: (id) => this.joined(id), leave: (id, said) => this.left(id, said), fast: (id, d) => this.moved(id, d), sure: (id, t) => this.heard(id, t),
         full: () => { this.full = true; this.party.refresh(); }, change: () => this.party.refresh(),
@@ -156,11 +155,16 @@ export class Friends {
 
   /** The address of the group: where it flies, and the way in. */
   get search() {
-    const a = this.air!, extra = new URLSearchParams(location.search).get('signal');
-    return `${a.at ? `?at=${a.at[0].toFixed(5)},${a.at[1].toFixed(5)}` : `?site=${a.site}`}${extra ? `&signal=${encodeURIComponent(extra)}` : ''}${invite({ code: this.code, cond: unpackWeather(a.cond)! })}`;
+    const a = this.air!;
+    return `${a.at ? `?at=${a.at[0].toFixed(5)},${a.at[1].toFixed(5)}` : `?site=${a.site}`}${invite({ code: this.code, cond: unpackWeather(a.cond)! })}`;
   }
   get invitation() {
     return `Fly with me${this.app.world.site.name ? ` at ${this.placeName}` : ''}: ${location.origin}${location.pathname}${this.search}`;
+  }
+  /** The others are at the same place, but in another weather. */
+  get otherWeather() {
+    const a = this.air, s = this.app.world.site;
+    return !this.isHere && !!a && !a.at && a.site === s.id;
   }
   get placeName() {
     const a = this.air;
@@ -185,7 +189,10 @@ export class Friends {
     (this.far.material as THREE.Material).dispose();
     this.far.dispose();
     this.app.labels.people = [];
+    this.app.hud.company(false);
     this.app.world.traffic.birdsOnly = false;
+    this.app.world.crowd.taken = [];
+    this.app.world.crowd.timer = 0;
     this.party.close();
   }
 
@@ -244,6 +251,7 @@ export class Friends {
     this.say({ k: 'about', about }, to);
   }
   private told = 0;
+  private shouted = 0;
 
   /** The same after the page has been loaded again, so that nobody appears twice. */
   private readonly who = (() => { try { const k = 'aufwind.who', v = sessionStorage.getItem(k) ?? newId(); sessionStorage.setItem(k, v); return v; } catch { return newId(); } })();
@@ -291,6 +299,9 @@ export class Friends {
 
   /** A shout across the valley. */
   call() {
+    const now = performance.now();
+    if (now - this.shouted < 1500 || !this.company) return;
+    this.shouted = now;
     this.say({ k: 'call' });
     this.app.sound.event('call', 0.9);
   }
@@ -325,6 +336,7 @@ export class Friends {
   /** The player has chosen something else in the menu. */
   stray() {
     if (!this.leading) this.follow = false;
+    if (!this.leading && !this.list.size && this.air?.rev) queueMicrotask(() => { if (!this.isHere) this.bring(); }); // nobody has come yet, so the group is wherever its maker is
     this.party.refresh();
   }
 
@@ -401,6 +413,7 @@ export class Friends {
     if (!this.room) return;
     const here = this.isHere, still = app.mode === 'paused' || app.mode === 'photo', film = app.mode === 'replay' || (app.mode === 'photo' && !!app.replay);
     w.traffic.birdsOnly = here && this.company > 0;
+    app.hud.company(w.traffic.birdsOnly);
     this.keepTime();
     if (here && this.company && w.weather.ready && !still && !film) w.weather.follow(this.time, dt);
     const field = w.weather.ready ? w.weather.coarseField : null;
@@ -503,6 +516,7 @@ export class Friends {
       if (m.flight !== f.flight || m.phase !== 'fly') { if (m.flight !== f.flight) f.gain = f.far = 0; f.flight = m.flight; f.low = Infinity; }
       else { f.low = Math.min(f.low, m.p[1]); f.gain = Math.max(f.gain, m.p[1] - f.low); f.far = Math.max(f.far, Math.hypot(m.p[0] - w.launch.x, m.p[2] - w.launch.z)); }
       f.climb = damp(f.climb, m.phase === 'fly' && !m.paused ? m.v[1] : 0, 0.35, dt);
+      if (m.phase === 'ready' && Math.hypot(m.p[0] - w.launch.x, m.p[2] - w.launch.z) < 60) this.take({ x: m.p[0], z: m.p[2] });
       seen.push(f);
     }
     seen.sort((a, b) => a.distance - b.distance);
@@ -576,18 +590,30 @@ export class Friends {
     return [...this.list.values()].flatMap((f) => { const m = f.now; return m ? [{ x: m.p[0], z: m.p[2], course: m.phase === 'fly' ? Math.atan2(m.v[0], -m.v[2]) : m.heading, name: f.about!.name, color: this.colorOf(f.about!).top }] : []; });
   }
 
-  /** A place on the launch for everybody, side by side: laid out wings are eleven metres wide. */
-  spot(world: World): { lat: number; lon: number; heading: number } | null {
-    if (!this.isHere || !this.company || !world.terrain.rootsReady) return null;
-    const L = world.launch, h = world.site.launch.heading * DEG, fx = Math.sin(h), fz = -Math.cos(h), at = (r: number, f: number) => ({ x: L.x - fz * r + fx * f, z: L.z + fx * r + fz * f });
-    const y0 = world.heightAt(L.x, L.z), drop = y0 - world.heightAt(L.x + fx * 30, L.z + fz * 30);
-    const good = [[0, 0], [14, 0], [-14, 0], [28, 0], [-28, 0], [7, -17], [-7, -17], [21, -17]].map(([r, f]) => at(r, f)).filter((p, i) => {
+  private seated = 0;
+  /** While a flight is being laid out: everybody gets a place of his own on the launch, as laid out wings are eleven metres wide. */
+  seat(s: Session) {
+    const now = performance.now(), w = this.app.world;
+    if (now < this.seated || !this.isHere || !this.company || !w.terrain.rootsReady) return;
+    this.seated = now + 400;
+    const L = w.launch, h = w.site.launch.heading * DEG, fx = Math.sin(h), fz = -Math.cos(h), y0 = w.heightAt(L.x, L.z), drop = y0 - w.heightAt(L.x + fx * 30, L.z + fz * 30);
+    // to the right stands the windsock
+    const good = [[0, 0], [-14, 0], [20, -2], [-28, 0], [34, -2], [-7, -19], [9, -20], [-21, -19]].map(([r, f]) => ({ x: L.x - fz * r + fx * f, z: L.z + fx * r + fz * f })).filter((p, i) => {
       if (!i) return true;
-      const y = world.heightAt(p.x, p.z), fall = y - world.heightAt(p.x + fx * 30, p.z + fz * 30);
-      return Math.abs(y - y0) < 9 && fall > drop * 0.45 && !world.isWater(p.x, p.z) && [0, 8, 18, 30].every((d) => !world.obstacle(p.x + fx * d, world.heightAt(p.x + fx * d, p.z + fz * d) + 1, p.z + fz * d, 2));
+      const y = w.heightAt(p.x, p.z), fall = y - w.heightAt(p.x + fx * 30, p.z + fz * 30);
+      return Math.abs(y - y0) < 9 && fall > drop * 0.45 && !w.isWater(p.x, p.z) && [0, 8, 18, 30].every((d) => !w.obstacle(p.x + fx * d, w.heightAt(p.x + fx * d, p.z + fz * d) + 1, p.z + fz * d, 2));
     });
     const before = [...this.list.values()].filter((f) => f.about && !f.gone && (f.about.rank < this.rank || (f.about.rank === this.rank && f.id < this.me))).length, p = good[before % good.length];
-    return { ...world.geo.toLatLon(p.x, p.z), heading: world.site.launch.heading };
+    if (Math.hypot(p.x - s.launchPos.x, p.z - s.launchPos.z) > 0.5) s.stand(p.x, p.z);
+    this.take(p);
+  }
+
+  /** Onlookers make room where somebody lays out his wing. */
+  private take(p: { x: number; z: number }) {
+    const c = this.app.world.crowd;
+    if (c.taken.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 3)) return;
+    c.taken.push(p);
+    c.timer = 0;
   }
 }
 
@@ -600,8 +626,8 @@ const placeIn = (search: string): [number, number] | null => {
  * Asks for the name and starts a group, or joins the one in the link.
  * @param hash the end of the link that was opened, if this is an invitation
  */
-export function together(app: App, hash: string | null, closed: () => void = () => {}) {
-  if (app.friends) { app.friends.party.open(closed); return; }
+export function together(app: App, hash: string | null) {
+  if (app.friends) { app.friends.party.open(); return; }
   const i = hash ? readInvite(hash) : null;
   if (hash && !i) { app.alone(); return; }
   const begin = (name: string) => {
@@ -621,8 +647,8 @@ export function together(app: App, hash: string | null, closed: () => void = () 
   }
   askPanel(app.ui, {
     place: i && placeIn(location.search) ? 'a launch a friend has found' : app.world.site.name, invited: !!i, name: app.store.settings.name,
-    go: (name, b) => { const f = begin(name); if (!i) void share(f.invitation, b); closed(); },
-    alone: () => { if (i) app.alone(); closed(); },
+    go: (name) => { const f = begin(name); if (!i) void f.party.invite(); },
+    alone: () => { if (i) app.alone(); },
   });
 }
 

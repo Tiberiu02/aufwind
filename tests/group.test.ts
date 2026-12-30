@@ -181,7 +181,7 @@ describe('gliders of friends', () => {
   it('and over 200 ms with a tenth lost and arriving unevenly', () => {
     for (const fps of [24, 60, 120]) {
       const r = fly({ latency: 0.2, jitter: 0.06, loss: 0.1, every: 1 / 15, fps });
-      expect(r.worst).toBeLessThan(0.35);
+      expect(r.worst).toBeLessThan(0.08);
       expect(r.back).toBe(0);
       expect(r.jerk * fps).toBeLessThan(25); // m/s²; the circle itself takes 5
       expect(r.turn).toBeLessThan(0.7);

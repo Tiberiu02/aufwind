@@ -20,12 +20,11 @@ function nameField(name: string, done: (n: string) => void) {
 const FINE = 'Your browsers connect with each other directly, so your friends’ devices learn your internet address. Public relays pass on the first contact, encrypted; no account, and nothing is kept.';
 
 /** Before one is in a group: the name, and off you go. */
-export function askPanel(parent: HTMLElement, o: { place: string; invited: boolean; name: string; go(name: string, b: HTMLButtonElement): void; alone(): void }) {
+export function askPanel(parent: HTMLElement, o: { place: string; invited: boolean; name: string; go(name: string): void; alone(): void }) {
   const f = nameField(o.name, () => {});
-  const go = h('button', { class: 'go', onclick: () => { o.go(f.get(), go); d.close(); } }, o.invited ? 'Join' : 'Send the link');
   const d = dialog(parent, 'party', h('h2', {}, 'Fly with friends'),
     h('p', {}, o.invited ? `You are invited to fly together at ${o.place}: in the same air, and each sees the others.` : `Up to eight of you fly at ${o.place}, in the same air, and see each other. Send your friends the link; whoever opens it is with you.`),
-    f.row, h('div', { class: 'foot' }, go, h('button', { class: 'plain', onclick: () => { d.close(); o.alone(); } }, o.invited ? 'Fly alone' : 'Not now')), h('p', { class: 'fine' }, FINE));
+    f.row, h('div', { class: 'foot' }, h('button', { class: 'go', onclick: () => { o.go(f.get()); d.close(); } }, o.invited ? 'Join' : 'Send the link'), h('button', { class: 'plain', onclick: () => { d.close(); o.alone(); } }, o.invited ? 'Fly alone' : 'Not now')), h('p', { class: 'fine' }, FINE));
   if (!o.name) f.input.focus({ preventScroll: true });
   return d;
 }
@@ -40,10 +39,9 @@ export class Party {
   constructor(private readonly ui: HTMLElement, private readonly friends: Friends, private readonly units: Units, private readonly settings: Settings) {}
 
   /** During the flight. */
-  open(closed: () => void = () => {}) {
+  open() {
     const f = this.friends, field = nameField(f.name, (n) => { f.name = n; this.refresh(); }), list = this.list();
-    const end = () => { d.close(); this.panel = null; this.rows.splice(this.rows.indexOf(list), 1); closed(); };
-    const d = (this.panel = dialog(this.ui, 'party', h('h2', {}, 'Flying together'), list, field.row,
+    const end = () => { d.close(); this.panel = null; this.rows.splice(this.rows.indexOf(list), 1); }, d = (this.panel = dialog(this.ui, 'party', h('h2', {}, 'Flying together'), list, field.row,
       h('div', { class: 'foot' }, h('button', { class: 'go', onclick: end }, 'Done'), this.send(), this.exit(end)), h('p', { class: 'fine' }, FINE)));
     this.refresh(true);
   }
@@ -54,8 +52,15 @@ export class Party {
     this.strip.remove();
   }
 
+  private copied: { ok: boolean; until: number } | null = null;
+  /** Hands out the link, and says so where there is no share sheet. */
+  async invite() {
+    const ok = await share(this.friends.invitation);
+    if (ok !== null) this.copied = { ok, until: performance.now() + 9000 };
+    this.refresh();
+  }
   private send() {
-    return h('button', { class: 'plain', onclick: (e: Event) => void share(this.friends.invitation, e.currentTarget as HTMLButtonElement) }, 'Send the link');
+    return h('button', { class: 'plain', onclick: () => void this.invite() }, 'Send the link');
   }
   private exit(then: () => void = () => {}) {
     return h('button', { class: 'plain', onclick: () => { then(); this.friends.quit(); } }, 'Leave the group');
@@ -82,6 +87,7 @@ export class Party {
 
   /** What there is to know about the connections. */
   private note(): string {
+    if (this.copied && performance.now() < this.copied.until) return this.copied.ok ? 'The link is copied. Paste it into a message to your friends.' : 'The link could not be copied. The address of this page is the link: send that.';
     const f = this.friends, r = f.room, n = f.list.size, lost = r?.unreachable.length ?? 0;
     if (f.full) return 'This group is full: eight is the most.';
     if (lost) return `${lost > 1 ? `${lost} friends are` : 'One friend is'} here, but no direct connection comes about. Some mobile and office networks do not allow it: try the same Wi-Fi, or another network on one side.`;
@@ -93,14 +99,14 @@ export class Party {
   refresh(now = false) {
     const f = this.friends, { settings: s } = this, all = [...f.list.values()].filter((x) => x.about), here = f.isHere;
     const own = f.specOwn, lines = [{ c: own.colors, name: f.name || 'Pilot', text: 'you' }, ...all.map((x) => ({ c: x.about ? f.colorOf(x.about) : wingById(s.wing).colors, name: x.about!.name, text: this.state(x) }))];
-    const note = this.note(), key = JSON.stringify([lines, note, here, f.placeName]);
+    const note = this.note(), key = JSON.stringify([lines, note, here, f.placeName, f.otherWeather]);
     if (key === this.shown && !now) return;
     this.shown = key;
     const fill = (): Node[] => [h('ul', {}, ...lines.map((l) => h('li', {}, swatch(l.c), h('b', {}, l.name), h('span', {}, l.text)))), ...(note ? [h('p', { class: 'note', role: 'status' }, note)] : [])];
     for (const r of this.rows) r.replaceChildren(...fill());
     const foot = here ? h('div', { class: 'foot' }, this.send(), this.exit())
-      : h('div', { class: 'foot' }, h('button', { class: 'plain first', onclick: () => void f.go() }, `Back to ${f.placeName}`), h('button', { class: 'plain', onclick: () => f.bring() }, 'Take them here'), this.exit());
-    this.strip.replaceChildren(h('p', { class: 'lb' }, here ? 'Flying together' : `Your friends are at ${f.placeName}`), ...fill(), foot);
+      : h('div', { class: 'foot' }, h('button', { class: 'plain first', onclick: () => void f.go() }, f.otherWeather ? 'Back to their weather' : `Back to ${f.placeName}`), h('button', { class: 'plain', onclick: () => f.bring() }, f.otherWeather ? 'This weather for all' : 'Bring them here'), this.exit());
+    this.strip.replaceChildren(h('p', { class: 'lb' }, here ? 'Flying together' : f.otherWeather ? 'Your friends fly in another weather' : `Your friends are at ${f.placeName}`), ...fill(), foot);
   }
 
   /** For the report: how the others did. */

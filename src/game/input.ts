@@ -7,10 +7,10 @@ import type { PilotInput } from './session';
 import { Centring, easeHands, LEVEL, Steering, type Feel } from './steering';
 import { moveTo, pullOf, putDown, readHands, type Thumb } from './thumbs';
 
-export type Action = 'camera' | 'pause' | 'map' | 'restart' | 'recentre' | 'labels' | 'mute' | 'fast' | 'help' | 'ears' | 'photo' | 'smoke';
+export type Action = 'camera' | 'pause' | 'map' | 'restart' | 'recentre' | 'labels' | 'mute' | 'fast' | 'help' | 'ears' | 'photo' | 'smoke' | 'call';
 
 const KEYMAP: Record<string, Action> = {
-  KeyC: 'camera', KeyV: 'recentre', Escape: 'pause', KeyP: 'pause', KeyM: 'map', KeyR: 'restart', KeyL: 'labels', KeyN: 'mute', KeyT: 'fast', KeyH: 'help', KeyB: 'ears', KeyF: 'photo', KeyX: 'smoke',
+  KeyC: 'camera', KeyV: 'recentre', Escape: 'pause', KeyP: 'pause', KeyM: 'map', KeyR: 'restart', KeyL: 'labels', KeyN: 'mute', KeyT: 'fast', KeyH: 'help', KeyB: 'ears', KeyF: 'photo', KeyX: 'smoke', KeyJ: 'call',
 };
 
 const NONE = { left: 0, right: 0, shift: 0 };
