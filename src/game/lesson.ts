@@ -22,6 +22,7 @@ export class Lesson {
     if (s.phase === 'ready') return T ? 'Hold the button below to run and pull up the wing' : 'Hold the space bar to run and pull up the wing';
     if (s.phase === 'inflate') return 'Keep running while the wing comes up';
     if (s.phase === 'run') return s.stats.duration > 0 ? '' : 'Run! Keep going until your feet leave the ground';
+    if (s.phase === 'runout' && s.flightTime < 7) return T ? 'Not high enough yet. Hold the button and keep running' : 'Not high enough yet. Hold the space bar and keep running';
     if (s.phase === 'runout') return s.runSpeed > 1.5 ? '' : 'Well done. Stand still to finish the flight, or run again to take off';
     // ---- close to the ground the landing always comes first
     const field = Math.hypot(g.pos[0] - s.target.x, g.pos[2] - s.target.z);

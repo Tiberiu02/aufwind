@@ -335,7 +335,9 @@ export class Session {
     const rise = (this.ground.heightAt(f.x + dx * e, f.z + dz * e) - this.ground.heightAt(f.x - dx * e, f.z - dz * e)) / (2 * e);
     const incl = Math.atan(rise);
     const air = this.phase !== 'ready';
-    const go = inp.launch;
+    // Relaxed: after a hop on a flat launch the legs run on by themselves, unless both brakes say otherwise.
+    const hop = this.assist && this.phase === 'runout' && this.flightTime > 0 && this.flightTime < 7 && this.phaseTime < 5 && Math.min(inp.brakeL, inp.brakeR) < 0.4;
+    const go = inp.launch || hop;
 
     if (this.phase === 'ready') {
       this.canopyPitch = this.layAngle();
