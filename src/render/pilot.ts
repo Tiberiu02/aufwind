@@ -151,8 +151,22 @@ export function gait(speed: number) {
 class Foot {
   readonly at = new V();
   readonly from = new V();
-  /** Share of the step through the air, or -1 while it stands. */
+  /** Seen from the hang point, and how fast it moves there. */
+  readonly off = new V();
+  readonly speed = new V();
+  /** Share of the step through the air, or -1 while it stands; where it was when the foot left the ground. */
   step = -1;
+  begun = 0;
+  /** How far the heel is up, rad; negative with the toes up. */
+  heel = 0;
+
+  /** Swings to a place below the hang point and comes to rest there, as a critically damped spring does. */
+  dangle(to: THREE.Vector3, dt: number) {
+    const w = 8, k = Math.exp(-w * dt), e = this.off.sub(to), c = this.speed.addScaledVector(e, w);
+    e.addScaledVector(c, dt).multiplyScalar(k);
+    c.multiplyScalar(k).addScaledVector(e, -w);
+    this.off.add(to);
+  }
   /** Slope of the ground under it, straight ahead. */
   rise = 0;
 }
@@ -354,8 +368,9 @@ export class PilotView {
       if (away) {
         foot.copy(F.at).applyMatrix4(away);
         // heel off the ground as the foot is left behind, toes up before it comes down
-        const heel = F.step < 0 ? 0.8 * smoothstep(0.12, 0.45, foot.z) : lerp(0.8, -0.3, smoothstep(0, 0.9, F.step)) * smoothstep(0.3, 2, speed), up = Math.max(0, heel);
-        tip = heel - Math.atan(F.rise);
+        F.heel = damp(F.heel, F.step < 0 ? 0.8 * smoothstep(0.12, 0.45, foot.z) : lerp(0.8, -0.3, smoothstep(0, 0.9, F.step)) * smoothstep(0.3, 2, speed), this.fresh ? 1e3 : 22, dt);
+        const up = Math.max(0, F.heel);
+        tip = F.heel - Math.atan(F.rise);
         foot.y += SOLE * Math.cos(tip) + Math.sin(up) * 0.135;
         foot.z -= SOLE * Math.sin(tip) + (1 - Math.cos(up)) * 0.135;
         if (F.step < 0) drop = Math.max(drop, hip.y - foot.y - Math.sqrt(Math.max(0, 3.92 * LEG * LEG - (hip.z - foot.z) ** 2)));
@@ -391,24 +406,34 @@ export class PilotView {
     for (let i = 0; i < 2; i++) {
       const F = this.feet[i], s = i ? 1 : -1, home = c.clone().addScaledVector(r, s * (p === 'fallen' ? 0.17 : 0.1)).addScaledVector(f, p === 'fallen' ? 0.58 : hang ? 0.1 : -0.03);
       let lift = 0;
-      if (this.fresh || hang) { F.at.copy(home); F.step = -1; } else if (go) {
+      if (this.fresh || hang) {
+        home.y = sole;
+        if (!this.fresh) { F.dangle(home.sub(c), dt); home.addVectors(F.off, c); }
+        F.at.copy(home);
+        F.step = -1;
+      } else if (go) {
         const ph = (this.stride + i * 0.5) % 1;
         if (ph < down) { if (F.step >= 0) this.steps++; F.step = -1; }
         else {
-          if (F.step < 0) F.from.copy(F.at);
-          F.step = (ph - down) / (1 - down);
+          const step = (ph - down) / (1 - down);
+          if (F.step < 0) { F.from.copy(F.at); F.begun = step; }
+          F.step = step;
           home.addScaledVector(f, (speed * (1 - F.step) * (1 - down)) / rate + reach / 2);
           lift = 0.07 + 0.045 * Math.min(6, speed);
         }
       } else {
         // come to rest side by side, one foot after the other
-        if (F.step < 0 && this.feet[1 - i].step < 0 && Math.hypot(F.at.x - home.x, F.at.z - home.z) > 0.14) { F.from.copy(F.at); F.step = 0; }
+        if (F.step < 0 && this.feet[1 - i].step < 0 && Math.hypot(F.at.x - home.x, F.at.z - home.z) > 0.14) { F.from.copy(F.at); F.step = F.begun = 0; }
         if (F.step >= 0) F.step += dt / 0.4;
         lift = 0.07;
       }
       if (F.step >= 1) { F.at.copy(home); F.step = -1; this.steps++; }
-      if (F.step >= 0) F.at.lerpVectors(F.from, home, smoothstep(0, 1, F.step));
-      F.at.y = (hang ? sole : Math.max(on.ground(F.at.x, F.at.z), sole - below)) + (F.step < 0 ? 0 : lift * Math.sin(Math.PI * Math.pow(F.step, 0.8)));
+      const way = clamp01((F.step - F.begun) / (1 - F.begun));
+      if (F.step >= 0) F.at.lerpVectors(F.from, home, smoothstep(0, 1, way));
+      if (!hang) F.at.y = Math.max(on.ground(F.at.x, F.at.z), sole - below) + (F.step < 0 ? 0 : lift * Math.sin(Math.PI * Math.pow(way, 0.8)));
+      home.subVectors(F.at, c);
+      if (!hang) F.speed.subVectors(home, F.off).divideScalar(Math.max(dt, 1e-3)).clampLength(0, this.fresh ? 0 : 9);
+      F.off.copy(home);
       const e = 0.12;
       F.rise = damp(F.rise, below > 0.1 ? clamp((on.ground(F.at.x + f.x * e, F.at.z + f.z * e) - on.ground(F.at.x - f.x * e, F.at.z - f.z * e)) / (2 * e), -1, 1) : 0, this.fresh ? 1e3 : 14, dt);
     }
@@ -418,8 +443,9 @@ export class PilotView {
   private bend(a: string, b: string, from: THREE.Vector3, to: THREE.Vector3, la: number, lb: number, pole: THREE.Vector3) {
     const d = to.clone().sub(from);
     let L = d.length();
-    const max = (la + lb) * 0.999;
-    if (L > max) L = max;
+    // nearly straight it gives way softly, or knee and elbow would snap
+    const soft = 0.035, near = la + lb - soft;
+    if (L > near) L = near + soft * (1 - Math.exp((near - L) / soft)) * 0.999;
     d.normalize();
     const cosA = (la * la + L * L - lb * lb) / (2 * la * L);
     const x = Math.max(-1, Math.min(1, cosA)) * la, h = Math.sqrt(Math.max(0, la * la - x * x));
