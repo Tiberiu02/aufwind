@@ -214,7 +214,7 @@ export class Sound {
     this.clock = now;
     if (this.stuck > 1.5) { this.stuck = -3; void c.suspend().then(() => c.resume()).catch(() => {}); return; }
     // the ear judges loudness by ratios
-    this.master.to(s ? (this.volume / 0.8) ** 1.8 * LOUD * s.presence : 0, now, s ? 0.3 : 0.15);
+    this.master.to(s ? (this.volume / 0.8) ** 1.8 * LOUD * s.presence : 0, now, s?.presence ? 0.3 / s.presence : 0.15);
     if (!s) return;
     this.t += dt;
     this.air(dt, now, s);
