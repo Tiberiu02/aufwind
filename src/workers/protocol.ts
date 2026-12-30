@@ -19,6 +19,8 @@ export interface InitMsg {
   photoSun: [number, number, number];
   /** Colour balance of the land. */
   tint: [number, number, number];
+  /** Haze in the photos that is taken away, 0..255. */
+  veil?: [number, number, number];
 }
 
 export interface NodeRequest {
@@ -27,7 +29,7 @@ export interface NodeRequest {
   z: number;
   x: number;
   y: number;
-  /** Metres per node side, for normals. */
+  /** Metres per node side. */
   size: number;
 }
 
@@ -36,7 +38,7 @@ export interface NodeResult {
   id: number;
   /** (cells+1)^2 heights in metres, row by row from the north-west corner. */
   heights: Float32Array;
-  /** Per vertex: normal x, normal z (snorm8), water (0..127), slope hint. */
+  /** Per vertex: level ground, the sea; 0 or 127. */
   surface: Int8Array;
   min: number;
   max: number;

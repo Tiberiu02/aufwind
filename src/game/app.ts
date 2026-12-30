@@ -121,7 +121,7 @@ export class App {
       clearTimeout(give);
       this.world.renew();
       this.cover(false);
-      this.stage.warmUp();
+      void this.stage.warmUp(this.world.shadows.scene);
     };
     this.labels = new Labels(ui, this.units);
     this.white = h('div', { class: 'white' });
@@ -156,8 +156,14 @@ export class App {
     this.sound.varioOn = s.vario;
     this.input.assist = s.relaxed;
     this.labels.enabled = s.labels;
-    for (const e of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(e, () => { if (this.mode !== 'paused') this.sound.start(); }, { passive: true });
-    document.addEventListener('visibilitychange', () => { if (document.hidden) { this.sound.suspend(); if (this.mode === 'flying' && this.session?.phase === 'fly') this.pause(); else this.input.release(); } else if (this.mode !== 'paused' && this.mode !== 'photo') this.sound.again(); });
+    for (const e of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(e, () => { if (this.mode !== 'paused' && this.mode !== 'photo') this.sound.start(); }, { passive: true });
+    let left = 0;
+    document.addEventListener('visibilitychange', () => {
+      const now = performance.now();
+      if (document.hidden) { left = now; this.sound.suspend(); if (this.mode === 'flying' && this.session?.phase === 'fly') this.pause(); else this.input.release(); return; }
+      this.loadingSince += now - left; this.curtain.since += now - left; // nothing was loaded meanwhile
+      if (this.mode !== 'paused' && this.mode !== 'photo') this.sound.again();
+    });
 
     const q = new URLSearchParams(location.search), today = q.has('day') ? dailyFor(new Date()) : null, site = today?.site ?? this.store.site(q.get('site') ?? s.site);
     if (today) this.menu.pickDay(false); else this.menu.pick(site, false);
@@ -221,8 +227,9 @@ export class App {
     const cam = this.stage.camera;
     cam.position.set(L.x, site.launch.altitude + 60, L.z);
     cam.rotation.set(-0.12, -(site.look ?? site.launch.heading) * DEG, 0, 'YXZ');
-    this.stage.sky.computeNow(site.launch.altitude);
+    if (this.frames) this.stage.sky.computeNow(site.launch.altitude); // on the first visit its worker does it, and the page stays free to load
     this.profileTimer = 0;
+    void this.stage.warmUp(this.world.shadows.scene);
   }
 
   /** The glider to fly: today's for the flight of the day, otherwise the chosen one, in the chosen colours. */
@@ -274,7 +281,7 @@ export class App {
     const w = this.world, waited = (performance.now() - this.curtain.since) / 1000;
     if (!w.ready) { this.calm = 0; this.readyAt = waited; return false; }
     this.most = Math.max(this.most, w.missing);
-    this.calm = w.missing ? 0 : this.calm + 1;
+    this.calm = w.missing || this.stage.building ? 0 : this.calm + 1;
     return this.calm > 9;
   }
   /** Seconds it took until the base was there. */
@@ -355,6 +362,7 @@ export class App {
     const { world } = this, site = world.site, L = world.launch, hd = site.launch.heading * DEG;
     const s = this.newFlight(true);
     s.assist = true;
+    if (this.curtain.up) void this.stage.warmUp();
     const at = (d: number, side: number) => ({ x: L.x + Math.sin(hd) * d + Math.cos(hd) * side, z: L.z - Math.cos(hd) * d + Math.sin(hd) * side });
     const p = at(site.coastal ? 90 : 260, 0);
     const y = Math.max(world.heightAt(L.x, L.z) + 70, world.heightAt(p.x, p.z) + 90);
@@ -390,7 +398,7 @@ export class App {
     if (climb && (day.thermals < 0.55 || day.windSpeed > 14 || day.fog)) void this.world.setConditions({ ...defaultConditions(this.world.site), thermals: 0.8, windSpeed: 6, time: 13.5, dayOfYear: this.world.site.launch.lat < 0 ? 15 : 196 });
     this.newFlight(false);
     if (rings) { this.rings = new RingCourse(this.world); this.stage.scene.add(this.rings.group); this.rings.group.visible = false; }
-    this.stage.warmUp();
+    void this.stage.warmUp();
     this.rig.zoom = 1;
     this.input.release();
     if (this.input.touchMode) this.phone.fill();
@@ -864,6 +872,7 @@ export class App {
       if (this.profileTimer <= 0 && world.terrain.rootsReady && (world.terrain.resolutionAt(world.launch.x, world.launch.z) < 30 || performance.now() - this.curtain.since > 8000)) { this.menu.drawProfile(world); this.profileTimer = 1.5; }
     } else if (mode === 'loading' && s) {
       s.settle();
+      this.view?.pilot.refine(); // while nobody waits for a picture
       if (world.ready) { this.ready(); s.update(dt, this.idle); this.hud.update(dt, s, world); }
       const res = world.terrain.resolutionAt(world.launch.x, world.launch.z), wait = performance.now() - this.loadingSince, done = this.look();
       this.curtain.announce(world.site.name, world.ready ? 'Laying out the wing' : this.trouble ?? 'Loading the terrain', world.ready ? 0.25 + 0.75 * (1 - world.missing / this.most) : 0.2 * (1 - Math.exp(-wait / 4000)));
@@ -908,10 +917,10 @@ export class App {
       world.showLift = (this.store.settings.lift || !!this.climb?.show) && mode !== 'menu';
       world.terrain.coming = film?.film.coming ?? null;
       world.update(still ? 0 : dt, here, here);
-      v.renderShadow(stage.renderer, stage.camera, Math.max(world.heightAt(g.pos[0], g.pos[2]), world.cond.fog && g.pos[1] > world.cond.fog ? world.cond.fog : -1e9));
+      if (!this.curtain.up || !stage.building) v.renderShadow(stage.renderer, stage.camera, Math.max(world.heightAt(g.pos[0], g.pos[2]), world.cond.fog && g.pos[1] > world.cond.fog ? world.cond.fog : -1e9));
       const inside = world.clouds?.inside ?? 0;
       this.white.style.opacity = mode === 'menu' || this.photo ? '0' : String((0.96 * inside).toFixed(3));
-      if (!still && this.sound.audible) this.sound.update(dt, this.ears.hear(dt, world, s, stage.camera, { steps: v.pilot.steps, head: this.rig.mode === 'pilot' && !film, vario: mode !== 'menu', presence: mode === 'menu' ? 0.4 : mode === 'loading' ? 0.6 : mode === 'replay' && !this.replay?.playing ? 0 : 1 }));
+      if (!still && this.sound.audible) this.sound.update(dt, this.ears.hear(dt, world, s, stage.camera, { steps: v.pilot.steps, vario: mode !== 'menu', presence: mode === 'menu' ? 0.4 : mode === 'loading' ? 0.6 : mode === 'replay' && !this.replay?.playing ? 0 : 1 }));
     } else {
       this.sound.update(dt, null);
       this.shiftView(dt);
@@ -922,7 +931,7 @@ export class App {
     // the graphics card had to start again in the middle of something
     if (this.curtain.up && mode !== 'menu' && mode !== 'loading' && (this.look() || performance.now() - this.curtain.since > 12000)) this.uncover();
     // what nobody sees is drawn only now and then, to get everything onto the graphics card
-    if (!this.curtain.up || this.calm > 2 || this.hidden++ % 3 === 0) stage.render(this.time);
+    if (!this.curtain.up || (!stage.building && (this.calm > 2 || this.hidden++ % 3 === 0))) stage.render(this.time);
     const p = s?.g.pos;
     const edge = mode !== 'menu' ? { left: 0, right: 0 } : stage.seen.width < 760 ? { left: stage.seen.width, right: 0 } : this.menu.covered();
     this.labels.update(dt, stage.camera, stage.width, stage.height, p && this.rig.mode !== 'pilot' ? s!.phase === 'fly' ? { x: p[0], y: p[1] + 2.6, z: p[2], r: 5.4 } : { x: p[0], y: p[1], z: p[2], r: 1.6 } : undefined, edge.left, edge.right, mode === 'menu' ? [] : this.hud.covers());

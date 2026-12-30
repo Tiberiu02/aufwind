@@ -48,18 +48,20 @@ export class Surveyed {
   private time = 0;
   private frame = 0;
   private closed = false;
+  /** Pieces that will be asked for as soon as there is room. */
+  private wanted = 0;
   /** Called when houses have come or gone between these local x and z. */
   onChange: (x0: number, z0: number, x1: number, z1: number) => void = () => {};
 
   constructor(private readonly geo: GeoFrame, private readonly terrain: Terrain, private readonly reach: number, private readonly material: THREE.Material, private readonly shadows: SunShadows, private readonly free: BuildingRequest['free'], private readonly known: (x: number, z: number) => Known | null) {
     this.worker = new Worker(new URL('../workers/buildings.worker.ts', import.meta.url), { type: 'module' });
-    this.worker.onmessage = (e: MessageEvent<BuildingReply>) => this.arrive(e.data);
+    this.worker.onmessage = (e: MessageEvent<BuildingReply>) => void this.arrive(e.data);
     void this.find().catch(() => { /* the guessed houses stay */ });
   }
 
   /** The newest edition, and the grid it is cut into. */
   private async find() {
-    const read = async (u: string) => (await download(u, (r) => r.json() as Promise<Tileset>))!, all = await read(`${HOME}tileset.json`);
+    const read = async (u: string) => (await download(u, (r) => r.json() as Promise<Tileset>, undefined, 4, true))!, all = await read(`${HOME}tileset.json`);
     const [sb3, sb2] = await Promise.all(EDITIONS.map(async (e): Promise<Grid> => {
       const uri = (all.root.children ?? []).map((c) => c.content?.uri ?? '').find((u) => u.includes(e))!, box = (await read(HOME + uri)).root.boundingVolume.region!.map((v) => (v * 180) / Math.PI);
       return { url: HOME + uri.replace(/[^/]*$/, ''), w: box[0], s: box[1], dx: box[2] - box[0], dy: box[3] - box[1] };
@@ -88,18 +90,20 @@ export class Surveyed {
 
   /** Pieces near the eye that are still on their way. */
   get todo() {
-    let n = this.waits.size;
+    let n = Math.max(this.waits.size, this.wanted);
     if (this.grids) for (const l of this.later) n += l.length ? 1 : 0;
     return n;
   }
 
-  update(dt: number, cam: THREE.Vector3) {
+  /** @param hidden nobody sees the picture yet, and waits for it */
+  update(dt: number, cam: THREE.Vector3, hidden = false) {
     this.time += dt;
-    if (!this.grids || this.frame++ % 15) return;
+    if (!this.grids || this.frame++ % (hidden ? 3 : 15)) return;
     for (const l of this.later.splice(0)) for (let i = 0; i < l.length; i += 2) this.worth.add(this.cell(l[i], l[i + 1]).join('/'));
     const up = cam.y - this.terrain.heightAt(cam.x, cam.z), R = Math.sqrt(Math.max(0, this.reach ** 2 - up * up));
     for (const [k, p] of this.pieces) if (p.state !== 'asked' && this.away(p, k, cam) > this.reach * 1.35) { this.drop(p); this.pieces.delete(k); }
-    if (R < 60 || this.waits.size >= 3) return;
+    this.wanted = 0;
+    if (R < 60) return;
     const [a, b] = this.cell(cam.x - R, cam.z + R), [c, d] = this.cell(cam.x + R, cam.z - R), want: { k: string; far: number }[] = [];
     for (let y = b; y <= d; y++) for (let x = a; x <= c; x++) {
       if (!this.worth.has(`${x}/${y}`)) continue;
@@ -107,7 +111,8 @@ export class Surveyed {
       if (far < R + m.r * 0.6) for (const k of this.next(x, y)) if (!want.some((w) => w.k === k)) want.push({ k, far });
     }
     want.sort((p, q) => p.far - q.far);
-    for (const w of want.slice(0, 3 - this.waits.size)) this.ask(w.k);
+    this.wanted = want.length;
+    for (const w of want.slice(0, Math.max(0, 3 - this.waits.size))) this.ask(w.k);
   }
 
   private middle(k: string) {
@@ -128,16 +133,16 @@ export class Surveyed {
     this.worker.postMessage({ id, url: `${this.grids![k.slice(0, 3) as (typeof EDITIONS)[number]].url}${k.slice(4)}.b3dm`, origin: this.geo.origin, ox: p.ox, oz: p.oz, half: m.r, n, heights, free: this.free } satisfies BuildingRequest, [heights.buffer]);
   }
 
-  private arrive(r: BuildingReply) {
-    const p = this.waits.get(r.id);
-    this.waits.delete(r.id);
+  private async arrive(r: BuildingReply) {
+    const p = this.waits.get(r.id), m = r.mesh;
     if (!p || this.closed) return;
-    if (!r.mesh?.index.length) { p.state = 'none'; if (r.failed) p.rest = this.time + 60; return; }
-    const m = r.mesh;
+    if (!m?.index.length) { this.waits.delete(r.id); p.state = 'none'; if (r.failed) p.rest = this.time + 60; return; }
+    p.known = new Uint8Array(m.info.length / INFO);
+    await this.paint(p, m);
+    this.waits.delete(r.id);
+    if (this.closed) return;
     p.state = 'here';
     p.data = m;
-    p.known = new Uint8Array(m.info.length / INFO);
-    this.paint(p, m);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(m.position, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(m.normal, 4, true));
@@ -163,10 +168,12 @@ export class Surveyed {
     this.onChange(p.ox + k.x, p.oz + k.z, p.ox + k.x + k.w * MASK, p.oz + k.z + k.h * MASK);
   }
 
-  /** Walls as the guessed house had them, roofs in the colour of the photo. */
-  private paint(p: Piece, m: SolidMesh) {
+  /** Walls as the guessed house had them, roofs in the colour of the photo. A few milliseconds at a time: there may be hundreds. */
+  private async paint(p: Piece, m: SolidMesh) {
+    let since = performance.now();
     const { info, tips, color, normal } = m, rgb: [number, number, number] = [0, 0, 0], eaves = boards(true);
     for (let b = 0, n = info.length / INFO; b < n; b++) {
+      if (performance.now() - since > 2.5) { await new Promise((r) => setTimeout(r, 0)); since = performance.now(); if (this.closed) return; }
       const at = (k: number) => info[b * INFO + k], x = p.ox + at(0), z = p.oz + at(1), seen: [number, number, number][] = [];
       let known = this.known(x, z);
       for (let k = 0; k < 4; k++) {
@@ -203,18 +210,22 @@ export class Surveyed {
     p.data = null;
   }
 
-  /** Does a surveyed house stand on most of these places (x, z in local metres)? */
+  /** Does a surveyed house stand where this outline is (corners `from` to `to` of x, z pairs)? */
   covers(pts: ArrayLike<number>, from: number, to: number, ox: number, oz: number): boolean {
-    let on = 0;
-    for (const p of this.pieces.values()) {
-      const k = p.mesh && p.data?.mask;
-      if (!k) continue;
-      for (let i = from; i < to; i++) {
-        const x = Math.round((pts[i * 2] + ox - p.ox - k.x) / MASK), z = Math.round((pts[i * 2 + 1] + oz - p.oz - k.z) / MASK);
-        if (x >= 0 && z >= 0 && x < k.w && z < k.h && k.on[z * k.w + x]) on++;
+    let cx = 0, cz = 0, on = 0;
+    const n = to - from;
+    for (let i = from; i < to; i++) { cx += pts[i * 2] / n; cz += pts[i * 2 + 1] / n; }
+    // half-way and most of the way to every corner: maps rarely agree about the walls themselves
+    for (let i = from; i < to; i++) for (const t of [0.45, 0.8]) {
+      const x = cx + (pts[i * 2] - cx) * t + ox, z = cz + (pts[i * 2 + 1] - cz) * t + oz;
+      for (const p of this.pieces.values()) {
+        const k = p.mesh && p.data?.mask;
+        if (!k) continue;
+        const u = Math.round((x - p.ox - k.x) / MASK), v = Math.round((z - p.oz - k.z) / MASK);
+        if (u >= 0 && v >= 0 && u < k.w && v < k.h && k.on[v * k.w + u]) { on++; break; }
       }
     }
-    return on >= (to - from) * 0.4;
+    return on > n * 0.6; // of two per corner
   }
 
   /** Rectangles around the houses here that the map does not know, for collisions. */

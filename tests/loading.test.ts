@@ -8,11 +8,13 @@ import type { FromWorker, NodeRequest, ToWorker } from '../src/workers/protocol'
 const ground = (x: number, z: number) => 1500 + 900 * Math.sin(x / 2900) * Math.cos(z / 3700) + 500 * Math.sin(x / 700 + z / 900) + 60 * Math.sin(x / 90) * Math.sin(z / 80);
 
 const geo = new GeoFrame({ lat: 46.7, lon: 7.8 });
+let now = 1000;
 const jobs: { w: { onmessage?: (e: { data: FromWorker }) => void }; m: ToWorker }[] = [];
 beforeAll(() => {
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
   vi.stubGlobal('Worker', class { onmessage?: () => void; postMessage(m: ToWorker) { if (m.type === 'node' || m.type === 'grid') jobs.push({ w: this, m }); } terminate() {} });
 });
-afterAll(() => { vi.unstubAllGlobals(); });
+afterAll(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const gl = new Proxy({}, { get: (_t, k) => (typeof k === 'string' && k === k.toUpperCase() ? 1 : () => ({})) });
 const renderer = { getContext: () => gl, properties: { get: () => ({ __webglTexture: {} }) }, initTexture() {}, copyTextureToTexture() {}, state: { activeTexture() {} } } as unknown as THREE.WebGLRenderer;
@@ -40,9 +42,12 @@ async function load(hidden: boolean, survey: boolean, n = 3) {
   }
   let asked = 0, pictures = 0;
   const settle = (h: boolean) => {
-    for (let k = 0; k < 4000; k++) {
+    // finer pieces need a while to take over after they have arrived
+    for (let k = 0, calm = 0; k < 4000; k++) {
+      now += 16;
       t.update(cam, 900, 6, h); pictures++;
-      if (!t.pending) return true;
+      calm = t.pending ? 0 : calm + 1;
+      if (calm > (h ? 0 : 80)) return true;
       for (const j of jobs.splice(0, n)) { asked++; j.w.onmessage!({ data: answer(j.m as NodeRequest) }); }
     }
     return false;
@@ -95,5 +100,41 @@ describe('terrain behind the curtain', { timeout: 40000 }, () => {
       expect(shown(f.t).every((p) => p.px <= 2.001 || p.z >= 18)).toBe(true);
     }
     expect(f.t.gpuNodes).toBeLessThan(400);
+  });
+});
+
+describe('flying over the terrain', { timeout: 60000 }, () => {
+  it('never makes the ground jump when its detail changes', async () => {
+    const { t, cam, look } = await load(false, false);
+    const { coarser } = await import('../src/world/grid');
+    type Drawn = Piece & { like: number; heights: Float32Array; parent: Drawn | null };
+    const N = 32, V = N + 1, ways = new Map<Drawn, ReturnType<typeof coarser>>(), focal = 900 / (2 * Math.tan((29 * Math.PI) / 180));
+    /** Height of the ground as it is drawn, with what the graphics card adds to it. */
+    const drawn = (x: number, z: number) => {
+      const on = (shown(t) as Drawn[]).filter((q) => x >= q.ox && z >= q.oz && x < q.ox + q.size && z < q.oz + q.size), n = on[0];
+      expect(on.length).toBeLessThan(2);
+      if (!n) return NaN;
+      if (!ways.has(n)) ways.set(n, coarser(n.heights, n.parent?.heights ?? null, N, n.x & 1, n.y & 1));
+      const w = ways.get(n)!, cell = (n.px * 512) / N, thin = Math.min(1, Math.max(0, 1 - (cell - 9.5) / 3)), at = (k: number) => n.heights[k] + (w.half[k] * thin) * (1 - n.like) + w.parent[k] * n.like;
+      const u = ((x - n.ox) / n.size) * N, v = ((z - n.oz) / n.size) * N, i = u | 0, j = v | 0, a = u - i, b = v - j, k = j * V + i;
+      return a + b <= 1 ? at(k) + (at(k + 1) - at(k)) * a + (at(k + V) - at(k)) * b : at(k + V + 1) + (at(k + V) - at(k + V + 1)) * (1 - a) + (at(k + 1) - at(k + V + 1)) * (1 - b);
+    };
+    const points = Array.from({ length: 400 }, (_, k) => ({ x: ((k % 20) - 10) * 130 + 17, z: -300 - ((k / 20) | 0) * 190 }));
+    let worst = 0, changes = 0, was = points.map(() => NaN), pieces = '';
+    for (let f = 0; f < 900; f++) {
+      now += 16;
+      look(0, -f * 1.2, 0); // seventy metres a second, straight ahead
+      cam.position.y += 260;
+      cam.updateMatrixWorld();
+      t.update(cam, 900, 2, false);
+      for (const j of jobs.splice(0, 2)) j.w.onmessage!({ data: answer(j.m as NodeRequest) });
+      const h = points.map((p) => drawn(p.x, p.z)), list = shown(t).map((q) => `${q.z}/${q.x}/${q.y}`).sort().join();
+      if (list !== pieces) changes++;
+      pieces = list;
+      if (f > 5) h.forEach((v, k) => { const p = points[k], d = Math.hypot(p.x - cam.position.x, p.z - cam.position.z, v - cam.position.y); if (p.z < cam.position.z - 60 && Number.isFinite(v - was[k])) worst = Math.max(worst, (Math.abs(v - was[k]) / d) * focal); });
+      was = h;
+    }
+    expect(changes).toBeGreaterThan(20);
+    expect(worst).toBeLessThan(0.1); // pixels from one picture to the next; ten times as much when finer pieces replace coarser ones at once
   });
 });

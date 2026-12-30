@@ -49,19 +49,22 @@ export class GliderView {
   }
 
   private legsOut = false;
+  /** Seconds since the feet left the ground; counted here because a replay knows only the phases. */
+  private aloft = 99;
   /** What the pilot does at this moment of the flight. */
-  private poseOf(s: Session): Pose {
+  private poseOf(s: Session, dt: number): Pose {
+    this.aloft = s.phase !== 'fly' ? 0 : s.agl > 12 ? 99 : this.aloft + dt;
     if (s.phase === 'crashed') return 'fallen';
     if (s.phase === 'water') return 'afloat';
     if (s.phase !== 'fly') return s.runSpeed > 0.3 ? 'run' : 'stand';
     // Runs on for a moment and leaves the legs down until there is air below; out of the seat again for the landing, but not while soaring low.
-    this.legsOut = s.flightTime < 3.2 || (this.legsOut ? s.agl < 14 && (s.vario < 0.3 || s.agl < 5) : s.agl < 9 && (s.vario < -0.4 || s.agl < 3));
-    return s.flightTime < 1.3 ? 'run' : this.legsOut ? 'stand' : 'fly';
+    this.legsOut = this.aloft < 3.2 || (this.legsOut ? s.agl < 14 && (s.vario < 0.3 || s.agl < 5) : s.agl < 9 && (s.vario < -0.4 || s.agl < 3));
+    return this.aloft < 1.3 ? 'run' : this.legsOut ? 'stand' : 'fly';
   }
 
   /** @param ground height of the ground, for the feet and for cloth that lies on it */
   update(time: number, dt: number, s: Session, ground: (x: number, z: number) => number) {
-    const pose = this.poseOf(s), { canopyPitch, inflation } = s;
+    const pose = this.poseOf(s, dt), { canopyPitch, inflation } = s;
     const g = this.g;
     this.bodyQ.set(g.q[0], g.q[1], g.q[2], g.q[3]);
     this.group.position.set(g.pos[0], g.pos[1] - this.pilot.drop, g.pos[2]);
@@ -113,26 +116,21 @@ export class GliderView {
     }
     this.shade = this.shade < 0 ? k : damp(this.shade, k, 18, dt);
     const L = shared.uSunLight.value, col = this.canopy.color, q = 0.16 * this.shade * Math.max(0, s.y);
+    // a reflecting screen is as bright as the day, but always to be read
+    this.pilot.screen.material.color.setScalar(clamp(0.45 + 0.55 * (L.y * Math.max(0, s.y) + shared.uAmbient.value.y) * shared.uExposure.value, 0.5, 1));
     this.pilot.setLight(1 - 0.86 * this.shade, L.x * col.x * q, L.y * col.y * q, L.z * col.z * q);
   }
 
-  /** Draw the shadow picture and set up the projection for the terrain shader. */
-  renderShadow(renderer: THREE.WebGLRenderer, camera: THREE.Camera, groundY: number) {
-    const s = shared.uSunDir.value;
-    if (s.y < 0.06) { shared.uGliderShade.value = 0; return; }
-    const g = this.g;
-    const h = Math.max(0, g.pos[1] - groundY);
-    const dist = h / s.y;
-    // At this distance the sun's disc blurs the edges by dist / 107.
-    const blur = dist / 107;
-    const fade = clamp01(1.25 - blur / 7);
-    if (fade <= 0) { shared.uGliderShade.value = 0; return; }
+  /** Pictures since the shadow was last drawn. */
+  private since = 3;
+  /** The glider as the sun sees it. */
+  private shadowPicture(renderer: THREE.WebGLRenderer) {
+    const { g, shadowCam: c } = this, s = shared.uSunDir.value;
     this.shadowHolder.position.set(0, 0, 0);
     this.shadowHolder.quaternion.copy(this.group.quaternion);
     this.canopy.shadow.position.copy(this.canopy.group.position);
     this.canopy.shadow.quaternion.copy(this.canopy.group.quaternion);
     this.pilot.figure(this.figure);
-    const c = this.shadowCam;
     // a picture that just holds both the wing, wherever it is, and the pilot
     const wing = new THREE.Vector3(0, g.canopyY - 1, 0).applyQuaternion(this.canopy.group.quaternion).add(this.canopy.group.position), mid = new THREE.Vector3(0, g.pilotY - 0.3, 0);
     const R = Math.hypot(wing.distanceTo(mid) / 2, g.arcRadius * Math.sin(g.arcHalf)) + 1.3;
@@ -155,6 +153,23 @@ export class GliderView {
     renderer.setRenderTarget(old);
     renderer.setClearColor(cc, ca);
     renderer.autoClear = auto;
+  }
+
+  /** Draw the shadow picture and set up the projection for the terrain shader. */
+  renderShadow(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, groundY: number) {
+    this.pilot.seen((2 * camera.position.distanceTo(this.group.position)) / (camera.projectionMatrix.elements[5] * renderer.domElement.height));
+    const s = shared.uSunDir.value;
+    if (s.y < 0.06) { shared.uGliderShade.value = 0; return; }
+    const g = this.g;
+    const h = Math.max(0, g.pos[1] - groundY);
+    const dist = h / s.y;
+    // At this distance the sun's disc blurs the edges by dist / 107.
+    const blur = dist / 107;
+    const fade = clamp01(1.25 - blur / 7);
+    if (fade <= 0) { shared.uGliderShade.value = 0; return; }
+    const c = this.shadowCam;
+    // high up it is a soft stain: now and then a new picture of it will do, moved along with the glider
+    if (blur < 1.2 || ++this.since % 4 === 0) this.shadowPicture(renderer);
     // camera-relative point -> shadow picture
     const at = this.group.position, rel = new THREE.Matrix4().makeTranslation(camera.position.x - at.x, camera.position.y - at.y, camera.position.z - at.z);
     const m = new THREE.Matrix4().multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse);
@@ -162,7 +177,7 @@ export class GliderView {
     shared.uGliderMat.value.copy(bias).multiply(m).multiply(rel);
     shared.uGliderMap.value = this.target.texture;
     shared.uGliderShade.value = lerp(0, 0.8, fade);
-    shared.uGliderLod.value = Math.max(0.4, Math.log2((blur * SHADOW_RES) / (2 * R)));
+    shared.uGliderLod.value = Math.max(0.4, Math.log2((blur * SHADOW_RES) / (2 * c.right)));
   }
 
   setFirstPerson(v: boolean) {

@@ -143,6 +143,33 @@ function depthMap(h: Float32Array, n: number, k: number): Float32Array {
   return out;
 }
 
+/** Keeps the highest cell of a map at hand while parts of it are lowered; the first one in reading order when several are equal. */
+class Peaks {
+  private readonly m: number;
+  private readonly at: Int32Array;
+  private readonly top: Float64Array;
+  constructor(private readonly n: number, private readonly value: (o: number) => number) {
+    this.m = Math.ceil(n / 16);
+    this.at = new Int32Array(this.m * this.m);
+    this.top = new Float64Array(this.m * this.m);
+    this.update(0, 0, n - 1, n - 1);
+  }
+  update(i0: number, j0: number, i1: number, j1: number) {
+    const { n, m, value } = this;
+    for (let bj = j0 >> 4; bj <= j1 >> 4; bj++) for (let bi = i0 >> 4; bi <= i1 >> 4; bi++) {
+      let w = 0, at = -1;
+      for (let j = bj * 16; j < Math.min(n, bj * 16 + 16); j++) for (let o = j * n + bi * 16, e = Math.min(j * n + n, o + 16); o < e; o++) { const v = value(o); if (v > w) { w = v; at = o; } }
+      this.top[bj * m + bi] = w; this.at[bj * m + bi] = at;
+    }
+  }
+  /** Index of the highest cell, -1 if nothing is above 0. */
+  best() {
+    let w = 0, at = -1;
+    for (let b = 0; b < this.at.length; b++) if (this.top[b] > w || (this.top[b] === w && w > 0 && this.at[b] < at)) { w = this.top[b]; at = this.at[b]; }
+    return at;
+  }
+}
+
 export class Weather {
   readonly cond: Conditions;
   t = 0;
@@ -226,7 +253,7 @@ export class Weather {
     c.fields = r.fields;
     this.maps = r.maps;
     await land;
-    this.placeThermals();
+    await this.placeThermals();
     this.tickThermals(0);
     this.ready = true;
   }
@@ -245,7 +272,7 @@ export class Weather {
       c.fields = r.fields;
       this.coarse = c;
       this.maps = r.maps;
-      this.placeThermals(this.thermals.filter((t) => c.inside(t.x, t.z, 600)));
+      await this.placeThermals(this.thermals.filter((t) => c.inside(t.x, t.z, 600)));
       this.tickThermals(0);
       this.nearTimer = 0;
       return true;
@@ -278,15 +305,17 @@ export class Weather {
     }
   }
 
-  private placeThermals(keep: Thermal[] = []) {
-    const c = this.coarse!, n = c.n, s = this.s, k = this.cond.thermals;
-    this.thermals = [];
-    if (k <= 0.01) return;
+  /** Looks at every place in the country, a few milliseconds at a time, so that flying never stutters. */
+  private async placeThermals(keep: Thermal[] = []) {
+    const c = this.coarse!, n = c.n, s = this.s, k = this.cond.thermals, list: Thermal[] = [];
+    if (k <= 0.01) { this.thermals = list; return; }
+    let since = performance.now();
+    const rest = async () => { if (performance.now() - since > (this.ready ? 2.5 : 10)) { await new Promise((r) => setTimeout(r, 0)); since = performance.now(); } };
     const R = rng(s.seed + (keep.length ? Math.round(c.ox + c.oz * 3) : 0)), h = c.heights, cell = c.cell;
     const pot = new Float32Array(n * n);
     const rgb: [number, number, number] = [0, 0, 0];
     const tp = Math.max(2, Math.round(550 / cell));
-    for (let j = tp; j < n - tp; j++) for (let i = tp; i < n - tp; i++) {
+    for (let j = tp; j < n - tp; j++, await rest()) for (let i = tp; i < n - tp; i++) {
       const o = j * n + i;
       const gx = (h[o + 1] - h[o - 1]) / (2 * cell), gz = (h[o + n] - h[o - n]) / (2 * cell);
       const l = 1 / Math.sqrt(1 + gx * gx + gz * gz);
@@ -301,22 +330,24 @@ export class Weather {
       if (h[o] > this.cond.base - 250) cover *= 0.15;
       pot[o] = Math.pow(sun, 1.3) * cover * (0.55 + 0.75 * tpi + 0.35 * Math.min(1, Math.hypot(gx, gz)));
     }
+    let peaks: Peaks[] = [];
     const suppress = (x: number, z: number, metres: number) => {
-      const r = metres / cell, ci = (x - c.ox) / cell, cj = (z - c.oz) / cell;
-      for (let j = Math.max(0, Math.floor(cj - r)); j < Math.min(n, cj + r); j++) for (let i = Math.max(0, Math.floor(ci - r)); i < Math.min(n, ci + r); i++) {
+      const r = metres / cell, ci = (x - c.ox) / cell, cj = (z - c.oz) / cell, i0 = Math.max(0, Math.floor(ci - r)), j0 = Math.max(0, Math.floor(cj - r)), i1 = Math.min(n - 1, Math.floor(ci + r)), j1 = Math.min(n - 1, Math.floor(cj + r));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
         const d = Math.hypot(i - ci, j - cj) / r;
         if (d < 1) pot[j * n + i] *= d * d * d * 0.6;
       }
+      for (const p of peaks) p.update(i0, j0, i1, j1);
     };
     let first = 0;
     if (keep.length) for (const v of pot) first = Math.max(first, v);
-    for (const t of keep) { this.thermals.push(t); suppress(t.x, t.z, 1250); }
+    for (const t of keep) { list.push(t); suppress(t.x, t.z, 1250); }
     const push = (x: number, z: number, q: number, hot: boolean) => {
       const ground = c.height(x, z);
       if (ground !== ground) return;
       const depth = Math.max(200, this.cond.base - ground);
       const period = lerp(14, 24, R()) * 60;
-      this.thermals.push({
+      list.push({
         x, z, ground,
         strength: k * lerp(4.3, 8, clamp01(q)) * clamp(Math.pow(depth / 1500, 0.4), 0.55, 1.25),
         radius: lerp(125, 205, R()) * clamp(Math.pow(depth / 1500, 0.35), 0.6, 1.3),
@@ -343,15 +374,14 @@ export class Weather {
     for (const hs of s.hotspots) {
       if (!c.inside(hs.x, hs.z)) continue;
       if (s.launch && !s.coastal && Math.hypot(s.launch.x - hs.x, s.launch.z - hs.z) < 900) continue;
-      if (!this.thermals.some((t) => Math.hypot(t.x - hs.x, t.z - hs.z) < 800)) push(hs.x, hs.z, hs.strength, true);
+      if (!list.some((t) => Math.hypot(t.x - hs.x, t.z - hs.z) < 800)) push(hs.x, hs.z, hs.strength, true);
     }
     // Summits and ridges have the best triggers, but the lower slopes work too: every third one
     // is looked for there, so that a pilot who has sunk below the ridges finds a way up again.
     const deep = depthMap(h, n, Math.max(1, Math.round(900 / cell)));
-    for (let q = this.thermals.length; q < 112; q++) {
-      const low = q % 3 === 2;
-      let best = -1, v = 0, w = 0;
-      for (let o = 0; o < pot.length; o++) { const p = low ? pot[o] * deep[o] : pot[o]; if (p > w) { w = p; v = pot[o]; best = o; } }
+    peaks = [new Peaks(n, (o) => pot[o]), new Peaks(n, (o) => pot[o] * deep[o])];
+    for (let q = list.length; q < 112; q++, await rest()) {
+      const low = q % 3 === 2, best = peaks[low ? 1 : 0].best(), v = best < 0 ? 0 : pot[best];
       if (low && (best < 0 || v < first * 0.16)) continue;
       if (best < 0) break;
       if (!first) first = v;
@@ -359,6 +389,7 @@ export class Weather {
       const i = best % n, j = (best / n) | 0;
       push(c.ox + (i + R() - 0.5) * cell, c.oz + (j + R() - 0.5) * cell, v / first, false);
     }
+    this.thermals = list;
   }
 
   // ------------------------------------------------------------------ time
