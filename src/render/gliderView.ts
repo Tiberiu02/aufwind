@@ -4,7 +4,7 @@ import { clamp, clamp01, damp, lerp } from '../core/math';
 import type { Session } from '../game/session';
 import type { Glider } from '../sim/glider';
 import { CanopyView, HANG } from './canopy';
-import { PilotView, type Pose } from './pilot';
+import { PilotView, type PilotColors, type Pose } from './pilot';
 import { shared } from './shared';
 
 const SHADOW_RES = 256; // pixels a side of the shadow picture
@@ -25,10 +25,11 @@ export class GliderView {
   private swingX = 0;
   private swingZ = 0;
 
-  constructor(readonly g: Glider, screenTexture: THREE.Texture, high: boolean) {
+  /** @param suit what the pilot wears, if not the colours of the wing */
+  constructor(readonly g: Glider, screenTexture: THREE.Texture, high: boolean, suit?: PilotColors) {
     this.screenTexture = screenTexture;
     this.canopy = new CanopyView(g.spec, g, high);
-    this.pilot = new PilotView(g.spec, screenTexture);
+    this.pilot = new PilotView(g.spec, screenTexture, suit);
     this.pilot.group.position.y = g.pilotY + HANG;
     this.group.add(this.canopy.group, this.pilot.group);
     this.target = new THREE.WebGLRenderTarget(SHADOW_RES, SHADOW_RES, { format: THREE.RedFormat, type: THREE.UnsignedByteType, depthBuffer: false, samples: 4, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });

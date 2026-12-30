@@ -50,7 +50,7 @@ export interface Friend {
   flight: number;
   /** Until when his call is shown, ms. */
   called: number;
-  puppet: { wing: string; s: Session; view: GliderView } | null;
+  puppet: { s: Session; view: GliderView } | null;
   smoke: Smoke | null;
   told: boolean;
   /** When he last changed his wing or its colours, ms. */
@@ -530,8 +530,11 @@ export class Friends {
       const m = f.now!, about = f.about!, near = i < most && f.distance < (f.puppet?.view.group.visible ? CLOSE * 1.25 : CLOSE);
       if (near && !f.puppet) {
         const spec = this.specOf(about), s = new Session(spec, w.weather, w, w.geo, w.site.launch, w.site.landing);
-        f.puppet = { wing: spec.id, s, view: new GliderView(s.g, app.hud.deckTexture, quality === 'high' || quality === 'ultra') };
-        app.stage.scene.add(f.puppet.view.group);
+        // sewn like the player's own suit, which is there already: modelling another one would be felt in the middle of a flight
+        const suit = { jacket: '#3a6c9e', accent: (app.session?.wing ?? spec).colors.accent, helmet: '#f2f2ee', harness: '#363b43', trousers: '#4a525b' }, view = new GliderView(s.g, app.hud.deckTexture, quality === 'high' || quality === 'ultra', suit);
+        view.pilot.paint(spec.colors.accent);
+        f.puppet = { s, view };
+        app.stage.scene.add(view.group);
       }
       const p = f.puppet;
       if (p) {

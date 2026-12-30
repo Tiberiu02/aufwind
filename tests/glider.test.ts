@@ -29,6 +29,17 @@ describe('gliders match their data sheets', () => {
   }
 });
 
+describe('a wing that has been solved before', () => {
+  it('is exactly the same', () => {
+    // another name makes it another wing for the memory, but not for the air
+    for (const w of WINGS) {
+      const state = (g: Glider) => { const { spec: _, ...rest } = g as unknown as Record<string, unknown>; return JSON.stringify(rest, (_k, v: unknown) => (v instanceof Float64Array ? [...v] : v)); };
+      new Glider(w);
+      expect(state(new Glider({ ...w, colors: WINGS[0].colors }))).toBe(state(new Glider({ ...w, blurb: 'searched anew' })));
+    }
+  });
+});
+
 describe('behaviour in flight', () => {
   it('settles into its trim glide and stays level', () => {
     const g = new Glider(wingById('kite'));

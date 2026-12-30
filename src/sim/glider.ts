@@ -78,6 +78,9 @@ export const TUNE = {
   lastBrake: 5 * DEG,
 };
 
+/** The first glider of every kind has searched for its coefficients; the next flight, and friends on the same wing, need not. */
+const solved = new Map<string, Glider>();
+
 export class Glider {
   readonly spec: WingSpec;
   readonly mass: number;
@@ -632,7 +635,14 @@ export class Glider {
 
   /** Solve rigging angle and drag so the glider meets its data sheet at trim and at full speed. */
   private calibrate() {
-    const s = this.spec;
+    const s = this.spec, key = JSON.stringify([{ ...s, colors: 0 }, TUNE]), like = solved.get(key);
+    if (like) {
+      this.iota0 = like.iota0; this.cd0 = like.cd0; this.iotaBar = like.iotaBar; this.cdBar = like.cdBar; this.earSlope = like.earSlope;
+      this.alphaBar.set(like.alphaBar); this.alphaTrim.set(like.alphaTrim); this.glideTable.set(like.glideTable);
+      this.steady(0, 0, RHO_REF, 1); // leaves everything else as the search does
+      return;
+    }
+    solved.set(key, this);
     const fit = (bar: number, speed: number, glide: number, get: () => [number, number], set: (i: number, d: number) => void) => {
       const res = () => {
         const r = this.steady(0, bar);
