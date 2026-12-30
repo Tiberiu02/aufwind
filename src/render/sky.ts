@@ -35,10 +35,10 @@ void main() {
   vec3 c = skyRadiance(d);
   if (d.y > 0.02 && uCirrus > 0.0) c = cirrus(d, c);
   float cs = dot(d, uSunDir);
-  float disc = smoothstep(0.99994, 0.99997, cs);
-  vec3 sun = uSunLight / max(max(uSunLight.r, uSunLight.g), max(uSunLight.b, 0.05));
-  float up = smoothstep(-0.012, 0.004, d.y);
-  c += sun * up * (disc * 40.0 + 0.55 * pow(max(cs, 0.0), 1800.0) + 0.05 * pow(max(cs, 0.0), 90.0)) / max(uExposure, 0.2);
+  if (cs > 0.9 && d.y > -0.012) {
+    vec3 sun = uSunLight / max(max(uSunLight.r, uSunLight.g), max(uSunLight.b, 0.05));
+    c += sun * smoothstep(-0.012, 0.004, d.y) * (smoothstep(0.99994, 0.99997, cs) * 40.0 + 0.55 * pow(cs, 1800.0) + 0.05 * pow(cs, 90.0)) / max(uExposure, 0.2);
+  }
   if (uFog.z > 0.0) {
     vec3 ext = vec3(1.0), ins = vec3(0.0);
     fogged(d * 90000.0, ext, ins);
