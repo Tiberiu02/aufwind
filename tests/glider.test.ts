@@ -107,4 +107,42 @@ describe('behaviour in flight', () => {
     expect(g.vel[1]).toBeGreaterThan(-1.8);
     expect(Math.abs(g.bank * DEG)).toBeLessThan(8);
   });
+
+  it('has hands that start and stop softly but reach the seat in half a second', () => {
+    const g = new Glider(wingById('kite'));
+    g.reset(0, 1000, 0, 0);
+    settle(g, input, 6);
+    let v = 0, before = 0, jerk = 0, t = 0, load = g.gLoad, kick = 0;
+    for (let i = 0; i < 240; i++) {
+      g.updateControls({ ...input, brakeL: 0.6, brakeR: 0.6 }, 1 / 240);
+      g.step(1 / 240, RHO);
+      const now = (g.brakeR - before) * 240;
+      jerk = Math.max(jerk, Math.abs(now - v)); v = now; before = g.brakeR;
+      kick = Math.max(kick, Math.abs(g.gLoad - load) * 240); load = g.gLoad;
+      if (!t && g.brakeR > 0.57) t = i / 240;
+    }
+    expect(jerk).toBeLessThan(0.4); // the hand's speed never jumps
+    expect(kick).toBeLessThan(2.5); // and nor does the load, g per second
+    expect(t).toBeLessThan(0.5);
+  });
+
+  it('falls behind the pilot on flying into rising air and dives where it ends', () => {
+    const g = new Glider(wingById('kite'));
+    g.reset(0, 1000, 0, 0);
+    settle(g, input, 12);
+    const level = g.pitch, z0 = g.pos[2];
+    let back = 0, dive = 0, i = 0;
+    for (let d = 0; d < 260; d = z0 - g.pos[2], i++) {
+      const up = 2 * Math.min(1, Math.max(0, d / 15)) * Math.min(1, Math.max(0, (130 - d) / 15));
+      for (let k = 0; k < g.windS.length; k += 3) g.windS[k + 1] = up;
+      g.windP[1] = up;
+      g.step(1 / 240, RHO);
+      const p = (g.pitch - level) * DEG;
+      if (d < 45) back = Math.max(back, p); else if (d > 120) dive = Math.min(dive, p);
+    }
+    expect(back).toBeGreaterThan(2);
+    expect(back).toBeLessThan(10);
+    expect(dive).toBeLessThan(-4);
+    expect(dive).toBeGreaterThan(-15);
+  });
 });

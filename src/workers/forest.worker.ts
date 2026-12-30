@@ -12,6 +12,7 @@ import { clamp, hash2, lerp, smoothstep } from '../core/math';
 import { fill } from '../world/sources';
 import { FLORA_SPECIES, FOREST_SPLIT } from './layout';
 import { HALF, LIDAR, SCALE, heights } from './lidar';
+import { unveil } from './veil';
 
 export interface ForestRequest {
   id: number;
@@ -35,10 +36,13 @@ export interface ForestRequest {
   alt: [number, number, number, number];
   /** Share of trees kept, for slow devices. */
   density: number;
-  /** Colour balance of the photo, linear. */
+  /** Colour balance of the photo, linear, and the haze to take away. */
   tint: [number, number, number];
+  veil?: [number, number, number];
   /** Pieces of road: x, z, x, z from the north-west corner and half the width, m. */
   roads: Float32Array;
+  /** Outlines of houses: number of corners, then x, z of each. */
+  houses: Float32Array;
 }
 
 export interface ForestReply {
@@ -62,7 +66,7 @@ const WOOD = 1, WATER = 5, ICE = 4, ROCK = 3;
 const blob = (url: string) => download(url, blobOf, undefined, 3).catch(() => null);
 
 /** The part of the world covered by this tile, drawn from map tiles `dz` levels deeper. */
-async function picture(url: string, x: number, y: number, dz: number, size: number, smooth: boolean): Promise<Uint8ClampedArray | null> {
+async function picture(url: string, x: number, y: number, dz: number, size: number, smooth: boolean, veil?: readonly number[]): Promise<Uint8ClampedArray | null> {
   const k = 2 ** Math.max(0, dz), cv = new OffscreenCanvas(size, size), g = cv.getContext('2d', { willReadFrequently: true })!;
   g.imageSmoothingEnabled = smooth;
   let any = false;
@@ -88,6 +92,7 @@ async function picture(url: string, x: number, y: number, dz: number, size: numb
     })().catch(() => {}));
   }
   await Promise.all(jobs);
+  if (veil && any) unveil(g, size, veil);
   const px = any ? g.getImageData(0, 0, size, size).data : null;
   for (const m of used) m.close();
   return px;
@@ -143,7 +148,7 @@ async function plant(m: ForestRequest): Promise<ForestReply> {
   const mpp = m.size / N, seed = (m.x * 7349 + m.y * 9151) | 0;
   const names = FLORA_SPECIES[m.flora] as readonly string[], sp = (n: string) => Math.max(0, names.indexOf(n));
   const [photo, laser, mix] = await Promise.all([
-    picture(m.photoUrl, m.x, m.y, Math.min(1, m.photoMax - 16), N, true),
+    picture(m.photoUrl, m.x, m.y, Math.min(1, m.photoMax - 16), N, true, m.veil),
     m.lidar ? picture(LIDAR, m.x, m.y, 1, N, false) : Promise.resolve(null),
     m.lidar ? picture(MIX, m.x, m.y, -1, 64, false) : Promise.resolve(null),
   ]);
@@ -224,11 +229,13 @@ async function plant(m: ForestRequest): Promise<ForestReply> {
       return true;
     });
   }
-  if (m.roads.length) {
-    // nothing grows on the roads; where trees were measured, only trunks that would stand in the way are left out
+  if (m.roads.length || m.houses.length) {
+    // nothing grows on the roads and in houses; where trees were measured, only trunks that would stand in the way are left out
     const g = new OffscreenCanvas(N, N).getContext('2d', { willReadFrequently: true })!, R = m.roads;
     g.lineCap = 'round';
     for (let k = 0; k < R.length; k += 5) { g.lineWidth = (2 * (R[k + 4] + (laser ? 0.4 : dryLand(m) ? 0.8 : 2))) / mpp; g.beginPath(); g.moveTo(R[k] / mpp, R[k + 1] / mpp); g.lineTo(R[k + 2] / mpp, R[k + 3] / mpp); g.stroke(); }
+    g.lineWidth = 2.4 / mpp;
+    for (let k = 0, H = m.houses; k < H.length; k += 1 + H[k] * 2) { g.beginPath(); for (let i = 0; i < H[k]; i++) g.lineTo(H[k + 1 + i * 2] / mpp, H[k + 2 + i * 2] / mpp); g.closePath(); g.fill(); g.stroke(); }
     const on = g.getImageData(0, 0, N, N).data;
     trees = trees.filter((t) => on[(t.y * N + t.x) * 4 + 3] < 128);
   }

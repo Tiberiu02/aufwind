@@ -169,7 +169,9 @@ export class Clouds {
     this.mesh.renderOrder = 15;
     this.clouds.forEach((c, i) => { for (let p = 0; p < c.puffs.length / 6; p++) this.order.push({ i, p, d: 0 }); });
     this.shadowTex = new THREE.DataTexture(this.shadow, SHADOW_N, SHADOW_N, THREE.RedFormat, THREE.UnsignedByteType);
-    this.shadowTex.magFilter = this.shadowTex.minFilter = THREE.LinearFilter;
+    this.shadowTex.magFilter = THREE.LinearFilter;
+    this.shadowTex.minFilter = THREE.LinearMipmapLinearFilter; // blurred, it mirrors in lakes
+    this.shadowTex.generateMipmaps = true;
     this.shadowTex.unpackAlignment = 1;
     shared.uCloudMap.value = this.shadowTex;
     shared.uCloudRect.value.set(centre.x, centre.z, 1 / SHADOW_WIDE, 0);

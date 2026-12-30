@@ -3,7 +3,8 @@ import { WATER_GLSL } from '../render/water';
 export const TERRAIN_VERT = /* glsl */ `
 layout(location = 0) in vec3 position;
 layout(location = 1) in float aH;
-layout(location = 2) in vec4 aS;
+layout(location = 2) in vec4 aS; // way to the coarser piece, way to half the grid, level, sea
+uniform vec4 uLike; // how much it looks like the coarser piece, like half the grid, m of the ways, bias of the photo
 uniform vec4 uRel; // node corner x, z relative to the camera, size, -camera height
 uniform float uSkirt;
 out vec2 vUv;
@@ -13,7 +14,8 @@ out vec3 vExt;
 out vec3 vIns;
 void main() {
   vUv = position.xz;
-  vec3 rel = vec3(uRel.x + position.x * uRel.z, aH + uRel.w - position.y * uSkirt, uRel.y + position.z * uRel.z);
+  float h = aH + uLike.z * mix(aS.y * uLike.y, aS.x, uLike.x);
+  vec3 rel = vec3(uRel.x + position.x * uRel.z, h + uRel.w - position.y * uSkirt, uRel.y + position.z * uRel.z);
   vWater = aS.zw;
   vRel = rel;
   gl_Position = project(rel);
@@ -29,6 +31,7 @@ in vec2 vWater;
 in vec3 vExt;
 in vec3 vIns;
 uniform vec4 uRel;
+uniform vec4 uLike;
 uniform sampler2D uMap;    // the aerial photo
 uniform sampler2D uGeo;    // normal x, normal z, cavity, vegetation height
 uniform sampler2D uMask;   // water, paved, gravel path, things painted on the ground
@@ -93,8 +96,8 @@ vec4 face(vec2 p, float close, float far) {
 
 void main() {
   vec2 uv = uUv.xy + vUv * uUv.z;
-  vec3 raw = texture(uMap, uv).rgb, photo = grade(raw);
-  vec4 g = texture(uGeo, vUv), m = texture(uMask, vUv);
+  vec3 raw = texture(uMap, uv, uLike.w).rgb, photo = grade(raw); // blurred a little while it takes the place of a coarser one
+  vec4 g = texture(uGeo, vUv, uLike.x), m = texture(uMask, vUv, uLike.x);
   vec3 n = vec3(g.x * 2.00787 - 1.0, 0.0, g.y * 2.00787 - 1.0);
   n.y = sqrt(max(0.02, 1.0 - dot(n.xz, n.xz)));
   float lake = m.r * step(12.5, uDepthOfMap) * smoothstep(0.90, 0.975, n.y); // water does not climb the banks
@@ -137,9 +140,14 @@ void main() {
     }
   }
 #endif
+  // Woods seen from far away keep the green of their crowns, which haze and shade have taken from the photo.
+  float dry = (1.0 - lake) * (1.0 - smoothstep(0.3, 0.9, max(vWater.x, vWater.y)));
+  float grove = smoothstep(4.0, 8.0, g.a * 51.0) * (1.0 - trees) * dry * smoothstep(uFirn + 400.0, uFirn + 100.0, world.y);
+  photo = mix(photo, lumOf(photo) * vec3(0.82, 1.10, 0.50), 0.45 * grove);
+  photo *= 1.0 + 0.7 * dry * smoothstep(0.09, 0.01, lumOf(photo)); // the shadows of that day are not those of today
   float L = lumOf(bare);
   // Shadows in the photo are blue from the sky; the ground itself hardly ever is.
-  photo.b = mix(photo.b, min(photo.b, 0.88 * max(photo.r, photo.g)), (1.0 - smoothstep(0.05, 0.16, L)) * (1.0 - lake) * (1.0 - smoothstep(0.3, 0.9, max(vWater.x, vWater.y))));
+  photo.b = mix(photo.b, min(photo.b, 0.88 * max(photo.r, photo.g)), (1.0 - smoothstep(0.05, 0.16, L)) * dry);
   vec3 base = mix(photo, bare, m.a * trees);
   base = mix(base, mix(bare * 0.42, vec3(0.052, 0.042, 0.026), 0.62), wood * 0.85);
 
@@ -171,7 +179,7 @@ void main() {
 #ifdef NO_SEASON
   const float lies = 0.0;
 #else
-  float lies = snowOn(world, slope0), crowns = uSnow.y + uFall.x + uFall.y > 0.0 ? smoothstep(4.0, 8.0, g.a * 51.0) * (1.0 - trees) * smoothstep(2300.0, 2050.0, world.y) : 0.0;
+  float lies = snowOn(world, slope0), crowns = uSnow.y + uFall.x + uFall.y > 0.0 ? grove : 0.0;
 #endif
 #ifndef FAR
   bool buried = lies > 0.985 && wall < 0.01 && slope0.y > 0.80 && max(max(paved, path), max(wood, lake)) < 0.01;
@@ -192,16 +200,19 @@ void main() {
       if (w2 > 0.04) layer(5.0, pos, 3.0, w2);
       if (w3 > 0.04) layer(6.0, pos, 2.0, w3);
       if (paved > 0.04) layer(7.0, pos, 2.0, paved);
-      vec3 tone = mix(base, bare, 0.55 * (1.0 - wood));
+      // right in front the photo is only blots; further away it is sharper than anything else
+      vec3 tone = mix(base, bare, 0.55 * (1.0 - wood) * smoothstep(260.0, 60.0, dist));
       tone = mix(tone, mix(bare, vec3(0.115, 0.115, 0.12), 0.7), paved);
       tone = mix(tone, mix(bare, vec3(0.30, 0.27, 0.22), 0.45), path);
       vec4 k = gMat / gSum;
+      k.xyz = mix(k.xyz, vec3(0.0, 0.0, 1.0), w3 * (0.75 - 0.6 * smoothstep(0.35, 0.65, t0.z))); // the wind ripples sand in patches
       // the place decides the colour, the surface its light and dark; what the sun reaches is a little yellower
       vec3 paint = k.z * mix(vec3(1.0), vec3(1.10, 1.02, 0.70), clamp((k.z - 1.0) * 0.8, -0.5, 0.6) * max(green, wood));
       paint *= 0.79 + 0.42 * t0.z; // breaks the repetition
       albedo = mix(base, tone * paint, close);
       n = normalize(n + vec3(k.x, 0.0, k.y) * close * 0.85);
       open = mix(1.0, k.w, close);
+      albedo *= 1.0 - 0.38 * close * smoothstep(0.03, 0.35, m.r) * (1.0 - paved); // wet along the shore
     }
     if (rough > 0.01) {
       vec3 s0 = surface(8.0, pos, 3.0).xyz;
@@ -228,11 +239,12 @@ void main() {
     if (side.x > 0.0) { vec4 r = face(vec2(pos.y, -world.y), near, far); q += r * side.x; nr += vec3(0.0, -r.y, r.x) * side.x; }
     if (side.y > 0.0) { vec4 r = face(vec2(pos.x, -world.y), near, far); q += r * side.y; nr += vec3(r.x, -r.y, 0.0) * side.y; }
     nr = normalize(nr);
-    vec3 wide = textureLod(uGround, vUv, 4.0).rgb;
+    vec3 wide = textureLod(uGround, vUv, clamp(10.0 - log2(uRel.z), 0.0, 4.0)).rgb; // over some eight metres, whatever the size of the piece
     float fl = lumOf(wide);
     vec3 stone = mix(vec3(fl), wide, 0.45);
-    stone *= clamp(fl, 0.13, 0.33) / max(fl, 0.02);
-    vec3 rock = stone * q.z;
+    stone *= mix(0.15, 0.32, smoothstep(0.04, 0.32, fl)) / max(fl, 0.02); // dark in the photo is mostly shade: hardly any stone is that dark
+    // from further away the photo knows the bands and gullies of this very face
+    vec3 rock = stone * q.z * mix(1.0, clamp(lumOf(photo) / max(fl, 0.02), 0.55, 1.8), 0.75 * smoothstep(150.0, 900.0, dist));
     // grass and snow settle on the ledges
     float ledge = smoothstep(0.42, 0.66, nr.y + 0.10 * (q.w - 0.8));
     rock = mix(rock, bare * 0.85, ledge * max(green, 0.35 * smoothstep(2300.0, 1500.0, world.y)));
@@ -305,14 +317,16 @@ void main() {
     if (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) sunny *= 1.0 - uGliderShade * textureLod(uGliderMap, q.xy, uGliderLod).r;
   }
 #endif
-  float ao = clamp(1.0 + cavity * 0.55, 0.45, 1.2) * mix(0.55, 1.0, open) * (1.0 - 0.42 * wood);
-  vec3 light = uSunLight * nl * sunny * mix(0.72, 1.0, open) + uAmbient * (0.66 + 0.40 * n.y) * ao * (1.0 + 0.25 * (1.0 - sunny)) + uSunLight * uSunDir.y * 0.045 * (1.0 - 0.6 * n.y) * ao;
+  float ao = clamp(1.0 + cavity * 0.55, mix(0.45, 0.62, wall), 1.2) * mix(0.55, 1.0, open) * (1.0 - 0.42 * wood);
+  vec3 light = uSunLight * nl * sunny * mix(0.72, 1.0, open) + uAmbient * (0.66 + 0.40 * n.y) * ao * (1.0 + 0.25 * (1.0 - sunny)) + uSunLight * uSunDir.y * (0.085 - 0.067 * n.y) * ao; // steep places see the sunlit country across
   vec3 c = albedo * light;
 
   // ---- water: from the map close by, further out level ground that is bluer than it is red
   float blue = smoothstep(0.72, 0.9, raw.b / max(raw.g, 0.004)) * smoothstep(-0.012, 0.012, raw.b - raw.r * 1.02);
   float dark = smoothstep(0.06, 0.03, dot(raw, vec3(0.3, 0.6, 0.1))); // deep lakes are nearly black in some surveys, level meadows never are
-  float wet = max(smoothstep(0.75, 0.98, vWater.x) * max(blue, dark), smoothstep(0.35, 0.65, lake));
+  // far away the grid only knows where the lake surely is; from there to the shore the photo decides, not the corners of the grid
+  float level = smoothstep(0.03, 0.25, vWater.x) * smoothstep(0.980, 0.997, slope0.y);
+  float wet = max(max(smoothstep(0.75, 0.98, vWater.x) * max(blue, dark), level * blue), smoothstep(0.35, 0.65, lake));
   wet *= 1.0 - ice;
   // At sea level everything is water, except surf and beaches, which are bright.
   float sea = smoothstep(0.3, 0.95, vWater.y);

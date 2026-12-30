@@ -167,7 +167,7 @@ export class Film {
         const g = this.heightAt(shot.spot.x, shot.spot.z) + 1.7;
         if (shot.spot.y < g) shot.spot.y = g;
         if (kind === 'by' && shot.spot.y > mid.y + 28) continue;
-        if (this.solid(shot.spot.x, shot.spot.y, shot.spot.z) || [0.03, 0.27, 0.5, 0.75, 1].some((k) => !this.clear(shot.spot, rec.place(t + secs * k, a)))) continue;
+        if (this.solid(shot.spot.x, shot.spot.y, shot.spot.z) || [0.03, 0.15, 0.27, 0.38, 0.5, 0.62, 0.75, 0.88, 1].some((k) => !this.clear(shot.spot, rec.place(t + secs * k, a)))) continue;
       }
       this.last = kind;
       return shot;
@@ -208,17 +208,15 @@ export class Film {
   update(dt: number, t: number, pace: number, s: Session, cam: THREE.PerspectiveCamera) {
     const { subject, aim, a } = this;
     let q = this.shot;
-    const fresh = !q || t > q.until || t < q.from || this.lost > 0.6;
+    const fresh = !q || t > q.until || t < q.from || (this.lost > 0.6 && pace > 0);
     if (!q || fresh) {
       q = this.shot = this.next && Math.abs(t - this.next.from) < 0.2 * pace ? this.next : this.choose(t, pace || 1, s.phase === 'fly');
       this.next = null;
       this.lost = 0;
     }
-    const leapt = subject.update(dt * pace, s, fresh), { heading: c, air } = subject, size = s.g.flatSpan / 11.8;
+    const leapt = subject.update(dt * pace, s, fresh), { heading: c, air, tall: up } = subject, size = s.g.flatSpan / 11.8;
     this.clock += dt * Math.min(1, pace);
     const drift = Math.sin(q.phase + this.clock * 0.25), fixed = q.kind === 'by' || q.kind === 'tele';
-    // on foot the wing lies on the ground or stands overhead
-    const up = Math.max(air, 0.8 * smoothstep(1.2, 0.2, s.canopyPitch));
     aim.copy(subject.at);
     aim.addScaledVector(subject.up, lerp(1.4, 3 * size, up));
     if (pace && !this.next && q.until - t < 1.8 * pace && q.until < this.rec.length) this.plan(q.until, pace, size, cam.aspect);
@@ -267,10 +265,10 @@ export class Replay {
     this.bar.addEventListener('input', () => { this.t = Number(this.bar.value); this.film.seek(this.t); });
     // the film waits while the slider is held
     this.bar.addEventListener('pointerdown', () => { this.held = true; });
-    for (const e of ['pointerup', 'pointercancel', 'change'] as const) this.bar.addEventListener(e, () => { this.held = false; });
+    for (const e of ['pointerup', 'pointercancel', 'change'] as const) this.bar.addEventListener(e, () => { this.held = false; if (e !== 'change') this.bar.blur(); });
     this.clock = h('output');
-    const icon = (on: boolean) => svg(on ? '<path d="M8 5v14M16 5v14"/>' : '<path d="M7 4l12 8-12 8z" fill="currentColor"/>');
-    this.play = h('button', { class: 'tool', 'aria-label': 'Play or pause', onclick: () => { if (this.t >= rec.length) this.t = 0; this.playing = !this.playing; this.play.replaceChildren(icon(this.playing)); } }, icon(true));
+    this.play = h('button', { class: 'tool', title: 'Play or pause (space bar)', onclick: () => this.run(!this.playing) });
+    this.run(true);
     const pick = <T extends string | number>(label: string, opts: [T, string][], now: T, put: (v: T) => void) => {
       const e = h('select', { 'aria-label': label }, ...opts.map(([v, t]) => h('option', { value: String(v) }, t)));
       e.value = String(now);
@@ -283,7 +281,26 @@ export class Replay {
       h('button', { class: 'plain', onclick: () => hooks.photo() }, 'Take a photo'), h('button', { class: 'go', onclick: () => hooks.done() }, 'Done')));
     parent.append(this.root);
     this.root.addEventListener('pointermove', () => { this.quiet = 0; });
+    addEventListener('keydown', this.key);
   }
+
+  private run(on: boolean) {
+    if (on && this.t >= this.rec.length) this.t = 0;
+    this.playing = on;
+    this.play.ariaLabel = on ? 'Pause' : 'Play';
+    this.play.replaceChildren(svg(on ? '<path d="M8 5v14M16 5v14"/>' : '<path d="M7 4l12 8-12 8z" fill="currentColor"/>'));
+  }
+
+  /** The space bar stops and starts the film, the arrows go five seconds back and forth. */
+  private readonly key = (e: KeyboardEvent) => {
+    if (this.root.hidden || e.target instanceof HTMLSelectElement) return;
+    const step = e.code === 'ArrowLeft' ? -5 : e.code === 'ArrowRight' ? 5 : 0;
+    if (step) { this.t = clamp(this.t + step, 0, this.rec.length); this.film.seek(this.t); }
+    else if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)) this.run(!this.playing);
+    else return;
+    e.preventDefault();
+    this.quiet = 0;
+  };
 
   /** How fast time passes in the film, 0 while it stands. */
   get pace() {
@@ -293,9 +310,9 @@ export class Replay {
   /** Advances the playback and puts the glider in its place. */
   update(dt: number) {
     if (this.pace) this.t = Math.min(this.rec.length, this.t + dt * this.speed);
-    if (this.playing && this.t >= this.rec.length) { this.playing = false; this.play.replaceChildren(svg('<path d="M7 4l12 8-12 8z" fill="currentColor"/>')); }
+    if (this.playing && this.t >= this.rec.length) this.run(false);
     this.rec.restore(this.t, this.s);
-    if (!this.held) { this.bar.value = String(this.t); this.bar.blur(); }
+    if (!this.held) this.bar.value = String(this.t);
     const c = `${duration(this.t)} of ${duration(this.rec.length)}`;
     if (this.clock.textContent !== c) this.clock.textContent = c;
     this.quiet += dt;
@@ -308,6 +325,7 @@ export class Replay {
   }
 
   dispose() {
+    removeEventListener('keydown', this.key);
     this.rec.restore(this.rec.length, this.s);
     this.root.remove();
   }
