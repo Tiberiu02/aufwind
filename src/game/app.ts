@@ -14,7 +14,7 @@ import { Picker } from '../ui/picker';
 import { Menu, creditsPanel, pausePanel, reportPanel, resultText, settingsPanel } from '../ui/panels';
 import { Autopilot } from './autopilot';
 import { dailyFor, streak } from './daily';
-import { decodeDuel, encodeDuel, type Course } from './duel';
+import { decodeDuel, encodeDuel, type Course, type Duel } from './duel';
 import { painted, liveryById } from './liveries';
 import { scout, siteKey } from './anywhere';
 import { Judge, MEDALS, challengesFor, medalFor, raceLevels, type Challenge, type ChallengeId, type Medal } from './challenges';
@@ -102,7 +102,7 @@ export class App {
     this.rig = new CameraRig(this.stage.camera, (x, z) => this.world.heightAt(x, z), (x, y, z) => this.world.obstacle(x, y, z, 0.6) === 'house');
     this.hud = new Hud(ui, this.input, this.rig, this.units, this.store, { ears: () => this.act('ears'), pause: () => this.pause(), camera: () => this.act('camera'), mute: () => this.act('mute'), marks: () => this.marks() });
     this.menu = new Menu(ui, this.store, this.units, {
-      select: (site) => this.open(site),
+      select: (site) => { this.seeking = this.eager = null; this.failure = false; this.open(site); },
       weather: (c) => void this.world.setConditions(c).then(() => this.demo()),
       own: () => { const L = this.world.site.launch; new Picker(ui, this.units, L, (s) => this.menu.addOwn(s)); },
       glider: () => this.demo(),
@@ -129,18 +129,27 @@ export class App {
     this.open(site);
     // a launch somebody has shared
     const at = /^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(q.get('at') ?? '');
-    if (at) void this.find({ lat: clamp(Number(at[1]), -84, 84), lon: clamp(Number(at[2]), -180, 180) }).then((s) => { const d = s && duel ? decodeDuel(duel[1]) : null; if (s && d) this.menu.pickDuel(s, d); });
+    if (at) void this.find({ lat: clamp(Number(at[1]), -84, 84), lon: clamp(Number(at[2]), -180, 180) }, duel ? decodeDuel(duel[1]) : null);
     requestAnimationFrame(this.frame);
   }
 
-  private async find(p: { lat: number; lon: number }) {
+  /** While the launch in a link is being looked for, and the flight asked for meanwhile. */
+  private seeking: object | null = null;
+  private failure = false;
+  private eager: [boolean, boolean, boolean] | null = null;
+
+  private async find(p: { lat: number; lon: number }, rival: Duel | null) {
+    const take = (s: Site) => { this.menu.addOwn(s); if (rival) this.menu.pickDuel(s, rival); };
     const known = this.store.spots.find((s) => s.id === siteKey(p));
-    if (known) { this.menu.addOwn(known); return known; }
+    if (known) return take(known);
+    const me = this.seeking = {};
     this.menu.setStatus('Looking for the launch in the link');
-    const r = await scout(p, true).catch(() => null);
-    if (r?.ok) { this.menu.addOwn(r.site); return r.site; }
-    this.menu.setStatus(r ? r.why : 'The launch in the link could not be loaded.');
-    return null;
+    const r = await scout(p, true).catch(() => null), go = this.eager;
+    if (this.seeking !== me) return; // another site has been chosen meanwhile
+    this.seeking = this.eager = null;
+    if (!r?.ok) { this.failure = true; this.menu.setStatus(`The launch in the link cannot be flown. ${r ? r.why : 'The map servers do not answer.'}`); return; }
+    take(r.site);
+    if (go) this.fly(...go);
   }
 
   /** What the map shows besides the track: other pilots, race course, lift, and official landing fields nearby. */
@@ -240,10 +249,12 @@ export class App {
   // ------------------------------------------------------------------ flow
 
   fly(lesson: boolean, race = false, rings = false) {
+    if (this.seeking) { this.eager = [lesson, race, rings]; this.sound.start(); this.menu.setStatus('Looking for the launch in the link. You take off as soon as it is found'); return; }
     this.race = race;
     this.ringMode = rings;
     this.sound.start();
     this.lessonMode = lesson;
+    this.failure = false;
     this.menu.setStatus('Laying out the wing');
     this.mode = 'loading';
     this.loadingSince = performance.now();
@@ -584,8 +595,8 @@ export class App {
 
     if (!world.ready && (mode === 'menu' || mode === 'loading')) {
       this.waiting += dt;
-      if (this.waiting > 1.5) this.menu.setStatus(this.waiting > 9 && world.terrain.failures > 3 ? 'The map servers do not answer. Check the connection and reload the page.' : 'Loading the terrain');
-    } else if (this.waiting > 0) { this.waiting = 0; if (mode === 'menu') this.menu.setStatus(''); }
+      if (this.waiting > 1.5 && !this.seeking && !this.failure) this.menu.setStatus(this.waiting > 9 && world.terrain.failures > 3 ? 'The map servers do not answer. Check the connection and reload the page.' : 'Loading the terrain');
+    } else if (this.waiting > 0) { this.waiting = 0; if (mode === 'menu' && !this.seeking && !this.failure) this.menu.setStatus(''); }
     if (mode === 'menu') {
       if (!s && world.ready) { this.demo(); s = this.session; }
       if (s && this.auto) {

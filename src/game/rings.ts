@@ -39,6 +39,8 @@ export interface CourseSetup {
   /** Direction of take-off, radians. */
   heading: number;
   landing: { x: number; z: number };
+  /** Height of the landing field, which may lie outside the grid. */
+  floor?: number;
   /** Rising air at a point, for courses in ridge lift; null for a glide down. */
   lift: ((x: number, y: number, z: number) => number) | null;
   count: number;
@@ -48,9 +50,19 @@ interface State { x: number; y: number; z: number; a: number; da: number; cost: 
 
 /** Finds the way. Returns fewer rings where the mountain ends early. */
 export function layRings(c: CourseSetup): Omit<Ring, 'state'>[] {
+  const way = search(c, 0);
+  if (c.lift || way.length > c.count / 2) return way;
+  // A launch on a gentle shoulder: glide along low until the ground falls away.
+  const later = search(c, 14);
+  return later.length > way.length ? later : way;
+}
+
+/** `calm` steps at the start may pass closer to the ground, and carry no rings while they do. */
+function search(c: CourseSetup, calm: number): Omit<Ring, 'state'>[] {
   const { grid, launch: L, landing: T, lift } = c, H = (x: number, z: number) => gridHeight(grid, x, z);
-  const glide = lift ? 1e9 : 8, low = lift ? 14 : 44, side = lift ? 22 : 34, best = lift ? 34 : 58;
-  const h0 = H(L.x, L.z), first = lift ? 90 : 170, hT = H(T.x, T.z);
+  const glide = lift ? 1e9 : 8, best = lift ? 34 : 58;
+  let low = lift ? 14 : 44, side = lift ? 22 : 34;
+  const h0 = H(L.x, L.z), first = lift ? 90 : 170, hT = c.floor ?? H(T.x, T.z);
   let beam: State[] = [{ x: L.x + Math.sin(c.heading) * first, z: L.z - Math.cos(c.heading) * first, y: h0 + (lift ? 14 : 8) - first / 7.5, a: c.heading, da: 0, cost: 0, from: null }];
   /** Distance to the ground below or beside a point. */
   const room = (x: number, y: number, z: number, a: number) => {
@@ -60,9 +72,10 @@ export function layRings(c: CourseSetup): Omit<Ring, 'state'>[] {
     for (const d of [30, 60, 100, 150]) { if (d >= r) break; for (const k of [-1.57, 1.57, -0.6, 0.6, 0]) if (H(x + Math.sin(a + k) * d, z - Math.cos(a + k) * d) > y - 12) r = Math.min(r, d); }
     return r < side ? -1 : r;
   };
-  const steps = c.count * APART;
+  const steps = c.count * APART + calm;
   let done = beam, reached = 0;
   for (let s = 1; s <= steps; s++) {
+    if (calm) { const f = Math.min(1, 0.12 + s / calm); low = 44 * f; side = 34 * f; }
     const next = new Map<string, State>();
     for (const q of beam) for (let k = -4; k <= 4; k++) {
       const da = k * (lift ? 0.14 : 0.075), a = wrapPi(q.a + da), x = q.x + Math.sin(a) * STEP, z = q.z - Math.cos(a) * STEP;
@@ -93,7 +106,9 @@ export function layRings(c: CourseSetup): Omit<Ring, 'state'>[] {
   const way: State[] = [];
   for (let q: State | null = done[0]; q; q = q.from) way.unshift(q);
   const rings: Omit<Ring, 'state'>[] = [];
-  for (let i = APART; i <= reached; i += APART) {
+  let start = APART;
+  if (calm) while (start < reached && way[start].y - H(way[start].x, way[start].z) < 34) start++;
+  for (let i = start; i <= reached && rings.length < c.count; i += APART) {
     const q = way[i], p = way[i - 1], n = way[Math.min(reached, i + 1)];
     rings.push({ x: q.x, y: q.y, z: q.z, plan: q.y, ground: H(q.x, q.z), heading: Math.atan2(n.x - p.x, -(n.z - p.z)), slope: Math.atan2(n.y - p.y, Math.hypot(n.x - p.x, n.z - p.z)) });
   }
@@ -169,7 +184,7 @@ export class RingCourse {
     if (this.disposed) return;
     const grid: Grid = { n, cell, ox: o.x + (x0 + 0.5) * cell, oz: o.z + (y0 + 0.5) * cell, h }, w = new Float64Array(3);
     const lift = soar ? (x: number, y: number, zz: number) => world.weather.windAt(x, y, zz, w, false)[1] : null;
-    this.rings = layRings({ grid, launch: L, heading: hd, landing: T, lift, count: ringCount(site) }).map((r) => ({ ...r, state: 'ahead' as const }));
+    this.rings = layRings({ grid, launch: L, heading: hd, landing: T, floor: site.landing.altitude, lift, count: ringCount(site) }).map((r) => ({ ...r, state: 'ahead' as const }));
     for (const r of this.rings) {
       const mat = sharedMaterial({ vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: true, uniforms: { uTone: { value: LATER.clone() }, uLook: { value: new THREE.Vector4(1, 1, 1, 0) } } });
       const mesh = new THREE.Mesh(this.geo, mat);

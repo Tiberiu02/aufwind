@@ -319,6 +319,7 @@ export class Menu {
         h('button', { class: `plain ${set.taught ? '' : 'first'}`, onclick: () => this.hooks.fly('lesson') }, 'First flight lesson'),
         h('button', { class: 'plain', onclick: () => this.hooks.fly('rings') }, 'Rings'),
         h('button', { class: 'plain', onclick: () => this.hooks.fly('race') }, 'Race'),
+        s.own ? h('button', { class: 'plain', onclick: (e: Event) => void share(`Fly with me from ${s.name}: ${location.origin}${location.pathname}?at=${s.launch.lat.toFixed(5)},${s.launch.lon.toFixed(5)}`, e.currentTarget as HTMLButtonElement) }, 'Send to a friend') : null,
         s.own ? h('button', { class: 'plain', onclick: () => this.removeOwn(s) }, 'Remove') : null,
         this.status));
   }
