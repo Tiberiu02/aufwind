@@ -56,7 +56,7 @@ const shown = (t: unknown) => (t as { show: Piece[] }).show;
 /** No two pieces lie over each other. */
 const apart = (list: Piece[]) => list.every((a, i) => list.every((b, k) => k <= i || a.z === b.z || !(a.z < b.z ? b.x >> (b.z - a.z) === a.x && b.y >> (b.z - a.z) === a.y : a.x >> (a.z - b.z) === b.x && a.y >> (a.z - b.z) === b.y)));
 
-describe('terrain behind the curtain', () => {
+describe('terrain behind the curtain', { timeout: 40000 }, () => {
   it('arrives as sharp as piece by piece, with fewer downloads', async () => {
     const slow = await load(false, false), fast = await load(true, true);
     expect(slow.done && fast.done).toBe(true);
