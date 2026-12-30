@@ -397,6 +397,7 @@ export class World implements Ground {
     shared.uFog.value.z = 0;
     this.stage.sky.under = 0;
     shared.uGliderShade.value = 0;
+    shared.uLainGeo.value.w = 0;
   }
 }
 

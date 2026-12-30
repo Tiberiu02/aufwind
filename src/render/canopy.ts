@@ -432,6 +432,13 @@ export class CanopyView {
     }
   }
 
+  /** Where it lies, for the grass under it. */
+  lain(place: THREE.Matrix4, down: number) {
+    const G = this.u.uGeo.value as THREE.Vector4, at = shared.uLain.value, e = place.elements, l = Math.hypot(e[4], e[6]) || 1;
+    at.set(e[4] * G.y + e[12], e[6] * G.y + e[14], e[4] / l, e[6] / l);
+    shared.uLainGeo.value.set(G.x, G.z, G.w, down);
+  }
+
   /** Colour of the cloth, for the light that shines through it. */
   get color() {
     return this.u.uTop.value as THREE.Vector3;
