@@ -6,7 +6,7 @@ import type { Units } from '../game/store';
 import { EARTH, mercX, mercY, type LatLon } from '../world/geo';
 import { IMAGERY, MAPS, fill } from '../world/sources';
 import { drawn, quit, topo } from './topo';
-import { ICON, compass, h, svg } from './dom';
+import { ICON, alone, compass, h, svg } from './dom';
 
 const SWISS = MAPS.swisstopo!.url;
 /** Around Switzerland, in Mercator metres: there the national map lies on top. */
@@ -37,6 +37,7 @@ export class Picker {
   private asked = 0;
   private dirty = true;
   private raf = 0;
+  private readonly release: () => void;
   private readonly fingers = new Map<number, { x: number; y: number }>();
   private moved = 0;
 
@@ -45,12 +46,14 @@ export class Picker {
     this.field = h('input', { type: 'search', placeholder: 'Mountain, village or coordinates', 'aria-label': 'Search', enterkeyhint: 'search', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false' });
     const form = h('form', { class: 'search', onsubmit: (e: Event) => { e.preventDefault(); void this.search(this.field.value.trim()); } }, this.field, h('button', { class: 'plain', type: 'submit' }, 'Search'), this.found);
     const zoom = (k: number) => () => { this.zoom(k, innerWidth / 2, innerHeight / 2); };
-    this.root = h('div', { class: 'picker', role: 'dialog', 'aria-label': 'Choose your own launch' }, this.cv,
+    this.root = h('div', { class: 'picker', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Choose your own launch' }, this.cv,
       h('div', { class: 'bar' }, h('button', { class: 'tool', 'aria-label': 'Back', onclick: () => this.close() }, svg(ICON.back)), form),
       h('div', { class: 'zoom' }, h('button', { class: 'tool', 'aria-label': 'Closer', onclick: zoom(0.5) }, '+'), h('button', { class: 'tool', 'aria-label': 'Further away', onclick: zoom(2) }, '−')),
       this.info, h('p', { class: 'src' }, 'Map: EOX Sentinel-2 cloudless, swisstopo, Mapterhorn, OpenStreetMap contributors'));
     this.tell();
     parent.append(this.root);
+    this.release = alone(this.root);
+    if (TAP === 'click') this.field.focus(); // on a phone the keyboard would cover the map
     this.wire();
     const loop = () => { this.raf = requestAnimationFrame(loop); if (this.dirty) { this.dirty = false; this.draw(); } };
     loop();
@@ -60,7 +63,7 @@ export class Picker {
 
   private readonly touch = () => { this.dirty = true; };
   private readonly key = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') { e.stopPropagation(); this.close(); return; }
+    if (e.key === 'Escape') { e.stopPropagation(); if (this.found.childElementCount) this.found.replaceChildren(); else this.close(); return; }
     if (e.target instanceof HTMLInputElement) { e.stopPropagation(); return; }
     const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     if (d) { this.x += d[0] * 90 * this.m; this.y += d[1] * 90 * this.m; this.dirty = true; }
@@ -77,6 +80,7 @@ export class Picker {
     removeEventListener('keydown', this.key, true);
     quit(this.touch);
     this.asked++;
+    this.release();
     this.root.remove();
   }
 
@@ -92,7 +96,7 @@ export class Picker {
 
   private wire() {
     const c = this.cv, f = this.fingers;
-    c.addEventListener('pointerdown', (e) => { c.setPointerCapture(e.pointerId); if (!f.size) this.moved = 0; f.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
+    c.addEventListener('pointerdown', (e) => { c.setPointerCapture(e.pointerId); this.found.replaceChildren(); if (!f.size) this.moved = 0; f.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
     c.addEventListener('pointermove', (e) => {
       const p = f.get(e.pointerId);
       if (!p) return;
@@ -154,8 +158,8 @@ export class Picker {
   /** Coordinates, a known site, or a name for the search service. */
   private async search(q: string) {
     if (!q) return;
-    this.field.blur();
-    const go = (p: LatLon, m = 28) => { this.x = mercX(p.lon); this.y = mercY(p.lat); this.m = m; this.found.replaceChildren(); this.dirty = true; };
+    if (TAP === 'tap') this.field.blur();
+    const go = (p: LatLon, m = 28) => { this.cv.focus({ preventScroll: true }); this.x = mercX(p.lon); this.y = mercY(p.lat); this.m = m; this.found.replaceChildren(); this.dirty = true; };
     const c = /^\s*(-?\d{1,2}(?:[.,]\d+)?)°?\s*([NS])?\s*[,;\s]\s*(-?\d{1,3}(?:[.,]\d+)?)°?\s*([EWO])?\s*$/i.exec(q);
     if (c) {
       const lat = Number(c[1].replace(',', '.')) * (/s/i.test(c[2] ?? '') ? -1 : 1), lon = Number(c[3].replace(',', '.')) * (/w/i.test(c[4] ?? '') ? -1 : 1);
@@ -234,12 +238,12 @@ export class Picker {
     const g = c.getContext('2d')!;
     g.setTransform(pr, 0, 0, pr, 0, 0);
     g.fillStyle = '#0d1f33'; g.fillRect(0, 0, W, H);
-    const map = this.light = this.m < 75; // close enough for contour lines
+    const map = this.m < 75, mid = this.x > CH[0] && this.x < CH[2] && this.y > CH[1] && this.y < CH[3] && this.m < 700; // close enough for contour lines; on the national map
+    this.light = map || mid;
     this.layer(g, IMAGERY.sentinel.url, 13, 0);
     if (map) this.contours(g);
     if (this.m < 700) this.layer(g, SWISS, 16, 8, CH);
     const X = (lon: number) => (mercX(lon) - this.x) / this.m + W / 2, Y = (lat: number) => (mercY(lat) - this.y) / this.m + H / 2;
-    const mid = this.x > CH[0] && this.x < CH[2] && this.y > CH[1] && this.y < CH[3] && this.m < 700;
     if (!mid) this.labels(g, X, Y);
     const dot = (x: number, y: number, r: number, f: string, s: string) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = f; g.fill(); g.lineWidth = 2; g.strokeStyle = s; g.stroke(); };
     for (const s of SITES) { const x = X(s.launch.lon), y = Y(s.launch.lat); if (x > -20 && y > -20 && x < W + 20 && y < H + 20) { dot(x, y, 5, '#f5c400', '#000'); if (this.m < 1500) this.text(g, s.name, x + 9, y, 13, 'left'); } }
