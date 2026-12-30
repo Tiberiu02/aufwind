@@ -42,7 +42,7 @@ export class Picker {
 
   constructor(parent: HTMLElement, private readonly units: Units, from: LatLon, private readonly choose: (s: Site) => void) {
     this.x = mercX(from.lon); this.y = mercY(from.lat); this.m = 90;
-    this.field = h('input', { type: 'search', placeholder: 'Mountain, village or coordinates', 'aria-label': 'Search', enterkeyhint: 'search' });
+    this.field = h('input', { type: 'search', placeholder: 'Mountain, village or coordinates', 'aria-label': 'Search', enterkeyhint: 'search', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false' });
     const form = h('form', { class: 'search', onsubmit: (e: Event) => { e.preventDefault(); void this.search(this.field.value.trim()); } }, this.field, h('button', { class: 'plain', type: 'submit' }, 'Search'), this.found);
     const zoom = (k: number) => () => { this.zoom(k, innerWidth / 2, innerHeight / 2); };
     this.root = h('div', { class: 'picker', role: 'dialog', 'aria-label': 'Choose your own launch' }, this.cv,

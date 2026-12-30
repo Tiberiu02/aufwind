@@ -68,13 +68,15 @@ export class Menu {
     this.mine = h('div', { class: 'mine' }, ...store.spots.map(board));
     this.today = h('button', { class: 'board today', onclick: () => { this.pickDay(); this.root.classList.add('open'); } });
     this.post = h('nav', { class: 'post', 'aria-label': 'Flying sites' },
-      h('div', { class: 'plate title' }, h('h1', {}, 'Aufwind'), h('p', {}, 'Paragliding over the real Alps, and beyond'), this.count = h('p', { class: 'count', hidden: true }), this.log = h('button', { class: 'plain', hidden: true, onclick: () => hooks.book() })),
+      h('div', { class: 'plate title' }, h('h1', {}, 'Aufwind'), h('p', {}, 'Paragliding over the real Alps, and beyond'), this.count = h('p', { class: 'count', hidden: true }), this.log = h('button', { class: 'plain', hidden: true, onclick: () => hooks.book() }),
+        h('button', { class: 'tool gear', 'aria-label': 'Settings', onclick: () => hooks.settings() }, svg(ICON.gear))),
       this.today,
       h('h2', { class: 'plate' }, 'Switzerland'), ...SITES.filter((s) => s.swiss).map(board),
       h('h2', { class: 'plate' }, 'Further afield'), ...SITES.filter((s) => !s.swiss).map(board),
       h('h2', { class: 'plate' }, 'Anywhere'), h('button', { class: 'board own pick', onclick: () => hooks.own() }, h('span', { class: 'face' }, h('span', { class: 'nm' }, 'Your own launch'), h('span', { class: 'pl' }, 'Pick any mountain on the map'), h('span', { class: 'al' }, ''), h('span', { class: 'dots' }))), this.mine,
       h('div', { class: 'plate legend' }, h('p', {}, h('i', { class: 'k l1' }), 'relaxed'), h('p', {}, h('i', { class: 'k l2' }), 'some experience'), h('p', {}, h('i', { class: 'k l3' }), 'demanding')));
-    this.sheet = h('section', { class: 'sheet', 'aria-live': 'polite' });
+    // On phones the sheet slides up over the list; a tap on the view above it sends it back.
+    this.sheet = h('section', { class: 'sheet', 'aria-live': 'polite', onclick: (e: MouseEvent) => { if (e.target === this.sheet && e.clientY < this.sheet.getBoundingClientRect().top) this.root.classList.remove('open'); } });
     this.root = h('main', { class: 'menu' },
       h('div', { class: 'scroll' }, this.post), this.sheet,
       h('div', { class: 'corner' },
@@ -142,6 +144,11 @@ export class Menu {
   private mark() {
     for (const [id, b] of this.boards) b.classList.toggle('on', !this.day && id === this.site.id);
     this.today.classList.toggle('on', !!this.day);
+  }
+
+  /** On phones: the sheet of a site lies over the list. */
+  get over() {
+    return this.root.classList.contains('open') && !!this.sheet.querySelector<HTMLElement>('.back')?.offsetParent;
   }
 
   show(v: boolean) {
@@ -402,7 +409,10 @@ export class Menu {
 export function dialog(parent: HTMLElement, cls: string, ...children: (Node | null)[]) {
   const box = h('div', { class: `box ${cls}`, role: 'dialog', 'aria-modal': 'true' }, ...children);
   const veil = h('div', { class: 'veil' }, box);
-  if (/settings|credits|logbook/.test(cls)) veil.addEventListener('pointerdown', (e) => { if (e.target === veil) veil.remove(); });
+  // Closed by the click, not by the press before it: that click would go to whatever lies below.
+  let beside = false;
+  veil.addEventListener('pointerdown', (e) => { beside = e.target === veil; });
+  if (/settings|credits|logbook/.test(cls)) veil.addEventListener('click', (e) => { if (beside && e.target === veil) veil.remove(); });
   parent.append(veil);
   ((box.querySelector('button.go') ?? box.querySelector('button')) as HTMLElement | null)?.focus({ preventScroll: true });
   return { close: () => veil.remove(), box, veil };
@@ -470,7 +480,7 @@ export function creditsPanel(parent: HTMLElement) {
     h('ul', {}, ...Object.values(IMAGERY).map((i) => h('li', {}, a(i.credit, i.link))), h('li', {}, a(ELEVATION.credit, ELEVATION.link)), h('li', {}, a(VECTOR.credit, VECTOR.link)), h('li', {}, a(FOREST.credit, FOREST.link)), h('li', {}, a('Swiss National Map © swisstopo', 'https://www.swisstopo.admin.ch')), h('li', {}, a('Weather right now and place search: Open-Meteo.com', 'https://open-meteo.com'))),
     h('h3', {}, 'Code'),
     h('p', {}, 'Open source under the MIT licence: ', a('github.com/Tiberiu02/aufwind', 'https://github.com/Tiberiu02/aufwind'), '. Built with three.js. Typefaces: Istok Web and B612.'),
-    h('button', { class: 'go', onclick: () => d.close() }, 'Close'));
+    h('footer', { class: 'foot' }, h('button', { class: 'go', onclick: () => d.close() }, 'Close')));
   return d;
 }
 
