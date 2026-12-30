@@ -726,7 +726,7 @@ export class App {
     const ms = now - this.last;
     if (this.mode === 'paused' && ms < 180) return; // nothing moves
     this.last = now;
-    const dt = Math.min(0.1, this.stage.pace.step(ms) / 1000);
+    const dt = this.mode === 'paused' ? 1 / 60 : Math.min(0.1, this.stage.pace.step(ms) / 1000);
     this.frames++;
     if (this.mode !== 'photo' && this.mode !== 'paused') this.time += dt;
     const t0 = performance.now();
@@ -787,7 +787,7 @@ export class App {
       if (s && this.auto && this.curtain.up && this.menuTime > 1.5) { /* wait */ }
       else if (s && this.auto) {
         s.update(dt, this.auto.update(dt));
-        if (s.over || s.phase !== 'fly' || s.agl < 25) this.demo();
+        if (s.over || s.phase !== 'fly' || s.agl < 25) { this.cover(); this.demo(); } // the next flight fades in over the last picture of this one
         this.menuTime += dt;
         this.rig.yaw = wrapPi(this.menuYaw - this.menuTime * 0.035);
         this.rig.pitch = 0.05 + 0.04 * Math.sin(this.menuTime * 0.11);

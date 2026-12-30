@@ -29,13 +29,13 @@ export class Subject {
   /** @param dt time that has passed for the glider */
   update(dt: number, s: Session, fresh: boolean) {
     const g = s.g, p = g.pos, v = g.vel, { axes, last } = this, flying = s.phase === 'fly';
-    const off = [0, 1, 2].map((i) => p[i] - last[i] - v[i] * dt), leap = Math.hypot(off[0], off[1], off[2]);
+    const off = (i: number) => p[i] - last[i] - v[i] * dt, leap = Math.hypot(off(0), off(1), off(2));
     if (leap > 1.5) fresh = true;
-    axes.forEach((a, i) => {
-      if (!fresh && leap > 0.015 + 15 * dt * dt) a.shift(off[i]);
-      if (fresh) a.set(p[i], v[i]); else a.to(p[i], dt);
+    for (let i = 0; i < 3; i++) {
+      if (!fresh && leap > 0.015 + 15 * dt * dt) axes[i].shift(off(i));
+      if (fresh) axes[i].set(p[i], v[i]); else axes[i].to(p[i], dt);
       last[i] = p[i];
-    });
+    }
     this.at.set(axes[0].at, axes[1].at, axes[2].at);
     this.air = fresh ? this.lifted.set(flying ? 1 : 0) : this.lifted.to(flying ? 1 : 0, dt);
     const way = lerpAngle(g.heading, Math.atan2(v[0], -v[2]), 0.35 * smoothstep(2, 6, Math.hypot(v[0], v[2]))), c = lerpAngle(s.heading, way, clamp01(this.air)), turned = wrapPi(c - this.way);
@@ -233,7 +233,7 @@ export class CameraRig {
         }
         this.room.place(cam.position, target, yaw, el, dist, this.subject.soon(0.9, this.v), Math.max(dt, flow), fresh);
         cam.lookAt(target);
-        cam.rotateZ(-tilt.at * 0.12);
+        if (!this.calm) cam.rotateZ(-tilt.at * 0.12);
       }
       if (mode === 'spectator') cam.lookAt(target);
     }
@@ -246,7 +246,7 @@ export class CameraRig {
     const { cam, v, q, e, neck, side, nod } = this, g = s.g, flying = s.phase === 'fly';
     view.hang(v).add(new THREE.Vector3(0, 0.27, 0.27).applyQuaternion(view.quaternion));
     // relative to the glider: only what the body does under it is softened, not the way it flies
-    [v.x, v.y, v.z].forEach((x, i) => { const n = neck[i]; if (fresh) n.set(x - g.pos[i]); else n.to(x - g.pos[i], flow); });
+    for (let i = 0; i < 3; i++) { const x = v.getComponent(i) - g.pos[i]; if (fresh) neck[i].set(x); else neck[i].to(x, flow); }
     cam.position.set(g.pos[0] + neck[0].at, g.pos[1] + neck[1].at, g.pos[2] + neck[2].at);
     // The head stays more level than the body.
     q.setFromEuler(e.set(clamp(g.pitch * 0.25, -0.3, 0.3), -g.heading, -g.bank * 0.35));
