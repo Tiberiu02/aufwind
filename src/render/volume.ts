@@ -81,6 +81,9 @@ float cloudAt(vec3 p, vec4 m, int fine, out float h) {
   // big billows push the outline in and out, more so towards the top
   float big = smoothstep(0.34, 0.80, n.r), up = clamp(h * 1.5, 0.0, 1.0);
   float d = body * 1.45 - (1.0 - big) * mix(0.38, 0.54, up) - 0.14 * up + 0.10 * m.a - 0.02;
+  // a young cloud begins as a few wisps, an old one ends as such
+  float full = smoothstep(0.02, 0.32, m.a);
+  d -= 0.42 * (1.0 - full);
   if (fine > 0 && d > -0.05 && d < 0.75) {
     vec4 f = textureLod(uNoise, q * vec3(0.0034, 0.0038, 0.0034) + 0.31, 0.0);
     float mid = smoothstep(0.30, 0.82, f.r), edge = 1.0 - smoothstep(0.15, 0.75, d);
@@ -92,7 +95,7 @@ float cloudAt(vec3 p, vec4 m, int fine, out float h) {
   }
   // the air condenses at one height: flat below, with a few wisps
   d = min(d, (h + 0.028 - 0.05 * smoothstep(0.55, 0.9, n.g)) * 4.0);
-  return clamp(d * 5.5, 0.0, 1.0) * mix(0.35, 1.0, m.a);
+  return clamp(d * 5.5, 0.0, 1.0) * mix(0.35, 1.0, m.a) * full;
 }
 `;
 

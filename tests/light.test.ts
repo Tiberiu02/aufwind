@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Clouds } from '../src/render/clouds';
 import { shared } from '../src/render/shared';
+import { develop } from '../src/render/sky';
 import { computeSky, SKY_H, SKY_W, skyElevation } from '../src/world/atmosphere';
 import type { Weather } from '../src/sim/weather';
 
@@ -31,6 +32,15 @@ describe('sky', () => {
     const [r, g, b] = sky(4).sun;
     expect(r / g).toBeGreaterThan(1.3); expect(r / g).toBeLessThan(2); expect(g).toBeGreaterThan(b * 2);
   });
+  it('gets steadily darker from noon to dusk, but never black', () => {
+    let last = 0;
+    for (const deg of [-6, -4, -2, 0, 2, 5, 12, 25, 45, 63]) {
+      const { more } = develop(sky(deg)), y = Math.max(0, Math.sin((deg * Math.PI) / 180)), level = (more[1] * y + more[4]) * more[7];
+      expect(level).toBeGreaterThan(last * 1.02);
+      last = level;
+      expect(level).toBeGreaterThan(0.03); expect(level).toBeLessThan(1.25);
+    }
+  });
   it('is never negative or broken', () => {
     for (const deg of [-6, -2, 0, 1]) for (const v of sky(deg).lut) expect(v >= 0 && v < 1e4).toBe(true);
   });
@@ -44,7 +54,7 @@ describe('clouds', () => {
     c.clouds.length = 0;
     c.clouds.push({ thermal: -1, x: 1500, y: 2700, z: -800, w: 700, h: 400, life: 1, puffs: new Float32Array(0) });
     c.mesh.visible = false;
-    for (let i = 0; i < 12; i++) c.update(0.02, { x: 0, y: 900, z: 0 } as never); // it takes a few pictures
+    c.update(0.02, { x: 0, y: 900, z: 0 } as never);
     const [cx, cz, k, strength] = shared.uCloudRect.value.toArray(), data = (shared.uCloudMap.value.image as { data: Uint8Array }).data, N = Math.sqrt(data.length);
     expect(strength).toBeGreaterThan(0.7);
     const shade = (x: number, y: number, z: number) => { // as in the shader

@@ -117,6 +117,7 @@ export class Clouds {
   private readonly order: { i: number; p: number; d: number }[] = [];
   private timer = 0;
   private shadowTimer = 0;
+  private cast = false;
   private casting: Generator<undefined, void> | null = null;
   private readonly shadow = new Uint8Array(SHADOW_N * SHADOW_N);
   private readonly dome = new Float32Array(SHADOW_N * SHADOW_N);
@@ -186,7 +187,8 @@ export class Clouds {
     this.timer -= dt;
     this.shadowTimer -= dt;
     if (!this.casting && this.shadowTimer <= 0) { this.casting = this.castShadows(); this.shadowTimer = 0.5; }
-    if (this.casting?.next().done) this.casting = null;
+    // the first time all at once, or the shadows would come a moment after their clouds
+    while (this.casting) { if (this.casting.next().done) { this.casting = null; this.cast = true; } if (this.cast) break; }
     for (const c of this.clouds) {
       if (c.thermal < 0) continue;
       const t = this.weather.thermals[c.thermal];
