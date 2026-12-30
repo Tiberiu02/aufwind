@@ -312,8 +312,12 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
 /* phones: the settings are in the first plate, where they lie on nothing else */
 @media (max-width: 759px), (max-height: 520px) {
   .corner { display: none; }
-  .gear { display: grid; position: absolute; right: 4px; top: 4px; box-shadow: none; }
-  .title .count { gap: 5px 9px; font-size: 13.5px; }
+  .gear { display: grid; position: absolute; right: 2px; top: 2px; box-shadow: none; background: none; }
+  .title p { font-size: 14.5px; }
+  .post { grid-template-columns: minmax(0, 1fr); }
+  .legend { flex-wrap: wrap; gap: 4px 10px; font-size: 13px; }
+  .legend p { gap: 5px; white-space: nowrap; }
+  .k { width: 18px; }
 }
 /* phones: dialogs use the whole screen, and the way out of them stays in reach */
 @media (max-width: 759px), (max-height: 520px) {
@@ -339,8 +343,9 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
   .sheet footer { padding: 6px 16px; }
 }
 @media (max-height: 520px) and (min-width: 600px) and (max-width: 720px) {
-  .scroll { --list: 262px; }
-  .sheet { width: calc(100% - 316px - var(--safe-l) - var(--safe-r)); }
+  .scroll { --list: 272px; }
+  .title p:first-of-type { display: none; }
+  .sheet { width: calc(100% - 326px - var(--safe-l) - var(--safe-r)); }
 }
 /* portrait phones: list first, the sheet slides over it */
 @media (max-width: 759px) and (min-height: 521px), (max-width: 599px) {
@@ -360,8 +365,11 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
   .f.vario b { font-size: 23px; line-height: 22px; }
   .f.speed, .f.wind, .f.nav { border-top: 1px solid var(--lcd-line); }
   .f.speed { border-left: 0; }
-  .f.wind, .f.nav { padding-left: 29px; min-width: 0; }
-  .arrow { left: 2px; }
+  .f.speed, .f.wind { flex: 0 0 auto; }
+  .f.wind, .f.nav { padding-left: 28px; min-width: 0; }
+  .f.nav { flex: 1 1 0; }
+  .f.nav span { min-width: 0; }
+  .arrow { left: 1px; }
   .minimap { top: calc(108px + var(--safe-t)); }
   .notice { top: calc(108px + var(--safe-t)); max-width: calc(100% - 128px); left: 12px; transform: translateY(-14px); text-align: left; }
   .notice.show { transform: none; }
@@ -378,9 +386,9 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
 /* fingers: everything that can be pressed is 44 px high, the marks stay as large as they are */
 @media (pointer: coarse) {
   .plain { padding: 11px 0; }
-  .sheet footer { gap: 0 4px; padding-top: 7px; padding-bottom: 7px; }
-  .sheet footer .plain { padding: 11px 6px; }
-  .sheet footer .go { margin-right: 5px; }
+  .sheet footer { gap: 0 2px; padding-top: 7px; padding-bottom: 7px; }
+  .sheet footer .plain { padding: 11px 5px; font-size: 15px; }
+  .sheet footer .go { margin-right: 4px; padding: 14px 30px 13px 18px; font-size: 18px; }
   .chips { gap: 8px; }
   .chip { min-height: 44px; padding: 5px 13px 4px; }
   .fold summary, .tops summary { padding: 11px 0; margin: -11px 0; }
@@ -524,16 +532,17 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
 .picker .src { position: absolute; left: calc(18px + var(--safe-l)); bottom: calc(10px + var(--safe-b)); font-size: 11.5px; color: #111; background: rgba(255,255,255,.82); padding: 1px 6px; margin: 0; }
 @media (max-width: 759px) {
   .picker .zoom { top: calc(74px + var(--safe-t)); }
-  .picker .bar { left: calc(10px + var(--safe-l)); top: calc(10px + var(--safe-t)); width: min(430px, calc(100% - 20px - var(--safe-l) - var(--safe-r))); gap: 8px; }
-  .picker .search input { text-overflow: ellipsis; }
 }
 @media (max-width: 599px) {
+  .picker .bar { left: calc(10px + var(--safe-l)); top: calc(10px + var(--safe-t)); width: min(430px, calc(100% - 20px - var(--safe-l) - var(--safe-r))); gap: 8px; }
+  .picker .search input { text-overflow: ellipsis; }
   .picker .info { left: 10px; width: calc(100% - 20px); bottom: calc(44px + var(--safe-b) * .7); }
   .picker .src { left: 10px; right: 10px; width: fit-content; bottom: calc(6px + var(--safe-b) * .7); }
 }
 
 /* ---------------------------------------------------------------- small screens, once more */
 @media (max-width: 860px), (max-height: 520px) {
+  .title .count { gap: 5px 9px; font-size: 13.5px; }
   .score { left: calc(12px + var(--safe-l)); top: calc(64px + var(--safe-t)); padding: 5px 11px 4px; }
   .score b { font-size: 19px; }
   .score span { font-size: 12.5px; line-height: 1.25; }

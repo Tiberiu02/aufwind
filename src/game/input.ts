@@ -44,6 +44,8 @@ export class Input {
   private readonly hands = { left: 0, right: 0, shift: 0 };
   /** Fingers put down on the small map or a button: a tap, or the start of a pull. */
   private readonly maybe = new Map<number, { x: number; y: number }>();
+  /** All fingers on the glass, as far as is known. */
+  private readonly fingers = new Set<number>();
   private readonly full = [false, false];
   private tremble = 0;
   private lookId = -1;
@@ -70,7 +72,9 @@ export class Input {
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     // Otherwise iOS scrolls and zooms the page, shows its magnifying glass, and goes back a page when a thumb comes in over the edge.
     for (const t of ['touchstart', 'touchmove'] as const) el.addEventListener(t, (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
-    document.addEventListener('touchstart', () => {}, { passive: true }); // without it iOS does not show what is being pressed
+    // A finger whose end the system has kept to itself, say for a call, would hold its brake for ever. (iOS also needs a listener here to show what is being pressed.)
+    const count = (e: TouchEvent) => { if (this.fingers.size > e.touches.length) { this.fingers.clear(); this.touches.clear(); } };
+    for (const t of ['touchstart', 'touchend'] as const) document.addEventListener(t, count, { passive: true });
     let wide = innerWidth > innerHeight;
     addEventListener('resize', () => { if (wide !== (wide = innerWidth > innerHeight)) { this.touches.clear(); this.recentreTilt(); } }); // the phone was turned: the thumbs are somewhere else now
   }
@@ -105,8 +109,9 @@ export class Input {
   };
 
   private readonly pdown = (e: PointerEvent) => {
-    if (!this.enabled) return;
     const touch = e.pointerType !== 'mouse';
+    if (e.pointerType === 'touch') this.fingers.add(e.pointerId);
+    if (!this.enabled) return;
     if (e.target !== this.el) {
       if (touch && (e.target as Element).closest?.('.minimap, .tools')) this.maybe.set(e.pointerId, { x: e.clientX, y: e.clientY });
       return;
@@ -167,6 +172,7 @@ export class Input {
     this.lx = e.clientX; this.ly = e.clientY;
   };
   private readonly pup = (e: PointerEvent) => {
+    this.fingers.delete(e.pointerId);
     this.maybe.delete(e.pointerId);
     const t = this.touches.get(e.pointerId);
     // Slipping off the lower edge in the middle of a flare is not letting go.

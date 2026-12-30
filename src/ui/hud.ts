@@ -329,7 +329,7 @@ export class Hud {
     const wx = s.wind[0], wz = s.wind[2], ws = Math.hypot(wx, wz), from = wrap360(Math.atan2(-wx, wz) / DEG);
     const facing = this.rig.mode === 'spectator' ? 0 : s.phase === 'fly' ? g.heading : s.heading;
     this.windArrow.style.transform = `rotate(${wrapPi((from + 180) * DEG - facing) / DEG}deg)`;
-    set('wind', String(u.speed(ws))); set('windL', tight ? `wind ${compass(from)}` : `${u.speedUnit} ${compass(from)}`);
+    set('wind', String(u.speed(ws))); set('windL', innerWidth < 385 ? 'wind' : tight ? `wind ${compass(from)}` : `${u.speedUnit} ${compass(from)}`);
     const n = this.nav(s, world);
     this.navArrow.style.transform = `rotate(${wrapPi(n.bearing - facing) / DEG}deg)`;
     set('nav', u.dist(n.d));
