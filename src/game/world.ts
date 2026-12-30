@@ -273,9 +273,9 @@ export class World implements Ground {
     this.terrain.update(stage.camera, stage.pixels, stage.covered ? 6 : dt > 0.03 || stage.pace.target < 11 ? 1 : 2, stage.covered);
     this.scenery.update(dt, stage.camera.position, focus, stage.covered);
     const eye = stage.camera.position, under = this.terrain.heightAt(eye.x, eye.z), above = Math.max(0, eye.y - under);
-    this.forest.update(dt, eye, this.scenery, !stage.covered);
-    // Shadows matter most where the view meets the ground.
     stage.camera.getWorldDirection(this.ahead);
+    this.forest.update(dt, eye, this.scenery, !stage.covered, { dir: this.ahead, half: Math.atan(Math.tan((stage.camera.fov * DEG) / 2) * Math.hypot(1, stage.camera.aspect)) });
+    // Shadows matter most where the view meets the ground.
     const lead = Math.min(q0(above) * 0.55, above * 1.2), flat = Math.hypot(this.ahead.x, this.ahead.z) || 1;
     this.ground.set(eye.x + (this.ahead.x / flat) * lead, 0, eye.z + (this.ahead.z / flat) * lead);
     this.ground.y = this.terrain.heightAt(this.ground.x, this.ground.z);

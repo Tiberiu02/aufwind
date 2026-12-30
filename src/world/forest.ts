@@ -77,6 +77,8 @@ export class Forest {
   private frame = 0;
   private readonly nearSets: { mesh: THREE.Mesh; pos: Float32Array; tint: Uint8Array; more: Uint8Array; n: number }[] = [];
   private readonly nearAt = new THREE.Vector3(1e9, 0, 0);
+  private readonly nearDir = new THREE.Vector3();
+  private nearHalf = 0;
   private nearDirty = true;
   private squeeze = 1;
   private readonly cap: number;
@@ -202,15 +204,16 @@ export class Forest {
   /**
    * @param map cover of level 14 tiles, null while they are not there yet, and their roads
    * @param seen the viewer can see the woods, so new trees come into view gently; if not, more is done at once
+   * @param view where the viewer looks, and half the angle of the picture from corner to corner
    */
-  update(dt: number, cam: THREE.Vector3, map: MapOf, seen: boolean) {
+  update(dt: number, cam: THREE.Vector3, map: MapOf, seen: boolean, view: { dir: THREE.Vector3; half: number }) {
     const f = this.frame++;
     if (f % 10 === 0 || this.due) this.choose(cam, map);
     if (this.flora.update(this.renderer)) { this.shadows?.touch(); return; }
     for (let k = seen ? 1 : 4; k > 0 && this.settle(cam, seen); k--);
     for (const t of this.tiles.values()) if (t.shown < 1 && t.state === 'planted') { t.shown = seen ? Math.min(1, t.shown + dt / 1.4) : 1; if (this.distance(t, cam) < this.q.near * 1.2) this.nearDirty = true; }
     if (f % 6 === 0) this.thin(cam);
-    this.closeUp(cam);
+    this.closeUp(cam, view);
   }
 
   /** Plants the closest tile that waits for it, or sets a few patches on finer ground. False if there is nothing to do. */
@@ -367,11 +370,15 @@ export class Forest {
   }
 
   /** Collect the trees close enough to be drawn as full models. */
-  private closeUp(cam: THREE.Vector3) {
+  private closeUp(cam: THREE.Vector3, view: { dir: THREE.Vector3; half: number }) {
     const R = this.q.near * this.squeeze, step = Math.max(3, R * 0.06);
-    if (!this.nearDirty && this.nearAt.distanceTo(cam) < step) return;
+    // what lies well outside the picture is left out, until the view has turned half of that margin
+    if (!this.nearDirty && this.nearAt.distanceTo(cam) < step && this.nearDir.dot(view.dir) > 0.97 && view.half < this.nearHalf + 0.05) return;
     this.nearDirty = false;
     this.nearAt.copy(cam);
+    this.nearDir.copy(view.dir);
+    this.nearHalf = view.half;
+    const { x: vx, y: vy, z: vz } = view.dir, wide = view.half + 0.35;
     this.flora.near.value.set(R, step, R * 0.16);
     let over = 0, most = 0;
     for (const s of this.nearSets) s.n = 0;
@@ -385,7 +392,9 @@ export class Forest {
         for (let i = c.from; i < c.from + c.n; i++) {
           const o = i * 4, x = t.ox + pos[o], z = t.oz + pos[o + 2], rnd = tint[o + 3] / 255;
           if (Math.abs(x - cam.x) > R * 1.15 || Math.abs(z - cam.z) > R * 1.15 || pos[o + 3] <= 0) continue;
-          if (Math.hypot(x - cam.x, pos[o + 1] - cam.y, z - cam.z) >= R * (0.85 + 0.3 * rnd)) continue;
+          const dy = pos[o + 1] + pos[o + 3] / 2 - cam.y, d = Math.hypot(x - cam.x, pos[o + 1] - cam.y, z - cam.z);
+          if (d >= R * (0.85 + 0.3 * rnd)) continue;
+          if (d > 25 && Math.acos(clamp(((x - cam.x) * vx + dy * vy + (z - cam.z) * vz) / d, -1, 1)) > wide + pos[o + 3] / d) continue;
           const s = this.nearSets[more[o + 2]];
           if (s.n >= this.cap) { over++; continue; }
           const k = s.n++ * 4;
@@ -396,7 +405,7 @@ export class Forest {
       }
     }
     // a thicket holds more than there is room for: models reach less far, rather than leave gaps
-    if (over) { this.squeeze *= Math.sqrt(this.cap / (this.cap + over)) * 0.96; this.nearDirty = true; this.closeUp(cam); return; }
+    if (over) { this.squeeze *= Math.sqrt(this.cap / (this.cap + over)) * 0.96; this.nearDirty = true; this.closeUp(cam, view); return; }
     if (this.squeeze < 1 && most < this.cap * 0.8) this.squeeze = Math.min(1, this.squeeze * 1.05);
     for (const s of this.nearSets) {
       const g = s.mesh.geometry as THREE.InstancedBufferGeometry;

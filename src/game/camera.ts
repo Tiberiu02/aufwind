@@ -1,6 +1,6 @@
 /** Camera positions: behind the glider, in the pilot's head, free orbit and a spectator on the hill. */
 import * as THREE from 'three';
-import { DEG, clamp, clamp01, damp, lerp, noise3, smoothstep, wrapPi } from '../core/math';
+import { DEG, TAU, clamp, clamp01, damp, lerp, noise3, smoothstep, wrapPi } from '../core/math';
 import { Spring, SpringTurn } from '../core/spring';
 import type { GliderView } from '../render/gliderView';
 import { gait } from '../render/pilot';

@@ -145,7 +145,7 @@ export class Props {
         const ga = R() * 6.28, gd = 55 + R() * 260, gx = c.x + Math.cos(ga) * gd, gz = c.z + Math.sin(ga) * gd, face = R() * 6.28;
         for (let i = 0; i < 6 && left > 0; i++) {
           const x = gx + (R() - 0.5) * 38, z = gz + (R() - 0.5) * 38;
-          if (Math.hypot(x - c.x, z - c.z) < 38 || t.normalAt(x, z, 4).y < 0.87 || !t.colorAt(x, z, rgb)) continue;
+          if (Math.hypot(x - c.x, z - c.z) < 38 || world.forest.cleared(x, z) || t.normalAt(x, z, 4).y < 0.87 || !t.colorAt(x, z, rgb)) continue;
           const [r, gg, b] = rgb;
           if (gg < r * 1.01 || gg < b * 1.18 || gg < 78 || gg > 205 || world.isWater(x, z) || world.obstacle(x, t.heightAt(x, z) + 1, z, 2)) continue;
           if (this.spots.some((s) => Math.hypot(s.x - x, s.z - z) < 2.6)) continue;
