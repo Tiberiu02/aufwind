@@ -80,4 +80,25 @@ describe('the moving air', () => {
     expect(kept).toBeGreaterThan(w.thermals.length * 0.4);
     expect(w.thermals.some((t) => t.x > f0.ox + f0.n * f0.cell)).toBe(true);
   });
+
+  it('has eddies that pass as slowly after an hour as in the first minutes', async () => {
+    const w = await make({ windSpeed: 20 }), o = new Float64Array(3);
+    /** Mean rate of change felt by a wing that crosses the air at 11 m/s. */
+    const pace = () => {
+      let sum = 0, last = 0, x = 0;
+      for (let i = 0; i < 6000; i++) {
+        w.update(1 / 60, x, 2500, 0);
+        x += 11 / 60;
+        w.turbulenceAt(x, 2500, 0, 1, o);
+        if (i) sum += Math.abs(o[1] - last) * 60;
+        last = o[1];
+      }
+      return sum / 6000;
+    };
+    const early = pace();
+    w.t += 3600;
+    const late = pace();
+    expect(late / early).toBeGreaterThan(0.6);
+    expect(late / early).toBeLessThan(1.6);
+  });
 });

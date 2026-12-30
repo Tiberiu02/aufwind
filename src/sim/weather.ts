@@ -157,6 +157,8 @@ export class Weather {
   /** Base wind right now, with slow gusts and shifts. */
   private ux = 0;
   private uz = 0;
+  /** How far the wind has carried the eddies along, m. */
+  private readonly drift = { x: 0, z: 0 };
   /** The same without gusts; thermals and their clouds lean with this. */
   private readonly mean: { x: number; z: number };
   /** Thermals close to the player. */
@@ -378,6 +380,8 @@ export class Weather {
   update(dt: number, px: number, py: number, pz: number) {
     this.t += dt;
     this.gust(this.t);
+    this.drift.x += this.ux * 0.8 * dt;
+    this.drift.z += this.uz * 0.8 * dt;
     this.nearTimer -= dt;
     if (this.nearTimer <= 0) {
       this.nearTimer = 0.25;
@@ -549,12 +553,12 @@ export class Weather {
 
   /** Fluctuation at a point, to be added to `windAt`. Smaller eddies reach only part of the wing. */
   turbulenceAt(x: number, y: number, z: number, sigma: number, out: Float64Array) {
-    const px = x - this.ux * this.t * 0.8, pz = z - this.uz * this.t * 0.8, t = this.t;
+    const px = x - this.drift.x, pz = z - this.drift.z, t = this.t;
     const a = 1 / 38, b = 1 / 11;
     const s1 = sigma * 1.5, s2 = sigma * 0.95;
-    out[0] = s1 * noise3(px * a, y * a, pz * a + t * 0.04) + s2 * noise3(px * b + 40, y * b, pz * b + t * 0.09);
-    out[1] = s1 * noise3(px * a + 17.3, y * a + t * 0.05, pz * a) + s2 * noise3(px * b, y * b + 60 + t * 0.1, pz * b);
-    out[2] = s1 * noise3(px * a, y * a + 31.1, pz * a - t * 0.04) + s2 * noise3(px * b, y * b, pz * b + 80 - t * 0.09);
+    out[0] = s1 * noise3(px * a, y * a, pz * a + t * 0.04) + s2 * noise3(px * b + 40.37, y * b, pz * b + t * 0.09);
+    out[1] = s1 * noise3(px * a + 17.3, y * a + t * 0.05, pz * a) + s2 * noise3(px * b, y * b + 60.71 + t * 0.1, pz * b);
+    out[2] = s1 * noise3(px * a, y * a + 31.1, pz * a - t * 0.04) + s2 * noise3(px * b, y * b + 0.43, pz * b + 80.53 - t * 0.09);
   }
 
   /** How rough the air is at the player, m/s (standard deviation of gusts). */
