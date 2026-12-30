@@ -78,6 +78,12 @@ export class Steering {
     return o;
   }
 
+  /** The player turns with the brakes themselves. When they let go, `update` rolls out as after a key, or the wing would swing over to the other side and back. */
+  handed(dt: number) {
+    this.hold = 0;
+    this.exit = Math.min(5, this.exit + dt * 4);
+  }
+
   reset() {
     this.hold = this.exit = this.give = 0;
   }
