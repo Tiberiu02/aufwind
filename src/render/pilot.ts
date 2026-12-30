@@ -9,7 +9,7 @@ import { STAND } from '../game/session';
 import type { WingSpec } from '../sim/wings';
 import { PULLEY, deck, folds, glove, handle, join, risers, sleeve, strap, trim } from './gear';
 import { solidMaterial } from './objects';
-import { box, cut, ellipsoid, lin, limb, mesh, tint, union, type Paint, type Sdf, type V3 } from './sdf';
+import { box, coarsely, cut, ellipsoid, lin, limb, mesh, tint, union, type Paint, type Sdf, type V3 } from './sdf';
 
 const V = THREE.Vector3;
 
@@ -162,11 +162,19 @@ const FLEX = new THREE.Quaternion(0, 0, 1, 0).multiply(new THREE.Quaternion().se
 
 /** Finished parts by name and colours: the next flight starts without modelling the pilot again. */
 const shapes = new Map<string, THREE.BufferGeometry>();
+function shape(key: string, make: () => THREE.BufferGeometry) {
+  let g = shapes.get(key);
+  if (!g) { g = make(); g.computeBoundingSphere(); shapes.set(key, g); }
+  return g;
+}
 
 export class PilotView {
   readonly group = new THREE.Group();
   private readonly mat = solidMaterial({ gear: true });
   private readonly parts: Record<string, THREE.Mesh> = {};
+  /** Every part from further away, and how to model it for a close look. */
+  private readonly looks: { m: THREE.Mesh; far: THREE.BufferGeometry; near: THREE.BufferGeometry | null; make: () => THREE.BufferGeometry }[] = [];
+  private close = false;
   /** Brake handles in local coordinates, left and right. */
   readonly hands: [THREE.Vector3, THREE.Vector3] = [new V(), new V()];
   private readonly body = new THREE.Group();
@@ -177,6 +185,8 @@ export class PilotView {
   steps = 0;
   /** Share of a stride, -1 while nobody walks. */
   private stride = -1;
+  /** Angle that goes round once with two steps; the body is lowest at a quarter and at three. */
+  sway = 0;
   readonly feet = [new Foot(), new Foot()];
   private readonly here = new V(0, -1e9, 0);
   private readonly now = new V();
@@ -197,10 +207,8 @@ export class PilotView {
     this.hasPod = !isPassenger && !spec.tandem && (spec.id === 'kite' || spec.id === 'swift');
     const look = `${JSON.stringify(c)}${this.hasPod}`;
     const add = (name: string, make: () => THREE.BufferGeometry, parent: THREE.Object3D = this.group, like = name) => {
-      const key = like + look;
-      let g = shapes.get(key);
-      if (!g) { g = make(); g.computeBoundingSphere(); shapes.set(key, g); }
-      const m = new THREE.Mesh(g, this.mat);
+      const key = like + look, far = shape(key + ' far', () => coarsely(2.2, make)), m = new THREE.Mesh(far, this.mat);
+      this.looks.push({ m, far, near: shapes.get(key) ?? null, make: () => shape(key, make) });
       m.frustumCulled = false;
       parent.add(m);
       this.parts[name] = m;
@@ -238,6 +246,21 @@ export class PilotView {
       this.passenger.group.position.set(0, -0.08, -0.62);
       this.group.add(this.passenger.group);
     }
+  }
+
+  /** Models one more part for a close look. True when all are there. */
+  refine(): boolean {
+    const l = this.looks.find((l) => !l.near);
+    if (l) l.near = l.make();
+    return !l && (this.passenger?.refine() ?? true);
+  }
+
+  /** @param pixel what a pixel covers where the pilot is, m */
+  seen(pixel: number) {
+    this.close = this.firstPerson || pixel < (this.close ? 0.0048 : 0.004);
+    if (this.close) do { /* a part with every picture, in the cockpit all at once */ } while (!this.refine() && this.firstPerson);
+    for (const l of this.looks) l.m.geometry = (this.close && l.near) || l.far;
+    this.passenger?.seen(this.firstPerson ? 0 : pixel);
   }
 
   /** In first person the head and what would block the view are hidden. */
@@ -360,6 +383,7 @@ export class PilotView {
     const below = 0.45 * smoothstep(0.15, 0.03, sole - on.ground(c.x, c.z));
     const { rate, down } = gait(speed), go = speed > 0.3 && !hang, reach = (speed * down) / rate;
     this.stride = go ? (this.stride < 0 ? down / 2 : (this.stride + rate * dt) % 1) : -1; // sets off with one foot under the body, the other in the air
+    if (go) this.sway = 2 * Math.PI * (this.stride - down / 2 + 0.25);
     for (let i = 0; i < 2; i++) {
       const F = this.feet[i], s = i ? 1 : -1, home = c.clone().addScaledVector(r, s * (p === 'fallen' ? 0.17 : 0.1)).addScaledVector(f, p === 'fallen' ? 0.58 : hang ? 0.1 : -0.03);
       let lift = 0;
@@ -378,7 +402,7 @@ export class PilotView {
         if (F.step >= 0) F.step += dt / 0.4;
         lift = 0.07;
       }
-      if (F.step >= 1) { F.at.copy(home); F.step = -1; }
+      if (F.step >= 1) { F.at.copy(home); F.step = -1; this.steps++; }
       if (F.step >= 0) F.at.lerpVectors(F.from, home, smoothstep(0, 1, F.step));
       F.at.y = Math.max(on.ground(F.at.x, F.at.z), sole - below) + (F.step < 0 ? 0 : lift * Math.sin(Math.PI * Math.pow(F.step, 0.8)));
       const e = 0.12;
@@ -439,7 +463,8 @@ export class PilotView {
   }
 
   dispose() {
-    this.group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+    for (const l of this.looks) { l.far.dispose(); l.near?.dispose(); }
+    this.screen.geometry.dispose();
     this.mat.dispose();
     (this.screen.material as THREE.Material).dispose();
     this.passenger?.dispose();

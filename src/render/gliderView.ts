@@ -117,7 +117,8 @@ export class GliderView {
   }
 
   /** Draw the shadow picture and set up the projection for the terrain shader. */
-  renderShadow(renderer: THREE.WebGLRenderer, camera: THREE.Camera, groundY: number) {
+  renderShadow(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, groundY: number) {
+    this.pilot.seen((2 * camera.position.distanceTo(this.group.position)) / (camera.projectionMatrix.elements[5] * renderer.domElement.height));
     const s = shared.uSunDir.value;
     if (s.y < 0.06) { shared.uGliderShade.value = 0; return; }
     const g = this.g;

@@ -24,7 +24,7 @@ function film(mode: CameraMode, steps: () => number, solid?: (x: number, y: numb
   const s = new Session(WINGS[1], air, ground, geo, { ...at, heading: 0 }, at), g = s.g, q = new THREE.Quaternion(), cam = new THREE.PerspectiveCamera(58, 1.6, 0.5, 1e5), rig = new CameraRig(cam, height, solid);
   s.assist = true;
   rig.set(mode);
-  const view = { quaternion: q, setFirstPerson() {}, pilot: { look() {} }, hang: (o: THREE.Vector3) => o.set(0, g.pilotY + HANG, 0).applyQuaternion(q).add(new THREE.Vector3(g.pos[0], g.pos[1], g.pos[2])) } as unknown as GliderView;
+  const view = { quaternion: q, setFirstPerson() {}, pilot: { look() {}, sway: 0 }, hang: (o: THREE.Vector3) => o.set(0, g.pilotY + HANG, 0).applyQuaternion(q).add(new THREE.Vector3(g.pos[0], g.pos[1], g.pos[2])) } as unknown as GliderView;
   const out: { t: number; dt: number; phase: string; p: THREE.Vector3; q: THREE.Quaternion; g: THREE.Vector3; fov: number }[] = [];
   for (let t = 0, over = 0; over < 9 && t < 120;) {
     const dt = steps(), f = s.flightTime, turn = f > 8 && f < 13 ? 1 : f > 14 && f < 19 ? -1 : 0, flare = s.phase === 'runout' || (f > 6 && s.agl < 2.5) ? 1 : 0;

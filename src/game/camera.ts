@@ -1,6 +1,6 @@
 /** Camera positions: behind the glider, in the pilot's head, free orbit and a spectator on the hill. */
 import * as THREE from 'three';
-import { DEG, TAU, clamp, clamp01, damp, lerp, noise3, smoothstep, wrapPi } from '../core/math';
+import { DEG, clamp, clamp01, damp, lerp, noise3, smoothstep, wrapPi } from '../core/math';
 import { Spring, SpringTurn } from '../core/spring';
 import type { GliderView } from '../render/gliderView';
 import type { Session } from './session';
@@ -268,7 +268,7 @@ export class CameraRig {
     cam.quaternion.copy(this.head.to(this.q.slerp(view.quaternion, 0.45), flow));
     // steps while running, one for each foot
     const run = flying ? 0 : s.runSpeed;
-    this.bob = (this.bob + run * flow * 1.65) % TAU;
+    this.bob = view.pilot.sway;
     this.stride = damp(this.stride, this.calm ? 0 : Math.min(1, run / 3), 5, flow);
     cam.position.y += 0.035 * this.stride * Math.cos(2 * this.bob);
     this.shake = damp(this.shake, flying && !this.calm ? Math.min(1.5, s.rough) : 0, 2, flow);
