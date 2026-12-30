@@ -112,8 +112,14 @@ void main() {
   photo /= mix(1.0, baked, 0.5);
 
   // ---- painted trees, houses and shadows give way to the bare ground where the real ones stand
+#ifdef FAR
+  const float trees = 0.0;
+  float wood = 0.0;
+#else
   float trees = 1.0 - smoothstep(uTrees.x, uTrees.y, dist), wood = 0.0;
+#endif
   vec3 bare = photo;
+#ifndef FAR
   if (trees > 0.0) {
     float node = log2(uRel.z);
     bare = mix(photo, textureLod(uGround, vUv, gFoot + 7.0 - node).rgb, smoothstep(0.0, 0.25, trees)); // graded in the worker
@@ -127,6 +133,7 @@ void main() {
       wood *= 1.0 - field;
     }
   }
+#endif
   float L = lumOf(bare);
   // Shadows in the photo are blue from the sky; the ground itself hardly ever is.
   photo.b = mix(photo.b, min(photo.b, 0.88 * max(photo.r, photo.g)), (1.0 - smoothstep(0.05, 0.16, L)) * (1.0 - lake) * (1.0 - smoothstep(0.3, 0.9, max(vWater.x, vWater.y))));
@@ -142,11 +149,23 @@ void main() {
   float wall = (1.0 - uDune) * smoothstep(0.80, 0.60, n.y) * (1.0 - 0.7 * green * smoothstep(0.56, 0.68, n.y)) * (1.0 - 0.6 * snow);
   float paved = m.g, path = m.b * (1.0 - m.g);
 
-  float close = 1.0 - smoothstep(120.0, 640.0, dist), cavity = (g.z - 0.502) * 2.0, open = 1.0;
+#ifdef FAR
+  const float close = 0.0;
+#else
+  float close = 1.0 - smoothstep(120.0, 640.0, dist);
+#endif
+  float cavity = (g.z - 0.502) * 2.0, open = 1.0;
   vec3 albedo = base;
   // hummocks and tufts between the size of a hand and a few metres, which no survey resolves
+#ifndef FAR
   float rough = (1.0 - smoothstep(60.0, 900.0, dist)) * (1.0 - max(paved, lake)) * (1.0 - wall) * (1.0 - 0.7 * snow);
+#endif
+#ifdef NO_SEASON
+  const float lies = 0.0;
+#else
   float lies = snowOn(world, slope0), crowns = uSnow.y + uFall.x + uFall.y > 0.0 ? smoothstep(4.0, 8.0, g.a * 51.0) * (1.0 - trees) * smoothstep(2300.0, 2050.0, world.y) : 0.0;
+#endif
+#ifndef FAR
   bool buried = lies > 0.985 && wall < 0.01 && slope0.y > 0.80 && max(max(paved, path), max(wood, lake)) < 0.01;
   if (!buried && (close > 0.0 || rough > 0.01)) {
     vec3 t0 = surface(8.0, pos, 5.0).xyz;
@@ -183,13 +202,19 @@ void main() {
       albedo *= 1.0 + rough * ((t0.z - 0.5) * 0.42 + (s0.z - 0.5) * 0.36) * (0.4 + 0.6 * green);
     }
   }
+#endif
   if (wall > 0.01 && dist < 14000.0) {
     vec2 side = n.xz * n.xz;
     side *= side * side;
     side /= side.x + side.y + 1e-7;
     side = max(vec2(0.0), side - 0.14);
     side /= side.x + side.y;
-    float near = 1.0 - smoothstep(350.0, 1000.0, dist), far = smoothstep(800.0, 2200.0, dist);
+#ifdef FAR
+    const float near = 0.0;
+#else
+    float near = 1.0 - smoothstep(350.0, 1000.0, dist);
+#endif
+    float far = smoothstep(800.0, 2200.0, dist);
     vec4 q = vec4(0.0);
     vec3 nr = n;
     if (side.x > 0.0) { vec4 r = face(vec2(pos.y, -world.y), near, far); q += r * side.x; nr += vec3(0.0, -r.y, r.x) * side.x; }
@@ -212,6 +237,7 @@ void main() {
 
   // ---- this winter's snow
   float ice = 0.0;
+#ifndef NO_SEASON
   if (uFall.x + uFall.y > 0.0) {
     // grass goes yellow in autumn and sleeps through the winter
     float l = lumOf(albedo), sleep = green * (1.0 - crowns) * (1.0 - wood) * (1.0 - lake) * (0.30 * uFall.x + 0.62 * uFall.y);
@@ -248,6 +274,8 @@ void main() {
     }
   }
 
+#endif
+#ifndef FAR
   if (uPad.w > 0.0) {
     float pr = length(world.xz - uPad.xy);
     if (pr < uPad.z * 1.2) {
@@ -259,13 +287,16 @@ void main() {
     }
   }
 
+#endif
   // ---- light
   float nl = max(dot(n, uSunDir), 0.0), sunny = sunAt(world);
+#ifndef FAR
   if (sunny > 0.02 && nl > 0.0) sunny *= sunShadow(vRel, n);
   if (uGliderShade > 0.0) {
     vec4 q = uGliderMat * vec4(vRel, 1.0);
     if (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) sunny *= 1.0 - uGliderShade * textureLod(uGliderMap, q.xy, uGliderLod).r;
   }
+#endif
   float ao = clamp(1.0 + cavity * 0.55, 0.45, 1.2) * mix(0.55, 1.0, open) * (1.0 - 0.42 * wood);
   vec3 light = uSunLight * nl * sunny * mix(0.72, 1.0, open) + uAmbient * (0.66 + 0.40 * n.y) * ao * (1.0 + 0.25 * (1.0 - sunny)) + uSunLight * uSunDir.y * 0.045 * (1.0 - 0.6 * n.y) * ao;
   vec3 c = albedo * light;
@@ -297,6 +328,7 @@ void main() {
 
   vec3 ext = vExt, ins = vIns;
   fogged(vRel, ext, ins);
+#ifndef NO_FOG
   if (gFogShare > 0.02 && uCam.y > gFogAt.y + 1.0) {
     // one's own shadow on the fog, with a small rainbow around its head
     vec3 q = gFogAt - uCam;
@@ -310,6 +342,7 @@ void main() {
       ins += uSunLight * (0.17 * exp(-r1 * r1) + 0.06 * exp(-r2 * r2) + 0.10 * exp(-off * off * 0.5)) * near * gFogShare;
     }
   }
+#endif
   c = c * ext + ins;
   fragColor = vec4(finish(c), 1.0);
 }

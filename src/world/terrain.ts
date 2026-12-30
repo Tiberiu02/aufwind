@@ -35,6 +35,9 @@ export interface TerrainOptions {
   lidar: boolean;
   /** How far trees stand in three dimensions; from there on the photo shows them. */
   trees: number;
+  /** Snow or autumn, and fog, right from the start? */
+  season: boolean;
+  fog: boolean;
   /** Steps to look for mountains that mirror in water; 0 leaves them out. */
   mirror: number;
   /** A dune: open ground is sand. */
@@ -91,11 +94,17 @@ export class Terrain {
   private readonly uploads: Node[] = [];
   private readonly grid: { position: Float32Array; index: Uint16Array; full: number; half: number };
   private readonly batch: Batch;
+  /** Ground so far away that nothing stands on it: a much shorter shader. */
+  private readonly beyond: Batch;
+  private readonly farFrom: number;
   private readonly shared: WebGLBuffer[];
   private readonly show: Node[] = [];
   /** Triangles drawn last, for statistics. */
   tris = 0;
-  readonly material: THREE.RawShaderMaterial;
+  readonly uniforms: Record<string, THREE.IUniform>;
+  private readonly source: { vertexShader: string; fragmentShader: string };
+  private season = true;
+  private fog = true;
   private readonly frustum = new THREE.Frustum();
   private readonly box = new THREE.Box3();
   private readonly want: Node[] = [];
@@ -118,10 +127,8 @@ export class Terrain {
     this.maxZ = paint ? 17 : Math.min(18, Math.max(imagery.maxZoom - 1, Math.min(opt.elevationMax + Math.log2(512 / cells), imagery.maxZoom + 2)));
     this.grid = makeGrid(cells);
     const photoSun: [number, number, number] = [0.27, 0.766, geo.origin.lat < 0 ? -0.58 : 0.58];
-    this.material = sharedMaterial({
-      vertexShader: TERRAIN_VERT,
-      fragmentShader: `#define MIRROR ${opt.mirror}\n#define GROW ${(170 ** (1 / Math.max(1, opt.mirror - 1))).toFixed(4)}\n` + TERRAIN_FRAG,
-      uniforms: {
+    this.source = { vertexShader: TERRAIN_VERT, fragmentShader: `#define MIRROR ${opt.mirror}\n#define GROW ${(170 ** (1 / Math.max(1, opt.mirror - 1))).toFixed(4)}\n` + TERRAIN_FRAG };
+    this.uniforms = {
         uRel: { value: new THREE.Vector4() },
         uSkirt: { value: 10 },
         uMap: { value: null },
@@ -141,12 +148,14 @@ export class Terrain {
         uPhotoSun: { value: new THREE.Vector3(...photoSun) },
         ...groundMaterials,
         ...water,
-      },
-    });
+    };
+    this.season = opt.season; this.fog = opt.fog;
     // Everything that stands on the ground is drawn before it, so what it hides need not be painted.
-    this.batch = new Batch(opt.renderer, this.material, 2, (b, cam) => this.paint(b, cam));
+    this.batch = new Batch(opt.renderer, this.look(false), 2, (b, cam) => this.paint(b, cam, false));
+    this.beyond = new Batch(opt.renderer, this.look(true), 2.5, (b, cam) => this.paint(b, cam, true));
+    this.farFrom = Math.max(1000, opt.trees + 60);
     this.shared = this.batch.free(() => [this.batch.buffer(this.grid.position), this.batch.buffer(this.grid.index, true)]);
-    this.group.add(this.batch.mesh);
+    this.group.add(this.batch.mesh, this.beyond.mesh);
     paintGround(opt.surface);
     makeWaves(opt.maxAnisotropy);
     for (let i = 0; i < opt.workers; i++) {
@@ -350,13 +359,34 @@ export class Terrain {
     n.state = S.Ready;
   }
 
-  /** All pieces in view, nearest first. */
-  private paint(b: Batch, cam: THREE.Camera) {
+  private look(far: boolean) {
+    const defines: Record<string, number> = {};
+    if (far) defines.FAR = 1;
+    if (!this.season) defines.NO_SEASON = 1;
+    if (!this.fog) defines.NO_FOG = 1;
+    return lasting(sharedMaterial({ ...this.source, defines, uniforms: this.uniforms }));
+  }
+
+  /** Snow, golden or bare trees, and fog are only part of the shader when there are any. The new one is built in the background. */
+  async setLook(season: boolean, fog: boolean, camera: THREE.Camera) {
+    if (season === this.season && fog === this.fog) return;
+    this.season = season; this.fog = fog;
+    const near = this.look(false), far = this.look(true), stage = new THREE.Scene();
+    stage.add(new THREE.Mesh(this.batch.mesh.geometry, near), new THREE.Mesh(this.batch.mesh.geometry, far));
+    await this.opt.renderer.compileAsync(stage, camera).catch(() => {});
+    if (this.disposed || this.season !== season || this.fog !== fog) return;
+    this.batch.mesh.material = near;
+    this.beyond.mesh.material = far;
+  }
+
+  /** Pieces in view, nearest first: those where things stand, or those beyond. */
+  private paint(b: Batch, cam: THREE.Camera, beyond: boolean) {
     const { gl } = b, c = cam.position, N = this.opt.cells, { full, half } = this.grid;
     const rel = b.at('uRel'), uv = b.at('uUv'), skirt = b.at('uSkirt'), texel = b.at('uTexel'), wrap = b.at('uWrap'), depth = b.at('uDepthOfMap');
     const units = [b.unit('uMap'), b.unit('uGeo'), b.unit('uMask'), b.unit('uGround')], mod = (v: number) => ((v % 4096) + 4096) % 4096;
-    this.tris = 0;
+    if (!beyond) this.tris = 0;
     for (const n of this.show) {
+      if (n.d > this.farFrom !== beyond) continue;
       // Where a cell would only be a few pixels wide, every other point of the grid is enough.
       const coarse = (n.px * 512) / N < 9.5;
       gl.uniform4f(rel, n.ox - c.x, n.oz - c.z, n.size, -c.y);
@@ -462,8 +492,16 @@ export class Terrain {
     for (const n of [...this.gpu]) this.drop(n);
     for (const b of this.shared) this.opt.renderer.getContext().deleteBuffer(b);
     this.batch.dispose();
-    this.material.dispose();
+    this.beyond.dispose();
   }
+}
+
+/** Keeps one material of every kind for good, so that its shader is not built again at the next site. */
+const kinds = new Map<string, THREE.Material>();
+function lasting(m: THREE.RawShaderMaterial) {
+  const key = JSON.stringify(m.defines) + m.fragmentShader;
+  if (!kinds.has(key)) kinds.set(key, m);
+  return m;
 }
 
 function picture(d: Uint8Array, n: number, srgb = false) {

@@ -29,6 +29,9 @@ export function seasonAt(c: Climate, day: number): Season {
   return { line, amount: 1 - smoothstep(high - 700, high - 300, line), gold, bare };
 }
 
+/** Does anything look different from the pictures, which were taken in summer? */
+export const seasonal = (s: Season) => s.amount > 0 || s.gold > 0 || s.bare > 0;
+
 /** Sunrise and sunset, solar time. */
 export function daylight(lat: number, day: number): [number, number] {
   const decl = 0.40928 * Math.sin((2 * Math.PI * (day - 80.5)) / 365.25), h = (Math.acos(clamp(-Math.tan(lat * DEG) * Math.tan(decl), -1, 1)) / Math.PI) * 12;

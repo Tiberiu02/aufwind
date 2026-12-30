@@ -15,7 +15,7 @@ import { Falls } from '../world/falls';
 import { Forest } from '../world/forest';
 import { Roads } from '../world/roads';
 import { Scenery } from '../world/scenery';
-import { hours, seasonAt, type Season } from '../world/season';
+import { hours, seasonAt, seasonal, type Season } from '../world/season';
 import { Terrain } from '../world/terrain';
 import { Grass } from '../render/grass';
 import { Mirror, water } from '../render/water';
@@ -66,8 +66,9 @@ export class World implements Ground {
     this.geo = new GeoFrame({ lat: (site.launch.lat + site.landing.lat) / 2, lon: (site.launch.lon + site.landing.lon) / 2 });
     this.launch = this.geo.toLocal(site.launch);
     this.landing = this.geo.toLocal(site.landing);
-    const q = stage.quality;
+    const q = stage.quality, year = seasonAt({ lat: site.launch.lat, snow: site.snow }, cond.dayOfYear);
     this.terrain = new Terrain({
+      season: seasonal(year), fog: !!cond.fog,
       geo: this.geo, imagery: IMAGERY[site.imagery], elevationMax: site.elevationMax,
       cells: q.cells, workers: q.workers, detail: q.detail, budget: q.budget, maxAnisotropy: stage.maxAnisotropy,
       relief: q.relief, surface: q.surface, lidar: site.swiss, trees: q.forest.reach, mirror: q.mirror, dune: site.id === 'pilat', renderer: stage.renderer,
@@ -82,7 +83,7 @@ export class World implements Ground {
       { ax: L.x - Math.sin(hd) * 8, az: L.z + Math.cos(hd) * 8, bx: L.x + Math.sin(hd) * 140, bz: L.z - Math.cos(hd) * 140, r: 24 },
       { ax: T.x, az: T.z, bx: T.x + Math.sin(a) * 60, bz: T.z + Math.cos(a) * 60, r: 32 },
     ];
-    const u = this.terrain.material.uniforms;
+    const u = this.terrain.uniforms;
     clear.forEach((c, i) => { u.uClear.value[i].set(c.ax, c.az, c.bx, c.bz); u.uClearR.value.setComponent(i, c.r); });
     this.forest = new Forest(stage.renderer, this.geo, this.terrain, q.forest, site.flora, IMAGERY[site.imagery], site.swiss, site.larch ?? 0.15, this.shadows, clear);
     this.scenery.forest = this.forest;
@@ -130,6 +131,7 @@ export class World implements Ground {
     this.season = seasonAt({ lat, snow: this.site.snow }, c.dayOfYear);
     shared.uSnow.value.set(this.season.line, this.season.amount, lat < 0 ? -1 : 1, 0);
     shared.uFall.value.set(this.season.gold, this.season.bare);
+    void this.terrain.setLook(seasonal(this.season), !!c.fog, this.stage.camera);
     this.forest.flora.setBare(this.stage.renderer, this.season.bare > 0.5);
     // how white the country is around the height one flies at
     this.stage.sky.snow = this.season.amount * smoothstep(900, -300, this.season.line - (this.site.launch.altitude * 0.7 + this.site.landing.altitude * 0.3));

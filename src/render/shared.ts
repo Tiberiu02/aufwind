@@ -108,7 +108,11 @@ vec3 skyRadiance(vec3 d) {
   uv.x = uv.x * ${((SKY_W - 1) / SKY_W).toFixed(6)} + ${(0.5 / SKY_W).toFixed(6)};
   uv.y = clamp(uv.y, ${(0.5 / SKY_H).toFixed(6)}, ${((SKY_H - 0.5) / SKY_H).toFixed(6)});
   vec3 sky = textureLod(uSky, uv, 0.0).rgb * uSkyScale;
+#ifdef NO_FOG
+  return sky;
+#else
   return uFog.w > 0.0 ? mix(sky, uAmbient, uFog.w) : sky; // under the fog all is grey
+#endif
 }
 
 float meanDensity(float h0, float h1, float k) {
@@ -126,10 +130,14 @@ float fogTop(vec2 xz, float lod) {
   if (lod < -1.0) h += 7.0 * (textureLod(uDetail, q / 190.0 + 0.1, max(1.6, lod + 5.4)).b - 0.5);
   return h;
 }
-/** Sunlight left at a height in or under the fog. */
-float fogShade(float y) { return uFog.z <= 0.0 ? 1.0 : exp(-0.05 * max(0.0, uFog.x - max(y, uFog.y))); }
 vec3 gFogAt; // where the view meets the fog, and how much of the picture there is fog
 float gFogShare;
+#ifdef NO_FOG
+float fogShade(float y) { return 1.0; }
+void fogged(vec3 rel, inout vec3 ext, inout vec3 ins) { gFogShare = 0.0; }
+#else
+/** Sunlight left at a height in or under the fog. */
+float fogShade(float y) { return uFog.z <= 0.0 ? 1.0 : exp(-0.05 * max(0.0, uFog.x - max(y, uFog.y))); }
 /** The fog between the camera and a point, put on top of the clear air. */
 void fogged(vec3 rel, inout vec3 ext, inout vec3 ins) {
   gFogShare = 0.0;
@@ -167,6 +175,7 @@ void fogged(vec3 rel, inout vec3 ext, inout vec3 ins) {
   ext *= left;
   gFogAt = at; gFogShare = (1.0 - left) * ext1.g;
 }
+#endif
 
 /** Light lost (ext) and gained (ins) between the camera and a point: aerial perspective. lit: share of the air in between that the sun reaches. */
 void aerialClear(vec3 rel, float lit, out vec3 ext, out vec3 ins) {
@@ -214,6 +223,9 @@ uniform vec2 uFall;
 const vec3 SNOW = vec3(0.79, 0.845, 0.92);
 /** How much of the ground at a place is under snow; n: its slope. Further down on shady slopes, in patches where it thins out. */
 float snowOn(vec3 w, vec3 n) {
+#ifdef NO_SEASON
+  return 0.0;
+#else
   if (uSnow.y <= 0.0) return 0.0;
   float h = w.y - uSnow.x - 300.0 * n.z * uSnow.z;
   if (h < -420.0) return 0.0;
@@ -221,6 +233,7 @@ float snowOn(vec3 w, vec3 n) {
   if (lie <= 0.0) return 0.0;
   float spots = texture(uDetail, w.xz / 173.0).b * 0.55 + texture(uDetail, w.xz / 31.0).b * 0.45;
   return smoothstep(spots - 0.13, spots + 0.13, lie * 1.36 - 0.18) * uSnow.y;
+#endif
 }
 
 uniform vec3 uSunRight;
