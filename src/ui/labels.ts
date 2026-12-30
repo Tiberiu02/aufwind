@@ -117,8 +117,11 @@ export class Labels {
   }
 
   /** Name and height as a small picture, drawn once: writing text is slow, and it never changes. */
+  /** 0.5 once the typeface is there; asking is slow. */
+  private lettered = 0;
+
   private text(i: Item, size: number) {
-    const scale = Math.min(2, devicePixelRatio || 1), key = size * 10 + scale + (document.fonts?.check('700 13px "Istok Web"') ? 0.5 : 0);
+    const scale = Math.min(2, devicePixelRatio || 1), key = size * 10 + scale + (this.lettered ||= document.fonts?.check('700 13px "Istok Web"') ? 0.5 : 0);
     if (i.text?.key === key) return i.text;
     const img = document.createElement('canvas'), g = img.getContext('2d')!, bold = `700 ${size}px "Istok Web", sans-serif`, thin = `400 ${size - 1}px "Istok Web", sans-serif`;
     g.font = bold;

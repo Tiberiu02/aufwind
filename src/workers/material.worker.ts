@@ -252,10 +252,10 @@ function make(name: (typeof LAYERS)[number], S: number): { c: Float32Array; h: F
       // earth and grit, with stones that lie together in drifts and leave other patches almost bare
       const p = new Painter(S, hsl(34, 12, 35), 0.12), drift = (x: number, y: number) => smoothstep(0.36, 0.66, fbm(x / S, y / S, 5, 3, 19));
       for (let i = 0; i < 11000 * area; i++) p.stone(R() * S, R() * S, (0.9 + 1.9 * R()) * k, R, [34, 9, 30 + 26 * R()], 0.16 + 0.12 * R());
-      for (const [n, r0, r1, z] of [[2300, 2.4, 5, 0.34], [640, 5, 10, 0.55], [90, 9, 21, 0.9]] as const) for (let i = 0; i < n * area; i++) {
+      for (const [n, r0, r1, z, dark] of [[2300, 2.4, 5, 0.34, 34], [640, 5, 9, 0.55, 32], [80, 8, 16, 0.85, 29]] as const) for (let i = 0; i < n * area; i++) {
         const x = R() * S, y = R() * S, d = drift(x, y);
         if (R() > 0.12 + 0.88 * d) continue;
-        p.stone(x, y, lerp(r0, r1, R() * R()) * k, R, [30 + 16 * R(), 6 + 6 * R(), 38 + 20 * R()], z * (0.85 + 0.15 * R()));
+        p.stone(x, y, lerp(r0, r1, R() * R()) * k, R, [30 + 16 * R(), 6 + 6 * R(), dark + 20 * R()], z * (0.8 + 0.2 * R()));
       }
       const o = read(p);
       for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const q = 0.82 + 0.36 * fbm(x / S, y / S, 32, 3, 7), i = (y * S + x) * 3; o.c[i] *= q; o.c[i + 1] *= q; o.c[i + 2] *= q; }

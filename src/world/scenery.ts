@@ -59,6 +59,8 @@ interface CablePlan { kind: string; ax: number; az: number; bx: number; bz: numb
 interface Cable {
   kind: string;
   pts: THREE.Vector3[];
+  /** Length and direction on the map of every span. */
+  legs: Float64Array;
   length: number;
   cabins: number;
 }
@@ -150,7 +152,7 @@ export class Scenery {
       for (const [k, t] of this.tiles) if (t.state !== 'loading' && this.frame - t.used > 900) { this.dropTile(t); this.tiles.delete(k); }
       for (const t of this.tiles.values()) if (t.state === 'ready' && t.data) this.refreshHouses(t, cam);
     }
-    this.moveCabins();
+    this.moveCabins(cam);
   }
 
   private loadTile(x: number, y: number) {
@@ -325,7 +327,9 @@ export class Scenery {
       let len = 0;
       for (let k = 1; k < line.length; k++) len += line[k].distanceTo(line[k - 1]);
       const cab = c.kind === 'cable_car' ? 2 : Math.floor(len / (c.kind === 'chair_lift' ? 45 : 95)) * 2;
-      this.cables.push({ kind: c.kind, pts: line, length: len, cabins: cab });
+      const legs = new Float64Array(line.length * 3);
+      for (let i = 0; i + 1 < line.length; i++) { const p = line[i], q = line[i + 1], l = Math.hypot(q.x - p.x, q.z - p.z) || 1; legs.set([p.distanceTo(q) || 1, (q.x - p.x) / l, (q.z - p.z) / l], i * 3); }
+      this.cables.push({ kind: c.kind, pts: line, legs, length: len, cabins: cab });
       const dir = new THREE.Vector3(c.bx - c.ax, 0, c.bz - c.az).normalize(), side = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar(2.4);
       for (const s of [-1, 1]) parts.push(this.wire(line.map((p) => p.clone().addScaledVector(side, s).sub(base))));
       const mesh = new THREE.Mesh(merge(parts), this.solid);
@@ -379,36 +383,30 @@ export class Scenery {
     });
   }
 
-  private moveCabins() {
+  private moveCabins(cam: THREE.Vector3) {
     if (!this.cabins.length || !this.cables.length) return;
-    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1), D = new THREE.Vector3();
-    const up = new THREE.Vector3(0, 1, 0), n = this.cabins.map(() => 0);
+    const n = this.cabins.map(() => 0);
     // Instances are placed relative to the first cable to keep numbers small.
     const base = this.cables[0].pts[0];
     for (const m of this.cabins) m.position.copy(base);
     for (const c of this.cables) {
-      const v = c.kind === 'cable_car' ? 8 : c.kind === 'chair_lift' ? 2.5 : 5.5, loop = c.length * 2, k = LIFTS.findIndex((q) => q.includes(c.kind)), m = this.cabins[k < 0 ? 0 : k];
+      const { pts, legs } = c, A = pts[0], B = pts[pts.length - 1];
+      // a cabin two kilometres away is smaller than a pixel
+      if (Math.hypot((A.x + B.x) / 2 - cam.x, (A.z + B.z) / 2 - cam.z) > c.length * 0.55 + 2300) continue;
+      const v = c.kind === 'cable_car' ? 8 : c.kind === 'chair_lift' ? 2.5 : 5.5, loop = c.length * 2, k = Math.max(0, LIFTS.findIndex((q) => q.includes(c.kind))), m = this.cabins[k], M = m.instanceMatrix.array;
       for (let i = 0; i < c.cabins; i++) {
-        let s = (this.time * v + (i / c.cabins) * loop) % loop;
+        let s = (this.time * v + (i / c.cabins) * loop) % loop, a = 0;
         const back = s > c.length;
         if (back) s = loop - s;
-        let a = 0;
-        while (a < c.pts.length - 2) {
-          const l = c.pts[a].distanceTo(c.pts[a + 1]);
-          if (s <= l) break;
-          s -= l; a++;
-        }
-        const p = c.pts[a], q = c.pts[a + 1], l = p.distanceTo(q) || 1;
-        D.copy(q).sub(p).setY(0).normalize();
-        P.lerpVectors(p, q, clamp(s / l, 0, 1)).sub(base);
-        P.x += -D.z * (back ? 2.4 : -2.4); P.z += D.x * (back ? 2.4 : -2.4);
+        while (a < pts.length - 2 && s > legs[a * 3]) s -= legs[a++ * 3];
+        const p = pts[a], q = pts[a + 1], t = clamp(s / legs[a * 3], 0, 1), dx = legs[a * 3 + 1], dz = legs[a * 3 + 2], side = back ? 2.4 : -2.4, f = back ? 1 : -1, o = n[k]++ * 16;
         // models look along -z; those on the way back face the other way
-        Q.setFromAxisAngle(up, Math.atan2(-D.x, -D.z) + (back ? Math.PI : 0));
-        M.compose(P, Q, S);
-        m.setMatrixAt(n[k < 0 ? 0 : k]++, M);
+        M[o] = f * dz; M[o + 2] = -f * dx; M[o + 5] = 1; M[o + 8] = f * dx; M[o + 10] = f * dz; M[o + 15] = 1;
+        M[o + 1] = M[o + 3] = M[o + 4] = M[o + 6] = M[o + 7] = M[o + 9] = M[o + 11] = 0;
+        M[o + 12] = lerp(p.x, q.x, t) - base.x - dz * side; M[o + 13] = lerp(p.y, q.y, t) - base.y; M[o + 14] = lerp(p.z, q.z, t) - base.z + dx * side;
       }
     }
-    this.cabins.forEach((m, k) => { m.count = n[k]; m.instanceMatrix.needsUpdate = true; });
+    this.cabins.forEach((m, k) => { if (m.count || n[k]) m.instanceMatrix.needsUpdate = true; m.count = n[k]; });
   }
 
   // ------------------------------------------------------------------ collisions
