@@ -167,7 +167,7 @@ export class Film {
         const g = this.heightAt(shot.spot.x, shot.spot.z) + 1.7;
         if (shot.spot.y < g) shot.spot.y = g;
         if (kind === 'by' && shot.spot.y > mid.y + 28) continue;
-        if (this.solid(shot.spot.x, shot.spot.y, shot.spot.z) || [0.03, 0.27, 0.5, 0.75, 1].some((k) => !this.clear(shot.spot, rec.place(t + secs * k, a)))) continue;
+        if (this.solid(shot.spot.x, shot.spot.y, shot.spot.z) || [0.03, 0.15, 0.27, 0.38, 0.5, 0.62, 0.75, 0.88, 1].some((k) => !this.clear(shot.spot, rec.place(t + secs * k, a)))) continue;
       }
       this.last = kind;
       return shot;
