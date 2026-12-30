@@ -623,3 +623,22 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
   .replay .plain { grid-column: 1 / 4; justify-self: start; }
   .replay .go { grid-column: 4; justify-self: end; }
 }
+
+/* ---------------------------------------------------------------- flying together */
+.together { border-left: 5px solid var(--alpine); background: #f0f4f7; padding: 10px 14px 6px; display: grid; gap: 7px; }
+.who { width: 100%; display: grid; gap: 7px; }
+.who ul, .together ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; width: 100%; }
+.who li, .together li { display: grid; grid-template-columns: 30px auto 1fr; gap: 10px; align-items: baseline; font-size: 15.5px; line-height: 1.3; }
+.who li i, .together li i { width: 30px; height: 11px; border-radius: 8px 8px 2px 2px / 10px 10px 2px 2px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .5); }
+.who li span, .together li span { color: var(--quiet); font-size: 14.5px; text-align: right; font-variant-numeric: tabular-nums; }
+.who .note, .together .note { font-size: 14.5px; }
+.together .foot { gap: 0 18px; }
+.together .plain { font-size: 15px; padding: 6px 0; }
+.party .fine { font-size: 13.5px; line-height: 1.4; color: var(--quiet); }
+.name { cursor: text; }
+.name input { font: inherit; font-size: 17px; width: 172px; min-width: 0; height: 42px; padding: 0 10px; border: 2px solid var(--ink); border-radius: 2px; background: #fff; user-select: text; -webkit-user-select: text; }
+.name input:focus { outline: 3px solid var(--sign); outline-offset: 0; }
+.others { border-collapse: collapse; width: 100%; font-size: 15.5px; border-left: 5px solid var(--alpine); background: #f3f5f3; }
+.others th, .others td { text-align: right; padding: 5px 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.others th[scope=col] { font-size: 13.5px; color: var(--quiet); }
+.others th[scope=row] { text-align: left; font-weight: 700; }

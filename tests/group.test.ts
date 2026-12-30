@@ -5,10 +5,10 @@ import { rng } from '../src/core/math';
 import { invite, newCode, open, packWeather, readInvite, seal, secrets, unpackWeather } from '../src/net/code';
 import { NostrSignal, kindOf, note, type Note } from '../src/net/nostr';
 import { MOST, Room, newId, type RoomEvents } from '../src/net/room';
-import type { Signal } from '../src/net/signal';
 import { Track, pose } from '../src/net/track';
 import { cleanName, mergeThermals, newer, readMoment, readNews, writeMoment, writeNews, type About, type Moment } from '../src/net/wire';
 import type { Thermal } from '../src/sim/weather';
+import { Peer, Post, PostEnd } from './paper';
 
 const cond = { dayOfYear: 291, time: 13.25, windDir: 230, windSpeed: 12, thermals: 0.65, base: 2850, clouds: true, turbulence: 1, fog: 1050 };
 
@@ -231,65 +231,6 @@ describe('gliders of friends', () => {
 // ------------------------------------------------------------------------ the mesh, over lines made of paper
 
 const wait = (n: number) => vi.advanceTimersByTimeAsync(n);
-
-/** A street with one pigeon post: everybody hears everything. */
-class Post {
-  ends = new Set<PostEnd>();
-  heard: string[] = [];
-  copies = 3;
-}
-class PostEnd implements Signal {
-  onText: (t: string) => void = () => {};
-  onChange = () => {};
-  open = 0;
-  dead = false;
-  constructor(readonly post: Post) { post.ends.add(this); setTimeout(() => { this.open = 1; this.onChange(); }, 50); }
-  send(t: string) { this.post.heard.push(t); for (const e of this.post.ends) for (let i = 0; i < this.post.copies; i++) setTimeout(() => e.open && e.onText(t), 40 + 15 * i); }
-  wake() {}
-  close() { this.open = 0; this.post.ends.delete(this); }
-}
-
-class Wire {
-  binaryType = '';
-  readyState = 'connecting';
-  bufferedAmount = 0;
-  onopen: (() => void) | null = null;
-  onclose: (() => void) | null = null;
-  onmessage: ((e: { data: unknown }) => void) | null = null;
-  other: Wire | null = null;
-  constructor(readonly pc: Peer) {}
-  send(d: unknown) { if (this.readyState !== 'open') throw new Error('closed'); const o = this.other!; setTimeout(() => { if (o.readyState === 'open' && !this.pc.cut && !o.pc.cut) o.onmessage?.({ data: d instanceof Uint8Array ? d.slice().buffer : d }); }, 30); }
-}
-/** Two of them connect once descriptions have gone both ways, unless something stands between their owners. */
-class Peer extends EventTarget {
-  static all = new Map<string, Peer>();
-  static count = 0;
-  static walls = new Set<string>();
-  readonly id = `p${Peer.count++}`;
-  connectionState = 'new'; iceGatheringState = 'complete';
-  localDescription: { sdp: string } | null = null; remoteDescription: { sdp: string } | null = null;
-  onicecandidate = null; onconnectionstatechange: (() => void) | null = null;
-  readonly wires: Wire[] = [];
-  cut = false;
-  constructor(readonly owner: string) { super(); Peer.all.set(this.id, this); }
-  createDataChannel() { const w = new Wire(this); this.wires.push(w); return w; }
-  async createOffer() { return { type: 'offer', sdp: this.id }; }
-  async createAnswer() { return { type: 'answer', sdp: this.id }; }
-  async setLocalDescription(d: { sdp: string }) { this.localDescription = d; }
-  async setRemoteDescription(d: { sdp: string; type: string }) { const o = Peer.all.get(d.sdp); if (!o) throw new Error('bad description'); this.remoteDescription = d; if (d.type === 'answer') setTimeout(() => this.join(o), 60); }
-  async addIceCandidate() {}
-  private join(o: Peer) {
-    if (this.connectionState === 'closed' || o.connectionState === 'closed' || Peer.walls.has([this.owner, o.owner].sort().join())) return;
-    for (const p of [this, o]) p.connectionState = 'connected';
-    this.wires.forEach((w, i) => { const v = o.wires[i]; w.other = v; v.other = w; w.readyState = v.readyState = 'open'; });
-    for (const p of [this, o]) for (const w of p.wires) w.onopen?.();
-  }
-  close() {
-    if (this.connectionState === 'closed') return;
-    this.connectionState = 'closed';
-    for (const w of this.wires) { w.readyState = 'closed'; const o = w.other; if (o && o.readyState === 'open' && !this.cut) setTimeout(() => { o.readyState = 'closed'; o.onclose?.(); }, 40); }
-  }
-}
 
 describe('a group', () => {
   let post: Post, key: CryptoKey, busy = 0;

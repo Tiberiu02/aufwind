@@ -28,7 +28,7 @@ export class LocalSignal implements Signal {
   }
 
   send(text: string) {
-    this.ch.postMessage(text);
+    if (this.open) this.ch.postMessage(text);
   }
   wake() {}
   close() {
