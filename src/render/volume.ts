@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { hash2 } from '../core/math';
 import type { Clouds } from './clouds';
+import { painted } from './paint';
 import { shared, sharedMaterial } from './shared';
 
 const MAP_VERT = /* glsl */ `
@@ -281,10 +282,9 @@ export class VolumeClouds {
   constructor(private readonly renderer: THREE.WebGLRenderer, private readonly q: VolumeQuality) {
     this.noise = { value: new THREE.Data3DTexture(new Uint8Array([128, 128, 128, 128]), 1, 1, 1) };
     this.noise.value.needsUpdate = true;
-    const w = new Worker(new URL('../workers/material.worker.ts', import.meta.url), { type: 'module' }), N = 64;
-    w.onmessage = (e: MessageEvent<Uint8Array<ArrayBuffer>>) => {
-      w.terminate();
-      const t = new THREE.Data3DTexture(e.data, N, N, N);
+    const N = 64;
+    void painted({ noise: N }).then((d) => {
+      const t = new THREE.Data3DTexture(d, N, N, N);
       t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
       t.minFilter = t.magFilter = THREE.LinearFilter;
       t.unpackAlignment = 1;
@@ -292,8 +292,7 @@ export class VolumeClouds {
       this.noise.value.dispose();
       this.noise.value = t;
       this.ready = this.fresh = true;
-    };
-    w.postMessage({ noise: N });
+    });
     this.maps = [0, 1].map(() => new THREE.WebGLRenderTarget(512, 512, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }));
     this.lobes.setAttribute('corner', new THREE.BufferAttribute(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), 2));
     this.lobes.setIndex([0, 1, 2, 2, 1, 3]);
@@ -324,26 +323,35 @@ export class VolumeClouds {
     this.mesh.visible = false;
   }
 
+  private at4: THREE.InstancedBufferAttribute | null = null;
+  private more4: THREE.InstancedBufferAttribute | null = null;
+
   /** Clouds as lobes: one main dome and smaller ones leaning on it. */
   private gather(field: Clouds) {
-    const a: number[] = [], b: number[] = [];
     let lo = Infinity, hi = -Infinity, thick = 1;
     field.clouds.forEach((c) => { if (c.life > 0.03) { lo = Math.min(lo, c.y); hi = Math.max(hi, c.y); thick = Math.max(thick, c.h * 2.6); } });
     if (lo === Infinity) { this.count = 0; return; }
     this.alt.value.set(lo - 1, 1 / Math.max(1, hi - lo + 2), 1 / thick);
+    // This happens five times a second: the same memory serves again and again.
+    const most = field.clouds.length * 13;
+    if (!this.at4 || this.at4.count < most) {
+      this.lobes.setAttribute('iAt', (this.at4 = new THREE.InstancedBufferAttribute(new Float32Array(most * 4), 4).setUsage(THREE.DynamicDrawUsage)));
+      this.lobes.setAttribute('iMore', (this.more4 = new THREE.InstancedBufferAttribute(new Float32Array(most * 4), 4).setUsage(THREE.DynamicDrawUsage)));
+    }
+    const a = this.at4.array, b = this.more4!.array;
+    let o = 0;
     field.clouds.forEach((c, i) => {
       if (c.life <= 0.03) return;
-      const g = 0.45 + 0.55 * c.life, n = 9 + (i % 4), H = c.h * 2.5 * g, id = Math.round(c.x * 0.37 + c.z * 0.11), turn = hash2(id, 9) * 6.283, long = 1 + 0.5 * hash2(id, 8);
-      const put = (u: number, v: number, r: number, t: number) => { a.push(c.x + (u * Math.cos(turn) * long - v * Math.sin(turn)), c.z + (u * Math.sin(turn) * long + v * Math.cos(turn)), r, t); b.push(c.y, H, c.life, 0); };
+      const g = 0.45 + 0.55 * c.life, n = 9 + (i % 4), H = c.h * 2.5 * g, id = Math.round(c.x * 0.37 + c.z * 0.11), turn = hash2(id, 9) * 6.283, long = 1 + 0.5 * hash2(id, 8), tc = Math.cos(turn), ts = Math.sin(turn);
+      const put = (u: number, v: number, r: number, t: number) => { a[o] = c.x + (u * tc * long - v * ts); a[o + 1] = c.z + (u * ts * long + v * tc); a[o + 2] = r; a[o + 3] = t; b[o] = c.y; b[o + 1] = H; b[o + 2] = c.life; o += 4; };
       put((hash2(id, 5) - 0.5) * c.w * 0.5 * g, (hash2(id, 6) - 0.5) * c.w * 0.5 * g, c.w * 0.58 * g, 1);
       for (let k = 0; k < n; k++) {
         const an = (k / n) * 6.283 + hash2(id, k, 1) * 1.3, r = c.w * g * (0.25 + 0.55 * hash2(id, k, 2)), s = c.w * g * (0.26 + 0.30 * hash2(id, k, 3));
         put(Math.cos(an) * r, Math.sin(an) * r, s, 0.12 + 0.75 * hash2(id, k, 4) ** 1.4);
       }
     });
-    this.count = a.length / 4;
-    this.lobes.setAttribute('iAt', new THREE.InstancedBufferAttribute(new Float32Array(a), 4));
-    this.lobes.setAttribute('iMore', new THREE.InstancedBufferAttribute(new Float32Array(b), 4));
+    this.count = o / 4;
+    for (const t of [this.at4, this.more4!]) { t.clearUpdateRanges(); t.addUpdateRange(0, o); t.needsUpdate = true; }
     this.lobes.instanceCount = this.count;
     this.march.uniforms.uSlab.value.set(lo - 30, hi + thick);
   }
@@ -362,7 +370,7 @@ export class VolumeClouds {
     this.mesh.visible = false;
     dt = this.frameTime;
     this.frameTime = 0;
-    const old = r.getRenderTarget(), auto = r.autoClear, clear = r.getClearColor(new THREE.Color()), alpha = r.getClearAlpha();
+    const old = r.getRenderTarget(), auto = r.autoClear, clear = r.getClearColor(this.tone), alpha = r.getClearAlpha();
     r.autoClear = false;
     const cam = camera.position;
     // The billows drift with the wind and keep rising, so clouds are never still.
@@ -432,6 +440,7 @@ export class VolumeClouds {
   }
   private rested = false;
   private frameTime = 0;
+  private readonly tone = new THREE.Color();
 
   dispose() {
     this.now?.dispose();

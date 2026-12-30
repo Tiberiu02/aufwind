@@ -75,6 +75,11 @@ export class Input {
     addEventListener('resize', () => { if (wide !== (wide = innerWidth > innerHeight)) { this.touches.clear(); this.recentreTilt(); } }); // the phone was turned: the thumbs are somewhere else now
   }
 
+  /** Is a finger or the mouse holding the view? */
+  get looking() {
+    return this.lookId >= 0;
+  }
+
   release() {
     this.keys.clear();
     this.touches.clear();

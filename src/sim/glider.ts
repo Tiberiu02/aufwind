@@ -46,6 +46,8 @@ export const TUNE = {
   yawDamp: 0.008,
   /** Yaw damping that grows with the turn rate; keeps medium turns from winding up. */
   yawDamp2: 0.054,
+  /** Share of that damping which is lost when the flow is gone. */
+  spin: 0.9,
   rollDamp: 0.018,
   pitchDamp: 0,
   sweep: 0.62,
@@ -225,7 +227,7 @@ export class Glider {
       this.cd0 + bar * this.cdBar +
       (0.018 * brake + 0.075 * brake * brake) * this.spec.brakeGain +
       (cl * cl) / (Math.PI * this.aspectEff) +
-      (1 - att) * (0.1 + 1.75 * sa * sa);
+      (1 - att) * (0.1 + 1.75 * sa * sa + 0.35 * brake * smoothstep(0.8, 1, 1 - att)); // a trailing edge pulled down into separated flow is a wall
     if (infl < 1) {
       const d = 1 - infl;
       // folded cloth still catches air: some lift stays, and a lot of drag comes with it
@@ -271,8 +273,8 @@ export class Glider {
       const dev = Math.atan2(-ry, Math.hypot(rx, rz) + 0.5) - Math.atan(this.steadySlope() / upY);
       heave = TUNE.heave * clamp(dev, -0.6, 0.6);
       for (let k = 0; k < 2; k++) {
-        const flies = this.soft(k * 2 - 1) > 0.55 && (k ? this.brakeR : this.brakeL) < 0.45;
-        this.surge[k] = flies ? Math.min(1.6, this.surge[k] + 2.2 * dt) : Math.max(0, this.surge[k] - 1.5 * dt);
+        const free = smoothstep(0.45, 0.65, this.soft(k * 2 - 1)) * (1 - smoothstep(0.35, 0.55, k ? this.brakeR : this.brakeL));
+        this.surge[k] = clamp(this.surge[k] + (3.7 * free - 1.5) * dt, 0, 1.6);
       }
     }
     for (let i = 0; i < STRIPS; i++) {
@@ -328,7 +330,9 @@ export class Glider {
     // Residual damping of yaw and roll that strips along a rigid arc under-predict.
     const u = Math.hypot(vb[0] - wb[0], vb[1] - wb[1], vb[2] - wb[2]);
     const qv = 0.5 * rho * u * spec.area * this.flatSpan * this.flatSpan * 0.5 * this.power;
-    M[1] -= qv * spec.turnDamping * (TUNE.yawDamp + TUNE.yawDamp2 * Math.abs(w[1])) * w[1];
+    // Only flow that is attached resists the turn: with one half stalled the wing spins about that side.
+    const hold = 1 - TUNE.spin * Math.max(this.soft(-1), this.soft(1));
+    M[1] -= qv * spec.turnDamping * (TUNE.yawDamp + TUNE.yawDamp2 * Math.abs(w[1]) * hold) * w[1];
     M[2] -= qv * TUNE.rollDamp * w[2];
     if (foldL !== foldR) M[2] -= ((foldR - foldL) / spec.area) * 2 * TUNE.foldRoll * Math.min(this.weight * 1.5, 0.5 * rho * u * u * spec.area * 0.55) * this.power;
     M[0] -= qv * (TUNE.pitchDamp + TUNE.pitchDamp2 * Math.abs(w[0]) * (5.5 / spec.aspect)) * w[0];
@@ -372,8 +376,8 @@ export class Glider {
     if (al < ac || q < 6) {
       const push = q < 6 ? 0.4 : clamp((ac - al) / (3 * DEG), 0.25, 1.6);
       this.infl[i] = Math.max(0, this.infl[i] - push * 7.5 * dt);
-    } else if (al > 50 * DEG) {
-      this.infl[i] = damp(this.infl[i], 0.45, 2.5, dt); // horseshoe in a full stall
+    } else if (al > 40 * DEG) {
+      this.infl[i] = damp(this.infl[i], 1 - 0.55 * smoothstep(40 * DEG, 60 * DEG, al), 2.5, dt); // horseshoe in a full stall
     } else if (this.infl[i] < 1) {
       const open = this.spec.reinflate * clamp(q / 60, 0.2, 1.6) * clamp01((al - ac) / (5 * DEG)) * (1 + 1.4 * brake);
       this.infl[i] = Math.min(1, this.infl[i] + open * (0.2 + 0.8 * full) * dt); // air comes in through the openings between the cells

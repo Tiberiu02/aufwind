@@ -88,4 +88,23 @@ describe('behaviour in flight', () => {
     expect(g.vel[1]).toBeGreaterThan(-2);
     expect(Math.abs(g.bank * DEG)).toBeLessThan(12);
   });
+
+  it('spins when one brake is buried, and flies on when it is let go', () => {
+    const g = new Glider(wingById('kite'));
+    g.reset(0, 3000, 0, 0);
+    settle(g, input, 6);
+    let turned = 0, last = g.heading, slip = 0;
+    for (let i = 0; i < 5; i++) {
+      settle(g, { ...input, brakeR: 1 }, 1);
+      turned += Math.atan2(Math.sin(g.heading - last), Math.cos(g.heading - last)); last = g.heading;
+      const d = Math.atan2(g.vel[0], -g.vel[2]) - g.heading;
+      slip = Math.max(slip, Math.abs(Math.atan2(Math.sin(d), Math.cos(d))));
+    }
+    expect(turned * DEG).toBeGreaterThan(130);
+    expect(slip * DEG).toBeGreaterThan(40); // it turns on the spot, not in a curve
+    settle(g, input, 14);
+    expect(g.stalled).toBeLessThan(0.05);
+    expect(g.vel[1]).toBeGreaterThan(-1.8);
+    expect(Math.abs(g.bank * DEG)).toBeLessThan(8);
+  });
 });

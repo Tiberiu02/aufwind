@@ -49,16 +49,37 @@ vec4 autumnOf(float falls, float rnd) {
 }
 `;
 
-const NEAR_VERT = AUTUMN + /* glsl */ `
+/**
+ * How much of a tree this far away is still the full model; the picture shows the rest. Both ask
+ * the distance of this very moment, so they always add up to one tree.
+ * at: reach of the models, how far the viewer may have moved since they were chosen, width of the change
+ */
+const SHARE = /* glsl */ `
+uniform vec3 uNear;
+float modelShare(float dist, float rnd) { float end = uNear.x * (0.85 + 0.3 * rnd) - uNear.y; return 1.0 - smoothstep(end - uNear.z, end, dist); }
+`;
+/** How far the top of a tree leans over in the wind. Small trees swing faster, and gusts run through the woods. */
+const SWAY = /* glsl */ `
+uniform vec2 uSway;
+vec2 lean(vec2 at, float H, float ph) {
+  float gust = 0.5 + 0.5 * sin(uTime * 0.55 - dot(at, vec2(0.028, 0.021)) + 1.7 * sin(uTime * 0.13));
+  return uSway * H * 0.010 * (1.0 + 0.6 * sin(uTime * 5.5 / sqrt(H + 1.0) + ph)) * (0.55 + 0.9 * gust);
+}
+`;
+/** Noise for dissolving one shape into another, the same for both. Between leaves a regular pattern would show. */
+const NOISE = /* glsl */ `
+float grainAt(vec2 px) { vec3 q = fract(px.xyx * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+`;
+
+const NEAR_VERT = AUTUMN + SHARE + SWAY + /* glsl */ `
 in vec3 position;
 in vec3 normal;
 in vec2 uv;
 in vec3 look;
 in vec4 iPos;  // root, height
 in vec4 iTint; // colour (square root), random
-in vec4 iMore; // width, closeness of the stand, species, -
+in vec4 iMore; // width, closeness of the stand, species, how far it has come into view
 uniform mat4 modelViewMatrix;
-uniform vec2 uSway;
 uniform float uFalls;
 out vec4 vChange;
 out float vSnow;
@@ -71,16 +92,20 @@ out vec3 vExt;
 out vec3 vIns;
 out float vSun;
 out float vRad;
+flat out float vShown;
 void main() {
   vec3 root = (modelViewMatrix * vec4(iPos.xyz, 1.0)).xyz * mat3(viewMatrix);
+  vShown = min(modelShare(length(root), iTint.a), iMore.w);
   float yaw = iTint.a * 6.2831853, c = cos(yaw), s = sin(yaw), H = iPos.w, W = H * iMore.x * 2.0;
   vec3 p = position * vec3(W, H, W);
   p = vec3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c);
   vN = vec3(normal.x * c + normal.z * s, normal.y, -normal.x * s + normal.z * c);
-  float ph = iTint.a * 37.0, bend = position.y * position.y * H * 0.010;
-  vRad = W * 0.12;
-  p.xz += uSway * bend * (1.0 + 0.6 * sin(uTime * 1.1 + ph)) + look.z * H * 0.0035 * length(uSway) * vec2(sin(uTime * 3.7 + ph + position.x * 40.0), cos(uTime * 3.1 + ph + position.z * 40.0));
+  float ph = iTint.a * 37.0;
+  p.xz += lean(root.xz + uCam.xz, H, ph) * position.y * position.y + look.z * H * 0.0035 * length(uSway) * vec2(sin(uTime * 3.7 + ph + position.x * 40.0), cos(uTime * 3.1 + ph + position.z * 40.0));
   vec3 rel = root + p, world = rel + uCam;
+  // In the shadow map a tree is a flat picture that stands across the light. Ask for shadows from
+  // before it: those of others count, its own shade is in the colours of the leaves.
+  vRad = W * 0.08 + 0.3 - dot(p - vec3(0.0, H * 0.5, 0.0), uSunDir);
   vUv = uv;
   vLook = vec3(look.x * mix(1.0, mix(0.35, 1.0, smoothstep(0.15, 0.75, position.y)), iMore.y), look.y, 0.0);
   vTint = iTint.rgb * iTint.rgb * 4.0;
@@ -90,7 +115,7 @@ void main() {
   gl_Position = project(rel);
   vRel = rel;
   aerial(rel, vExt, vIns);
-  if (vExt.g < 0.03 && uFog.z > 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  if (vShown <= 0.0 || (vExt.g < 0.03 && uFog.z > 0.0)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }
 `;
 const NEAR_FRAG = /* glsl */ `
@@ -105,16 +130,17 @@ in float vSun;
 in float vRad;
 in vec4 vChange;
 in float vSnow;
+flat in float vShown;
 uniform sampler2D uLeaf;
 uniform vec3 uBark;
 out vec4 fragColor;
-${FOLIAGE}
+${FOLIAGE}${NOISE}
 void main() {
   vec4 t = texture(uLeaf, vUv);
   vec3 v = normalize(vRel), n = normalize(vN), world = vRel + uCam;
   float a = 1.0;
   vec3 c;
-  float sun = vSun * sunShadow(vRel + uSunDir * vRad, n);
+  float sun = vSun * sunShadow(vRel + uSunDir * max(vRad, 0.3), n);
   float grain = vSnow > 0.0 ? texture(uDetail, vec2(world.x + world.z, world.y) * 0.37).g : 0.5;
   if (vLook.y > 1.5) {
     if (uFall.y * vChange.a > 0.5) discard; // no leaves, no shade inside the crown
@@ -132,6 +158,7 @@ void main() {
     if (a < 0.03) discard;
     c = foliage(laden(leafTone(t.rgb * vTint, vChange), n, vLook.x, vSnow, grain), n, v, vLook.x, sun);
   }
+  if (vShown < 1.0 && grainAt(gl_FragCoord.xy) >= vShown) discard; // last, or the differences between neighbours would be lost
   fragColor = vec4(finish(c * vExt + vIns), a);
 }
 `;
@@ -203,19 +230,23 @@ void main() {
 }
 `;
 
-const FAR_VERT = AUTUMN + /* glsl */ `
+/** Part of the way from one picture to the next in which both are mixed, on either side of the middle. */
+const MIX = '0.12';
+const FAR_VERT = AUTUMN + SHARE + SWAY + /* glsl */ `
 layout(location = 0) in vec2 corner;
 layout(location = 1) in vec4 iPos;
 layout(location = 2) in vec4 iTint;
 layout(location = 3) in vec4 iMore;
-uniform vec3 uBase; // corner of the map tile relative to the camera
+uniform vec4 uBase; // corner of the map tile relative to the camera, and how far its trees have come into view
 uniform float uRadius[8];
-uniform vec4 uNearAt; // where the close-up models were last chosen, and how far they reach
 uniform vec2 uReach;  // full density up to x, nothing beyond y
 uniform float uFalls[8];
 out vec4 vChange;
 out float vSnow;
-out vec3 vUv;
+out vec2 vQ;
+flat out vec4 vCell; // column and row of the picture, and the ones next to them
+flat out vec4 vPart; // their shares, share of the model, share of the whole tree
+flat out float vLayer;
 out vec3 vTint;
 out vec3 vExt;
 out vec3 vIns;
@@ -224,13 +255,15 @@ out vec3 vTurn; // cos, sin of the turn from picture to world; closeness of the 
 out float vSun;
 out float vUp;
 out float vRad;
+out vec2 vLeaf;
 void main() {
-  vec3 root = iPos.xyz + uBase;
+  vec3 root = iPos.xyz + uBase.xyz;
   float H = iPos.w, rnd = iTint.a;
   int sp = int(iMore.z * 255.0 + 0.5);
   float rad = uRadius[sp] * H * iMore.x * 2.0;
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-  if (length(root + uCam - uNearAt.xyz) < uNearAt.w * (0.85 + 0.3 * rnd)) return;
+  float model = modelShare(length(root), rnd);
+  if (model >= 1.0) return;
   float flatD = length(root.xz), keep = 1.0 - smoothstep(uReach.x, uReach.y, flatD);
   float show = smoothstep(0.0, 0.16, keep - fract(rnd * 7.13));
   if (show <= 0.0) return;
@@ -238,23 +271,31 @@ void main() {
   vec3 centre = root + vec3(0.0, H * 0.5, 0.0);
   float d = length(centre);
   vec3 to = -centre / d;
-  float el = asin(clamp(to.y, 0.0, 1.0)), row = min(${(VIEWS_EL - 1).toFixed(1)}, floor(el / (PI * 0.5) * ${(VIEWS_EL - 1).toFixed(1)} + 0.2 + 0.6 * fract(rnd * 17.3)));
-  float er = row / ${(VIEWS_EL - 1).toFixed(1)} * PI * 0.5;
-  float az = atan(to.x, to.z + 1e-5), turn = az - rnd * 6.2831853, col = mod(floor(turn / 6.2831853 * ${VIEWS_AZ.toFixed(1)} + 0.5), ${VIEWS_AZ.toFixed(1)});
-  float eff = az - col / ${VIEWS_AZ.toFixed(1)} * 6.2831853;
+  const float ROWS = ${(VIEWS_EL - 1).toFixed(1)}, COLS = ${VIEWS_AZ.toFixed(1)};
+  // Each tree changes pictures at angles of its own, and melts from one into the next.
+  float el = asin(clamp(to.y, 0.0, 1.0)), r = el / (PI * 0.5) * ROWS + 0.2 + 0.6 * fract(rnd * 17.3);
+  vec2 row = clamp(floor(vec2(r - ${MIX}, r + ${MIX})), 0.0, ROWS);
+  float az = atan(to.x, to.z + 1e-5), c = (az / 6.2831853 - rnd + 2.0) * COLS + 0.5;
+  vec2 col = floor(vec2(c - ${MIX}, c + ${MIX}));
+  float eff = az - (col.x / COLS - 2.0) * 6.2831853;
+  vCell = vec4(mod(col.x, COLS), row.x, mod(col.y, COLS), row.y);
+  vPart = vec4(clamp((c - col.y) / ${MIX} * 0.5 + 0.5, 0.0, 1.0), clamp((r - row.y) / ${MIX} * 0.5 + 0.5, 0.0, 1.0), model, uBase.w);
+  vLayer = float(sp);
+  vQ = corner;
   vec3 right = normalize(vec3(to.z + 1e-5, 0.0, -to.x)), up = cross(to, right);
-  float hx = rad * 1.05, hy = (H * 0.5 * cos(er) + rad * sin(er)) * 1.05;
+  float hx = rad * 1.05, hy = (H * 0.5 * cos(el) + rad * sin(el)) * 1.05;
   vec3 rel = centre + right * corner.x * hx + up * corner.y * hy;
-  vUv = vec3((vec2(col, row) + 0.5 + corner * 0.49) / vec2(${VIEWS_AZ.toFixed(1)}, ${VIEWS_EL.toFixed(1)}), float(sp));
+  vLeaf = corner * vec2(hx, hy) / 7.0 + rnd * 9.0;
   vTint = iTint.rgb * iTint.rgb * 4.0;
   vTurn = vec3(cos(eff), sin(eff), iMore.y);
   vUp = clamp(0.5 + (up.y * corner.y * hy) / H, 0.0, 1.0);
+  if (d < 400.0) rel.xz += lean(root.xz + uCam.xz, H, rnd * 37.0) * vUp * vUp;
   vec3 world = centre + uCam;
   vSun = sunAt(world);
   vChange = uFall.x + uFall.y > 0.0 ? autumnOf(uFalls[sp], rnd) : vec4(0.0);
   vSnow = uSnow.y > 0.0 ? snowOn(root + uCam, vec3(0.0, 1.0, 0.0)) * (0.45 + 0.55 * fract(rnd * 7.7)) * (uFalls[sp] > 0.0 ? 0.55 : 1.0) : 0.0;
   vRel = rel;
-  vRad = rad;
+  vRad = rad * 0.5 + 0.3 - dot(rel - centre, uSunDir);
   vec3 near = rel * (1.0 - min(0.5, rad * 0.8 / d));
   gl_Position = project(rel);
   vec4 q = project(near); // in front of the slope it stands on
@@ -265,7 +306,10 @@ void main() {
 `;
 const FAR_FRAG = /* glsl */ `
 precision highp sampler2DArray;
-in vec3 vUv;
+in vec2 vQ;
+flat in vec4 vCell;
+flat in vec4 vPart;
+flat in float vLayer;
 in vec3 vTint;
 in vec3 vExt;
 in vec3 vIns;
@@ -276,23 +320,35 @@ in float vUp;
 in float vRad;
 in vec4 vChange;
 in float vSnow;
+in vec2 vLeaf;
 uniform sampler2DArray uAlb;
 uniform sampler2DArray uNor;
 out vec4 fragColor;
-${FOLIAGE}
+${FOLIAGE}${NOISE}
 void main() {
-  vec4 t = texture(uAlb, vUv);
-  vec2 g = fwidth(vUv.xy) * vec2(textureSize(uAlb, 0).xy);
-  float lod = clamp(log2(max(g.x, g.y)), 0.0, 4.0), cut = mix(0.46, 0.24, lod * 0.25);
+  // which of the two pictures: the same for four neighbours, whose differences set the sharpness
+  float pick = grainAt(floor(gl_FragCoord.xy * 0.5) + 17.0);
+  bool side = pick < vPart.x, over = fract(pick * 7.0) < vPart.y;
+  vec3 uv = vec3((vec2(side ? vCell.z : vCell.x, over ? vCell.w : vCell.y) + 0.5 + vQ * 0.49) / vec2(${VIEWS_AZ.toFixed(1)}, ${VIEWS_EL.toFixed(1)}), vLayer);
+  vec4 t = texture(uAlb, uv);
+  vec2 g = fwidth(vQ) * 0.49 / vec2(${VIEWS_AZ.toFixed(1)}, ${VIEWS_EL.toFixed(1)}) * vec2(textureSize(uAlb, 0).xy);
+  float px = max(g.x, g.y), lod = clamp(log2(px), 0.0, 4.0), cut = mix(0.46, 0.24, lod * 0.25), leaf = 0.0;
+  // a picture seen larger than it was taken gets back the leaves it is too coarse to show
+  if (px < 0.8) {
+    leaf = (texture(uDetail, vLeaf).r - 0.5) * smoothstep(0.8, 0.35, px);
+    t.a = clamp(t.a + leaf * 0.7 * (1.0 - abs(t.a * 2.0 - 1.0)), 0.0, 1.0);
+    t.rgb *= 1.0 + leaf * 0.55;
+  }
   float a = clamp((t.a - cut) / max(fwidth(t.a), 2e-3) + 0.5, 0.0, 1.0);
   if (a < 0.04) discard;
-  vec4 m = texture(uNor, vUv);
+  if (vPart.z > 0.0 || vPart.w < 1.0) { float r = grainAt(gl_FragCoord.xy); if (r < vPart.z || r >= vPart.w) discard; }
+  vec4 m = texture(uNor, uv);
   vec3 n = normalize(m.xyz * 2.0 - 1.0);
-  n = vec3(n.x * vTurn.x + n.z * vTurn.y, n.y, -n.x * vTurn.y + n.z * vTurn.x);
+  vec2 turn = side ? vec2(vTurn.x + vTurn.y, vTurn.y - vTurn.x) * 0.70710678 : vTurn.xy; // an eighth of a circle on
+  n = vec3(n.x * turn.x + n.z * turn.y, n.y, -n.x * turn.y + n.z * turn.x);
   float ao = m.a * mix(1.0, mix(0.30, 1.0, smoothstep(0.15, 0.8, vUp)), vTurn.z);
-  // past its own outline, which stands in the middle of the crown
-  float sun = vSun * sunShadow(vRel + uSunDir * vRad * 1.1, n);
-  float grain = vSnow > 0.0 ? texture(uDetail, vUv.xy * vec2(7.0, 9.0)).g : 0.5;
+  float sun = vSun * sunShadow(vRel + uSunDir * max(vRad, 0.3), n); // from before its own outline, see above
+  float grain = vSnow > 0.0 ? texture(uDetail, uv.xy * vec2(7.0, 9.0)).g : 0.5;
   vec3 c = foliage(laden(leafTone(t.rgb * t.rgb * vTint, vChange), n, m.a, vSnow, grain), n, normalize(vRel), ao, sun);
   fragColor = vec4(finish(c * vExt + vIns), a);
 }
@@ -307,6 +363,8 @@ export class Flora {
   readonly models: TreeModel[] = [];
   readonly nearMaterials: THREE.RawShaderMaterial[] = [];
   readonly farMaterial: THREE.RawShaderMaterial;
+  /** Where models turn into pictures, see SHARE. */
+  readonly near = { value: new THREE.Vector3(0, 0, 1) };
   readonly corner: THREE.BufferAttribute;
   readonly index: THREE.BufferAttribute;
   readonly radii = new Float32Array(8);
@@ -333,7 +391,7 @@ export class Flora {
       this.radii[i] = m.radius;
       this.nearMaterials.push(sharedMaterial({
         vertexShader: NEAR_VERT, fragmentShader: NEAR_FRAG, side: THREE.DoubleSide, alphaToCoverage: multisampled, ...CUTOUT,
-        uniforms: { uLeaf: { value: this.none }, uBark: { value: bark }, uSway: swayUniform, uFalls: { value: FALLS[sp] ?? 0 } },
+        uniforms: { uLeaf: { value: this.none }, uBark: { value: bark }, uSway: swayUniform, uFalls: { value: FALLS[sp] ?? 0 }, uNear: this.near },
       }));
       this.want(i);
     });
@@ -341,7 +399,7 @@ export class Flora {
     for (const rt of [this.albedo, this.normals]) species.forEach((_, i) => { const old = renderer.getRenderTarget(), c = renderer.getClearColor(new THREE.Color()), a = renderer.getClearAlpha(); renderer.setRenderTarget(rt, i); renderer.setClearColor(0, 0); renderer.clear(); renderer.setClearColor(c, a); renderer.setRenderTarget(old); });
     this.farMaterial = sharedMaterial({
       vertexShader: FAR_VERT, fragmentShader: FAR_FRAG, side: THREE.DoubleSide, alphaToCoverage: multisampled, ...CUTOUT,
-      uniforms: { uAlb: { value: this.albedo.texture }, uNor: { value: this.normals.texture }, uRadius: { value: this.radii }, uNearAt: { value: new THREE.Vector4(0, 0, 0, 0) }, uReach: { value: new THREE.Vector2(1500, 2000) }, uBase: { value: new THREE.Vector3() }, uFalls: { value: Array.from({ length: 8 }, (_, i) => FALLS[species[i]] ?? 0) } },
+      uniforms: { uAlb: { value: this.albedo.texture }, uNor: { value: this.normals.texture }, uRadius: { value: this.radii }, uNear: this.near, uReach: { value: new THREE.Vector2(1500, 2000) }, uBase: { value: new THREE.Vector4() }, uSway: swayUniform, uFalls: { value: Array.from({ length: 8 }, (_, i) => FALLS[species[i]] ?? 0) } },
     });
     this.corner = new THREE.BufferAttribute(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), 2);
     this.index = new THREE.BufferAttribute(new Uint16Array([0, 1, 2, 2, 1, 3]), 1);
@@ -365,6 +423,11 @@ export class Flora {
       this.leaves[i][+bare] = t;
       if (bare === (this.isBare && !!FALLS[sp])) ready();
     });
+  }
+
+  /** The pictures are gone from the graphics card. */
+  renew() {
+    this.species.forEach((_, i) => this.want(i));
   }
 
   /** Species still without a picture. */
@@ -447,5 +510,9 @@ export class Flora {
   }
 }
 
-/** Wind at tree height, m/s; shared by all trees. */
-export const swayUniform = { value: new THREE.Vector2(1, 0) };
+const swayUniform = { value: new THREE.Vector2(1, 0) };
+/** Lets the trees feel the wind at their height, m/s. */
+export function sway(dt: number, x: number, z: number) {
+  const v = swayUniform.value, w = Math.hypot(x, z), k = (0.36 / (1 + 0.045 * w)) * (1 - Math.exp(-0.5 * dt)), old = Math.exp(-0.5 * dt);
+  v.set(v.x * old + x * k, v.y * old + z * k);
+}

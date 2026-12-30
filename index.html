@@ -45,6 +45,9 @@
         i.onerror = () => i.remove();
         i.src = `./stills/${site}.webp`;
         document.getElementById('still').append(i);
+        // and the line to the server with its photos is open; the Swiss one is asked for above
+        const far = { annecy: 'data.geopf.fr', chamonix: 'data.geopf.fr', pilat: 'data.geopf.fr', tenerife: 'www.ign.es', fuji: 'cyberjapandata.gsi.go.jp', makapuu: 'basemap.nationalmap.gov', oludeniz: 'tiles.maps.eox.at', pokhara: 'tiles.maps.eox.at', rio: 'tiles.maps.eox.at', lionshead: 'tiles.maps.eox.at' }[site];
+        if (far) document.head.append(Object.assign(document.createElement('link'), { rel: 'preconnect', href: `https://${far}`, crossOrigin: 'anonymous' }));
       })();
     </script>
     <canvas id="view"></canvas>

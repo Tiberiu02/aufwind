@@ -64,4 +64,17 @@ export function duration(s: number) {
   return hh ? `${hh}:${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${m}:${String(ss).padStart(2, '0')}`;
 }
 
-export const clock = (t: number) => `${Math.floor(t)}:${String(Math.round((t % 1) * 60) % 60).padStart(2, '0')}`;
+export const clock = (t: number) => { const m = Math.round(t * 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
+
+export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** Puts everything beside `top` out of reach of keys and screen readers until the returned function is called, which also gives the focus back. */
+export function alone(top: HTMLElement) {
+  const from = document.activeElement, others = [...top.parentElement!.children].filter((e): e is HTMLElement => e instanceof HTMLElement && e !== top && !e.inert);
+  for (const e of others) e.inert = true;
+  return () => {
+    for (const e of others) e.inert = false;
+    // not to a button of the flight display: it would react to the space bar, which is for running
+    if (from instanceof HTMLElement && from.isConnected && !from.closest('.hud')) from.focus({ preventScroll: true });
+  };
+}

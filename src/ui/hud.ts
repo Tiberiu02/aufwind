@@ -307,6 +307,9 @@ export class Hud {
     }
   }
 
+  /** What stands in the fields; reading it back from the page would be slower. */
+  private readonly written: Record<string, string> = {};
+
   private nav(s: Session, world: World) {
     const g = s.g, to = this.goal ?? s.target, dx = to.x - g.pos[0], dz = to.z - g.pos[2], d = Math.hypot(dx, dz);
     const bearing = Math.atan2(dx, -dz), ty = world.heightAt(s.target.x, s.target.z);
@@ -315,11 +318,10 @@ export class Hud {
   }
 
   private fields(s: Session, world: World) {
-    const { f, units: u } = this, g = s.g;
-    const set = (k: string, v: string) => { if (f[k].textContent !== v) f[k].textContent = v; };
+    const { f, units: u } = this, g = s.g, tight = innerWidth < 600 || innerHeight <= 520; // asked before anything is written, or the page would lay itself out twice
+    const was = this.written, set = (k: string, v: string) => { if (was[k] !== v) f[k].textContent = was[k] = v; };
     set('vario', u.vario(s.vario)); set('varioL', u.varioUnit);
     f.vario.className = s.vario > 0.1 ? 'climb' : s.vario < -2 ? 'sink' : '';
-    const tight = innerWidth < 600 || innerHeight <= 520;
     set('alt', String(u.alt(g.pos[1] - 1))); set('altL', tight ? 'altitude' : `${u.altUnit} altitude`);
     set('agl', String(u.alt(s.agl))); set('aglL', tight ? 'over ground' : `${u.altUnit} above ground`);
     set('speed', String(u.speed(s.groundSpeed))); set('speedL', u.speedUnit);
