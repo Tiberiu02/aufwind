@@ -42,6 +42,8 @@ import { Store, Units, type Settings } from './store';
 import { Task } from './task';
 import { World } from './world';
 
+/** Verdicts on slow devices from before this day no longer count: the game has become faster since. */
+const SPEEDY = Date.UTC(2026, 11, 30, 15, 30);
 type Mode = 'menu' | 'loading' | 'flying' | 'paused' | 'photo' | 'report' | 'replay';
 
 export class App {
@@ -722,7 +724,7 @@ export class App {
     this.smoke?.clear();
     s.g.att.fill(1); // not recorded: a stall at the end must not be heard all through the film
     this.sound.start();
-    this.replay = new Replay(this.ui, this.rec, s, (x, z) => this.world.heightAt(x, z), (x, y, z) => this.world.obstacle(x, y, z, 1.5) !== null, {
+    this.replay = new Replay(this.ui, this.rec, s, (x, z) => this.world.heightAt(x, z), (x, y, z) => this.world.obstacle(x, y, z, 1.5) !== null, (p) => this.world.crowd.before(p, 6.5), () => this.world.terrain.blurred > 0, {
       view: (m) => { if (m !== 'film') this.rig.set(m); else v.setFirstPerson(false); },
       photo: () => this.startPhoto(),
       done: () => this.endReplay(),
@@ -857,7 +859,7 @@ export class App {
   /** Automatic quality: a guess from the device, unless it turned out too much not long ago. */
   private wanted(): QualityName {
     const s = this.store.settings;
-    return s.quality !== 'auto' ? s.quality : s.tuned && Date.now() - s.tunedAt < 14 * 864e5 ? s.tuned : guessQuality();
+    return s.quality !== 'auto' ? s.quality : s.tuned && s.tunedAt > SPEEDY && Date.now() - s.tunedAt < 14 * 864e5 ? s.tuned : guessQuality();
   }
   private slow = 0;
   /** The next flight gets a simpler picture. */
@@ -866,7 +868,7 @@ export class App {
   private mind(dt: number) {
     const p = this.stage.pace, name = this.stage.quality.name;
     if (this.store.settings.quality !== 'auto' || p.saver || name === 'low' || this.lighter) return;
-    const bad = p.scale <= 0.52 && p.fps < 38 && this.world.ready && this.world.terrain.pending < 6;
+    const bad = p.lowest && p.fps < 32 && this.world.ready && this.world.terrain.pending < 6;
     this.slow = bad ? this.slow + dt : Math.max(0, this.slow - 2 * dt);
     if (this.slow < 12) return;
     this.slow = 0;

@@ -282,6 +282,7 @@ export class Terrain {
     this.joins = 0;
     if (hidden && this.hidden < 8000) for (const r of this.roots) this.plan(r, p, focal);
     else for (const r of this.roots) this.visit(r, p, focal, 0, false);
+    this.blurred = 0;
     if (this.coming) this.prepare(this.coming, viewportHeight);
     this.show.sort((a, b) => a.d - b.d); // what is in front hides the rest before it costs anything
     this.want.sort((a, b) => b.priority - a.priority);
@@ -437,6 +438,8 @@ export class Terrain {
 
   /** The view after the next cut of a film: what it needs is fetched in time. */
   coming: THREE.PerspectiveCamera | null = null;
+  /** Pieces near that view which still have to come. */
+  blurred = 0;
   private prepare(cam: THREE.PerspectiveCamera, viewportHeight: number) {
     const p = cam.position, focal = viewportHeight / (2 * Math.tan((cam.fov * Math.PI) / 360));
     this.frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
@@ -448,6 +451,7 @@ export class Terrain {
       n.kids ??= [0, 1, 2, 3].map((k) => new Node(n.z + 1, n.x * 2 + (k & 1), n.y * 2 + (k >> 1), n, this.opt.geo));
       for (const k of n.kids) {
         k.used = this.frame;
+        if (k.state !== S.Ready && k.state !== S.Failed && px > this.opt.detail * 2) this.blurred++;
         if (k.state === S.New && !this.want.includes(k)) { k.priority = px * 0.5; this.want.push(k); }
         go(k);
       }

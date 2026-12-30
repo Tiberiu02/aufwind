@@ -229,8 +229,8 @@ input[role=switch]:checked::before { transform: translateX(20px); }
 .touch .b1 { left: auto; right: calc(72px + var(--safe-r)); top: 52%; }
 .touch .brake.held { left: 0; right: auto; top: 0; opacity: 1; }
 .grip { position: absolute; left: -31px; top: -14px; filter: drop-shadow(0 2px 3px rgb(0 0 0 / .5)); }
-.cord { position: absolute; left: -1px; bottom: 10px; width: 3px; height: 100vh; background: linear-gradient(#fff0, #fffc 70%); }
-.brake:not(.held) .cord { height: 90px; }
+/* only a short end of the line: a long one would run across the wing */
+.cord { position: absolute; left: -1px; bottom: 10px; width: 2px; height: 30px; background: linear-gradient(#fff0, #fffb 80%); }
 .bigmap { position: absolute; inset: calc(16px + var(--safe-t)) calc(16px + var(--safe-r)) calc(120px + var(--safe-b)) calc(16px + var(--safe-l)); box-shadow: 0 0 0 3px #1d2124, var(--shadow); border-radius: 4px; overflow: hidden; pointer-events: auto; background: var(--lcd); animation: appear .15s; }
 .bigmap canvas { width: 100%; height: 100%; display: block; }
 .bigmap .close { position: absolute; right: 12px; top: 12px; }
@@ -408,7 +408,10 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
   .f.nav { flex: 1 1 0; }
   .f.nav > span { min-width: 0; }
   .arrow { left: 1px; }
-  .touch .b0, .touch .b1 { top: 52%; }
+  /* beside the pilot, clear of the wing */
+  .touch .b0, .touch .b1 { top: 67%; }
+  .touch .b0 { left: calc(58px + var(--safe-l)); }
+  .touch .b1 { right: calc(58px + var(--safe-r)); }
   .minimap { top: calc(108px + var(--safe-t)); }
   .notice { top: calc(108px + var(--safe-t)); max-width: calc(100% - 128px); left: 12px; transform: translateY(-14px); text-align: left; }
   .notice.show { transform: none; }
