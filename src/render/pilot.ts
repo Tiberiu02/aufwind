@@ -320,7 +320,9 @@ export class PilotView {
       sh.set(s * 0.195, 0.015, 0.17).applyEuler(this.body.rotation).add(this.body.position);
       const tog = this.parts['tog' + n], target = this.hands[i].clone();
       if (!tog) target.set(s * 0.13, -0.28, -0.12); // passenger holds the straps
-      this.bend('upper' + n, 'fore' + n, sh, target, 0.27, 0.315, new V(s * lerp(0.9, 0.35, back), -0.55, lerp(0.45, 1, back)));
+      // elbows out and a little forward under raised hands, behind the body when the brakes are pulled
+      const low = clamp01((0.40 - target.y) / 0.5);
+      this.bend('upper' + n, 'fore' + n, sh, target, 0.27, 0.315, new V(s * lerp(lerp(0.6, 0.9, low), 0.35, back), -0.5, lerp(lerp(-0.45, 0.45, low), 1, back)));
       if (tog) {
         // The grip lies in the fist, the strap points to the pulley on the rear riser.
         const fore = this.parts['fore' + n], pulley = new V(PULLEY[0] * s, PULLEY[1], PULLEY[2]).applyQuaternion(tilt);
