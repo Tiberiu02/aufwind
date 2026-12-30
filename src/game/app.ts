@@ -15,6 +15,7 @@ import { Menu, creditsPanel, pausePanel, reportPanel, resultText, settingsPanel 
 import { Autopilot } from './autopilot';
 import { dailyFor, streak } from './daily';
 import { XC_NAMES, scoreFlight, type XcFlight } from './xc';
+import { defaultConditions } from './conditions';
 import { decodeDuel, encodeDuel, type Course, type Duel } from './duel';
 import { painted, liveryById } from './liveries';
 import { scout, siteKey } from './anywhere';
@@ -27,6 +28,7 @@ import { CameraRig } from './camera';
 import { toIgc } from './igc';
 import { Input, type Action } from './input';
 import { Lesson } from './lesson';
+import { ThermalLesson, lessonStart, lessonThermal } from './thermalLesson';
 import { Session, type PilotInput } from './session';
 import type { Site } from './sites';
 import { Store, Units, type Settings } from './store';
@@ -55,6 +57,9 @@ export class App {
   private auto: Autopilot | null = null;
   private lesson: Lesson | null = null;
   private lessonMode = false;
+  /** The lesson on thermals. */
+  private climbMode = false;
+  private climb: ThermalLesson | null = null;
   private race = false;
   private ringMode = false;
   rings: RingCourse | null = null;
@@ -107,7 +112,7 @@ export class App {
       weather: (c) => void this.world.setConditions(c).then(() => this.demo()),
       own: () => { const L = this.world.site.launch; new Picker(ui, this.units, L, (s) => this.menu.addOwn(s)); },
       glider: () => this.demo(),
-      fly: (mode) => this.fly(mode === 'lesson', mode === 'race', mode === 'rings'),
+      fly: (mode) => this.fly(mode === 'lesson', mode === 'race', mode === 'rings', mode === 'climb'),
       settings: () => this.settings(),
       credits: () => creditsPanel(ui),
     });
@@ -137,7 +142,7 @@ export class App {
   /** While the launch in a link is being looked for, and the flight asked for meanwhile. */
   private seeking: object | null = null;
   private failure = false;
-  private eager: [boolean, boolean, boolean] | null = null;
+  private eager: [boolean, boolean, boolean, boolean] | null = null;
 
   private async find(p: { lat: number; lon: number }, rival: Duel | null) {
     const take = (s: Site) => { this.menu.addOwn(s); if (rival) this.menu.pickDuel(s, rival); };
@@ -220,6 +225,7 @@ export class App {
     this.session = null;
     this.auto = null;
     this.lesson = null;
+    this.climb = null;
     if (this.task) { this.stage.scene.remove(this.task.group); this.task.dispose(); this.task = null; }
     if (this.rings) { this.stage.scene.remove(this.rings.group); this.rings.dispose(); this.rings = null; }
     this.ghost?.dispose();
@@ -249,17 +255,21 @@ export class App {
 
   // ------------------------------------------------------------------ flow
 
-  fly(lesson: boolean, race = false, rings = false) {
-    if (this.seeking) { this.eager = [lesson, race, rings]; this.sound.start(); this.menu.setStatus('Looking for the launch in the link. You take off as soon as it is found'); return; }
+  fly(lesson: boolean, race = false, rings = false, climb = false) {
+    if (this.seeking) { this.eager = [lesson, race, rings, climb]; this.sound.start(); this.menu.setStatus('Looking for the launch in the link. You take off as soon as it is found'); return; }
     this.race = race;
     this.ringMode = rings;
+    this.climbMode = climb;
     this.sound.start();
-    this.lessonMode = lesson;
+    this.lessonMode = lesson || climb;
     this.failure = false;
     this.menu.setStatus('Laying out the wing');
     this.mode = 'loading';
     this.loadingSince = performance.now();
     this.warp = 1;
+    const day = this.world.cond;
+    // the lesson needs a day with thermals
+    if (climb && (day.thermals < 0.55 || day.windSpeed > 14 || day.fog)) void this.world.setConditions({ ...defaultConditions(this.world.site), thermals: 0.8, windSpeed: 6, time: 13.5, dayOfYear: this.world.site.launch.lat < 0 ? 15 : 196 });
     this.newFlight(false);
     if (rings) { this.rings = new RingCourse(this.world); this.stage.scene.add(this.rings.group); this.rings.group.visible = false; }
     this.stage.warmUp();
@@ -292,11 +302,21 @@ export class App {
     if (this.rings) { this.rings.group.visible = true; if (this.rings.failed || !this.rings.rings.length) this.hud.say('No room for a ring course here today. Enjoy the flight', 5); }
     this.input.enabled = true;
     this.input.recentreTilt();
-    this.lesson = new Lesson(this.lessonMode, !this.store.settings.taught, !!this.world.site.coastal, () => this.input.touchMode, (v) => `${this.units.speed(v)} ${this.units.speedUnit}`);
+    this.lesson = new Lesson(this.lessonMode && !this.climbMode, !this.store.settings.taught, !!this.world.site.coastal, () => this.input.touchMode, (v) => `${this.units.speed(v)} ${this.units.speedUnit}`);
     this.reportDelay = 0;
+    if (this.climbMode) this.startClimb();
     this.stage.camera.clearViewOffset();
     const day = this.menu.day;
     if (day && !this.lessonMode) { const c = this.challenges.find((x) => x.id === day.challenge.id)!; this.hud.say(`Flight of the day: ${c.name.toLowerCase()}. Gold ${c.less ? 'within' : 'from'} ${resultText(c, c.levels[2], this.units)}`, 6); }
+  }
+
+  /** Puts the pilot in front of a thermal. */
+  private startClimb() {
+    const w = this.world, q = lessonThermal(w.weather, w.launch), s = this.session!;
+    if (!q) { this.hud.say('No thermals here today. Enjoy the flight', 5); this.climbMode = this.lessonMode = false; return; }
+    const p = lessonStart(w.weather, w, q, w.launch);
+    s.startAirborne(p.x, p.y, p.z, p.heading);
+    this.climb = new ThermalLesson(w.weather, q, () => this.input.touchMode, (m) => this.units.altText(Math.round(m / 10) * 10));
   }
 
   pause() {
@@ -345,7 +365,7 @@ export class App {
   }
 
   restart() {
-    this.fly(this.lessonMode && !this.store.settings.taught, this.race, this.ringMode);
+    this.fly(this.lessonMode && !this.climbMode && !this.store.settings.taught, this.race, this.ringMode, this.climbMode);
   }
 
   leave() {
@@ -629,7 +649,9 @@ export class App {
       for (let i = 0; i < steps; i++) { s.update(dt, inp); this.rec.update(dt, s, this.store.settings.smoke); this.writer?.update(s.flightTime, s); }
       this.smoke?.trail(this.rec.time, s, world.weather, this.store.settings.smoke);
       this.ghost?.update(s.flightTime, s.g.pos[0], s.g.pos[2]);
-      if (this.lesson) this.hud.hint(this.lesson.update(dt, s));
+      const taught = this.climb?.update(dt, s) ?? null;
+      if (this.climb?.done) this.climb = null;
+      if (this.lesson) this.hud.hint(taught ?? this.lesson.update(dt, s));
       const t = this.task, hit = t?.update(s);
       if (t && hit) {
         this.sound.event('goal');
@@ -637,6 +659,8 @@ export class App {
         this.hud.say(t.finish !== null ? `Goal! ${duration(t.finish)}. Now land safely` : `${hit[0].toUpperCase()}${hit.slice(1)} reached. Next: ${t.next.name}`, 4);
       }
       this.hud.goal = t && t.finish === null ? { ...t.next, left: t.remaining(s.g.pos[0], s.g.pos[2]) } : null;
+      if (this.climb?.show) { const c = this.climb.axis; this.hud.goal = { ...c, name: 'rising air', left: Math.hypot(c.x - s.g.pos[0], c.z - s.g.pos[2]) }; }
+      world.clock(world.cond.time + s.flightTime / 3600);
       if (!this.lessonMode) this.compete(dt, s);
       this.hud.update(dt, s, world);
       if (s.over) {
@@ -656,7 +680,7 @@ export class App {
       if (mode === 'menu') this.shiftView(dt);
       stage.camera.updateMatrixWorld();
       const here = { x: g.pos[0], y: g.pos[1], z: g.pos[2] };
-      world.showLift = this.store.settings.lift && mode !== 'menu';
+      world.showLift = (this.store.settings.lift || !!this.climb?.show) && mode !== 'menu';
       world.update(still ? 0 : dt, here, here);
       v.renderShadow(stage.renderer, stage.camera, Math.max(world.heightAt(g.pos[0], g.pos[2]), world.cond.fog && g.pos[1] > world.cond.fog ? world.cond.fog : -1e9));
       const inside = world.clouds?.inside ?? 0;

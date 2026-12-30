@@ -49,7 +49,7 @@ Launches and landing fields are where they are in reality, mostly as mapped in O
 | Time ×4 | `T` | in the pause menu |
 | Look around, zoom | drag, wheel | drag or pinch in the middle |
 
-A gamepad works too: the triggers are the brakes. "First flight lesson" explains the rest in the air. Every flight ends with a report: map, altitude profile, personal bests, and the track as an IGC file for real flight-analysis tools.
+A gamepad works too: the triggers are the brakes. "First flight lesson" explains the rest in the air, and the lesson next to the climb medal teaches how to find and centre a thermal. Every flight ends with a report: map, altitude profile, personal bests, and the track as an IGC file for real flight-analysis tools.
 
 ## What is simulated
 

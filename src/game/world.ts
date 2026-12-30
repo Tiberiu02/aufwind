@@ -146,6 +146,12 @@ export class World implements Ground {
     water.uWind.value.set(-Math.sin(c.windDir * DEG), Math.cos(c.windDir * DEG), Math.max(1.5, c.windSpeed / 3.6), c.base);
   }
 
+  /** The sun goes on its way during a flight, a degree at a time. */
+  clock(time: number) {
+    const t = clamp(time, ...hours(this.site.launch.lat, this.cond.dayOfYear));
+    if (Math.abs(t - this.lightTime) > 0.066) this.relight(t);
+  }
+
   /** Another time of day for the eye only: sun, sky and shadows move, the weather stays. */
   relight(time: number) {
     time = clamp(time, ...hours(this.site.launch.lat, this.cond.dayOfYear));

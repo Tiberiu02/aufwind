@@ -295,7 +295,7 @@ export class Hud {
     this.navArrow.style.transform = `rotate(${wrapPi(n.bearing - facing) / DEG}deg)`;
     set('nav', u.dist(n.d));
     const arr = `${n.arrive >= 0 ? '+' : '−'}${Math.abs(u.alt(n.arrive))} ${u.altUnit}`;
-    set('navL', this.goal ? `${this.goal.name.replace('turnpoint', 'point')}, ${arr}` : n.d < 60 ? 'landing field' : `arrive ${arr}`);
+    set('navL', this.goal ? `${this.goal.name.replace('turnpoint', 'point')}${this.goal.name === 'rising air' ? '' : `, ${arr}`}` : n.d < 60 ? 'landing field' : `arrive ${arr}`);
     f.navL.className = n.arrive < 0 ? 'low' : '';
     set('time', duration(s.flightTime));
   }

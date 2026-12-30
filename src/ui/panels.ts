@@ -4,7 +4,7 @@ import { dailyFor, streak, type Daily } from '../game/daily';
 import type { Duel } from '../game/duel';
 import { fetchLive } from '../game/live';
 import { LIVERIES } from '../game/liveries';
-import { MEDALS, challengesFor, type Challenge, type Medal } from '../game/challenges';
+import { MEDALS, challengesFor, soaring, type Challenge, type Medal } from '../game/challenges';
 import type { Session } from '../game/session';
 import { SITES, type Site } from '../game/sites';
 import type { Best, Settings, Store, Units } from '../game/store';
@@ -28,7 +28,7 @@ export const thermalWord = (t: number) => (t < 0.05 ? 'no thermals' : t < 0.45 ?
 export interface MenuHooks {
   select(site: Site): void;
   weather(c: Conditions): void;
-  fly(mode: 'free' | 'lesson' | 'race' | 'rings'): void;
+  fly(mode: 'free' | 'lesson' | 'race' | 'rings' | 'climb'): void;
   /** Choose a launch on the map of the world. */
   own(): void;
   /** Another wing or other colours were chosen. */
@@ -298,7 +298,7 @@ export class Menu {
       const w = won[t.id], next = (w?.medal ?? 0) as Medal, level = t.levels[Math.min(2, next)];
       const goal = next === 3 ? 'Gold won' : t.id === 'race' ? 'Your time against gold shows while you fly' : `${MEDALS[next + 1]} ${t.less ? 'within' : 'from'} ${resultText(t, level, u)}`;
       const inner = [h('i', { class: `medal m${next}`, title: next ? MEDALS[next] : 'No medal yet' }), h('b', {}, t.name), h('span', { class: 'best' }, w && (w.medal || !t.less) ? resultText(t, w.best, u) : ''), h('small', {}, `${t.how}. ${goal}.`)];
-      return h('li', {}, t.course ? h('button', { onclick: () => this.hooks.fly(t.id as 'rings' | 'race') }, ...inner, h('em', {}, 'Start')) : h('div', {}, ...inner));
+      return h('li', {}, t.course ? h('button', { onclick: () => this.hooks.fly(t.id as 'rings' | 'race') }, ...inner, h('em', {}, 'Start')) : t.id === 'climb' && !soaring(s) ? h('button', { onclick: () => this.hooks.fly('climb') }, ...inner, h('em', {}, 'Lesson')) : h('div', {}, ...inner));
     }));
     this.medals();
     const got = Object.values(won).filter((w) => w.medal).length;
