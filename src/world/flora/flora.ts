@@ -142,13 +142,13 @@ void main() {
   vec2 ux = dFdx(vUv), uy = dFdy(vUv);
   vec3 face = cross(dFdx(vRel), dFdy(vRel));
   if (vShown < 1.0 && grainAt(gl_FragCoord.xy) >= vShown) discard;
-  vec3 v = normalize(vRel), n = normalize(vN), world = vRel + uCam;
   float a = 1.0;
-  vec3 c;
+  if (vLook.y < 0.5) { a = clamp((t.a - 0.5) / soft + 0.5, 0.0, 1.0); if (a < 0.03) discard; }
+  else if (vLook.y > 1.5 && uFall.y * vChange.a > 0.5) discard; // no leaves, no shade inside the crown
+  vec3 v = normalize(vRel), n = normalize(vN), world = vRel + uCam, c;
   float sun = vSun * sunShadow(vRel + uSunDir * max(vRad, 0.3), n);
   float grain = vSnow > 0.0 ? texture(uDetail, vec2(world.x + world.z, world.y) * 0.37).g : 0.5;
   if (vLook.y > 1.5) {
-    if (uFall.y * vChange.a > 0.5) discard; // no leaves, no shade inside the crown
     // deeper leaves in the shade of the outer ones, ragged where the shape turns away
     t = textureGrad(uLeaf, fract(vUv), ux, uy);
     float leaf = smoothstep(0.3, 0.6, t.a);
@@ -159,8 +159,6 @@ void main() {
     vec4 d = texture(uDetail, vec2(vUv.x * 0.6, vUv.y * 0.35));
     c = laden(uBark * (0.55 + 0.9 * d.g), n, 1.0, vSnow, grain) * (uSunLight * max(dot(n, uSunDir), 0.0) * sun + uAmbient * 0.75) * mix(0.35, 1.0, vLook.x);
   } else {
-    a = clamp((t.a - 0.5) / soft + 0.5, 0.0, 1.0);
-    if (a < 0.03) discard;
     c = foliage(laden(leafTone(t.rgb * vTint, vChange), n, vLook.x, vSnow, grain), n, v, vLook.x, sun);
   }
   fragColor = vec4(finish(c * vExt + vIns), a);
@@ -298,7 +296,7 @@ void main() {
   if (d < 400.0) rel.xz += lean(root.xz + uCam.xz, H, rnd * 37.0) * vUp * vUp * smoothstep(400.0, 200.0, d);
   vec3 world = centre + uCam;
   float shade = terrainShade(world.xz);
-  vSun = shade * cloudShade(world.xz) * fogShade(world.y);
+  vSun = shade * cloudShade(world) * fogShade(world.y);
   vChange = uFall.x + uFall.y > 0.0 ? autumnOf(uFalls[sp], rnd) : vec4(0.0);
   vSnow = uSnow.y > 0.0 ? snowOn(root + uCam, vec3(0.0, 1.0, 0.0)) * (0.45 + 0.55 * fract(rnd * 7.7)) * (uFalls[sp] > 0.0 ? 0.55 : 1.0) : 0.0;
   vRel = rel;
