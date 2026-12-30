@@ -453,9 +453,10 @@ function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, c
     }
   }
   else for (let o = 0; o < N2; o++) {
-    // far away only the colour tells forest from pasture
+    // far away the map, and beyond it only the colour, tells forest from pasture
     const r = px[o * 4], g = px[o * 4 + 1], b = px[o * 4 + 2];
-    if (lum[o] < 76 && g > r * 0.96 && g > b * 0.98) geo[o * 4 + 3] = Math.min(45, (76 - lum[o]) * 2.6);
+    if (cov && cov.b[o * 4 + 1] > 127 && lum[o] < 116 && g > r * 0.92) geo[o * 4 + 3] = 45;
+    else if (lum[o] < 76 && g > r * 0.96 && g > b * 0.98) geo[o * 4 + 3] = Math.min(45, (76 - lum[o]) * 2.6);
   }
   if (fine) {
     if (cov) for (let o = 0; o < N2; o++) if (cov.b[o * 4] > 60) obj[o] = 1;
