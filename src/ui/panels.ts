@@ -33,6 +33,9 @@ export interface MenuHooks {
   own(): void;
   /** Another wing or other colours were chosen. */
   glider(): void;
+  /** Fly with friends, and what is shown about them once there is a group. */
+  friends(): void;
+  group(): HTMLElement | null;
   settings(): void;
   credits(): void;
   book(): void;
@@ -139,6 +142,18 @@ export class Menu {
     this.render();
     this.root.classList.add('open');
     if (tell) this.hooks.weather({ ...this.cond });
+  }
+
+  /** A place in a certain weather, as a group of friends has it. */
+  pickAir(site: Site, c: Conditions) {
+    const there = site === this.site && !this.day && !this.duel;
+    this.day = this.duel = null;
+    this.site = site;
+    this.cond = { ...c };
+    this.mark();
+    this.render();
+    this.root.classList.add('open');
+    if (there) this.hooks.weather({ ...this.cond }); else this.hooks.select(site);
   }
 
   private mark() {
@@ -341,6 +356,7 @@ export class Menu {
       h('button', { class: 'tool back', 'aria-label': 'Back to the list', onclick: () => this.root.classList.remove('open') }, svg(ICON.back)),
       h('div', { class: 'body' },
         h('header', {}, h('h2', {}, s.name), h('p', {}, where(s) || 'Your own launch')),
+        this.hooks.group(),
         h('p', { class: 'blurb' }, u.prose(s.blurb)),
         h('figure', {}, this.profile, h('figcaption', {}, `Launch ${u.altText(s.launch.altitude)}, landing ${s.landing.name} ${u.altText(s.landing.altitude)}`)),
         h('p', { class: 'tip' }, h('b', {}, 'Local knowledge '), u.prose(s.tip)),
@@ -354,6 +370,7 @@ export class Menu {
         h('button', { class: `plain ${set.taught ? '' : 'first'}`, onclick: () => this.hooks.fly('lesson') }, 'First flight lesson'),
         h('button', { class: 'plain', onclick: () => this.hooks.fly('rings') }, 'Rings'),
         h('button', { class: 'plain', onclick: () => this.hooks.fly('race') }, 'Race'),
+        this.hooks.group() ? null : h('button', { class: 'plain', onclick: () => this.hooks.friends() }, 'Fly with friends'),
         s.own ? h('button', { class: 'plain', onclick: (e: Event) => void share(`Fly with me from ${s.name}: ${location.origin}${location.pathname}?at=${s.launch.lat.toFixed(5)},${s.launch.lon.toFixed(5)}`, e.currentTarget as HTMLButtonElement) }, 'Send to a friend') : null,
         s.own ? h('button', { class: 'plain', onclick: () => this.removeOwn(s) }, 'Remove this launch') : null,
         this.status));
@@ -447,7 +464,7 @@ export function dialog(parent: HTMLElement, cls: string, ...children: (Node | nu
     veil.classList.add('gone'); // fades away
     setTimeout(() => veil.remove(), calm() ? 0 : 140);
   };
-  if (/settings|credits|logbook/.test(cls)) veil.addEventListener('click', (e) => { if (beside && e.target === veil) close(); });
+  if (/settings|credits|logbook|party/.test(cls)) veil.addEventListener('click', (e) => { if (beside && e.target === veil) close(); });
   veil.addEventListener('close', close); // asked for from outside
   // The report comes while keys are still held down, so its button waits for a fresh Enter.
   if (cls === 'report') { box.focus({ preventScroll: true }); box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.repeat && e.target === box) go?.click(); }); }
@@ -493,7 +510,7 @@ export function settingsPanel(parent: HTMLElement, store: Store, tiltSupported: 
   return d;
 }
 
-export function pausePanel(parent: HTMLElement, touch: boolean, fast: boolean, smoke: boolean, hooks: { smoke(): void; resume(): void; restart(): void; photo(): void; fast(): void; settings(): void; leave(): void }) {
+export function pausePanel(parent: HTMLElement, touch: boolean, fast: boolean, smoke: boolean, friends: string, hooks: { friends(): void; smoke(): void; resume(): void; restart(): void; photo(): void; fast(): void; settings(): void; leave(): void }) {
   const key = (k: string, t: string) => [h('dt', {}, k), h('dd', {}, t)];
   const keys = touch
     ? h('dl', { class: 'keys' }, ...[['Left or right side, pull down', 'Brake that side to turn'], ['Both sides down', 'Slow down, and flare to land'], ['Slide a thumb sideways', 'Shift your weight'], ['Middle of the screen, drag', 'Look around'], ['Speed bar', 'Faster, half or full'], ['Big ears', 'Come down faster, steer by leaning']].flatMap(([a, b]) => key(a, b)))
@@ -502,6 +519,7 @@ export function pausePanel(parent: HTMLElement, touch: boolean, fast: boolean, s
     h('div', { class: 'acts' },
       h('button', { class: 'go', onclick: () => { d.close(); hooks.resume(); } }, 'Keep flying'),
       h('button', { class: 'plain', onclick: () => { d.close(); hooks.restart(); } }, 'Back to launch'),
+      h('button', { class: 'plain', onclick: () => hooks.friends() }, friends),
       h('button', { class: 'plain', onclick: () => { d.close(); hooks.fast(); hooks.resume(); } }, fast ? 'Back to normal time' : 'Let time run four times faster'),
       h('button', { class: 'plain', onclick: () => { d.close(); hooks.photo(); } }, 'Take a photo'),
       h('button', { class: 'plain', onclick: () => { d.close(); hooks.smoke(); hooks.resume(); } }, smoke ? 'Smoke off' : 'Smoke on'),
@@ -519,6 +537,8 @@ export function creditsPanel(parent: HTMLElement) {
     h('p', {}, 'It is a game. It cannot teach you to fly: for that, find a certified school.'),
     h('h3', {}, 'Data'),
     h('ul', {}, ...Object.values(IMAGERY).map((i) => h('li', {}, a(i.credit, i.link))), h('li', {}, a(ELEVATION.credit, ELEVATION.link)), h('li', {}, a(VECTOR.credit, VECTOR.link)), h('li', {}, a(FOREST.credit, FOREST.link)), h('li', {}, a('Swiss National Map © swisstopo', 'https://www.swisstopo.admin.ch')), h('li', {}, a('Weather right now and place search: Open-Meteo.com', 'https://open-meteo.com'))),
+    h('h3', {}, 'Flying with friends'),
+    h('p', {}, 'Your browsers talk to each other directly. To find each other they leave short encrypted notes with public Nostr relays, and ask servers of Cloudflare and Google for their own internet address. Only then, and only if you ask for it. There is no account, and the game keeps nothing about you.'),
     h('h3', {}, 'Code'),
     h('p', {}, 'Open source under the MIT licence: ', a('github.com/Tiberiu02/aufwind', 'https://github.com/Tiberiu02/aufwind'), '. Built with three.js. Typefaces: Istok Web and B612.'),
     h('footer', { class: 'foot' }, h('button', { class: 'go', onclick: () => d.close() }, 'Close')));
@@ -548,6 +568,8 @@ export interface Report {
   duel: { line: string; text: string | null } | null;
   /** Mountains flown over. */
   summits: { name: string; ele: number; fresh: boolean }[];
+  /** How the friends did who fly along. */
+  friends: HTMLElement | null;
 }
 
 export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks: { again(): void; watch: (() => void) | null; menu(): void; save(): void; relaunch: (() => void) | null }) {
@@ -584,6 +606,7 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
       r.day ? h('p', { class: 'today-line' }, h('b', {}, 'Flight of the day '), r.day.line, r.day.streak > 1 ? ` ${r.day.streak} days in a row.` : '', ' ', h('button', { class: 'plain', onclick: (e: Event) => void share(r.day!.text, e.currentTarget as HTMLButtonElement) }, 'Share')) : null,
       r.duel ? h('p', { class: 'today-line duel' }, r.duel.line ? h('b', {}, `${r.duel.line} `) : null, r.duel.text ? h('button', { class: 'plain', onclick: (e: Event) => void share(r.duel!.text!, e.currentTarget as HTMLButtonElement) }, r.duel.line ? 'Send yours back' : 'Challenge a friend with this flight') : null) : null,
       r.summits.length ? h('p', { class: 'today-line' }, h('i', { class: 'medal peak' }), h('b', {}, r.summits.length > 1 ? 'Summits ' : 'Summit '), r.summits.map((x) => `${x.name} ${u.altText(x.ele)}${x.fresh ? ' (new)' : ''}`).join(', ')) : null) : null,
+    r.friends,
     h('dl', { class: 'facts' },
       row('Airtime', duration(st.duration), r.broke.includes('duration')),
       row('Highest point', u.altText(st.maxAlt)),
@@ -608,16 +631,18 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
   return d;
 }
 
-/** Hands a text to the phone's share sheet, or to the clipboard. */
-async function share(text: string, b: HTMLButtonElement) {
+/** Hands a text to the phone's share sheet, or to the clipboard; returns whether it has been copied, or null if it has been sent. */
+export async function share(text: string, b?: HTMLButtonElement): Promise<boolean | null> {
   try {
-    if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ text });
-    else {
-      const was = b.dataset.was ??= b.textContent ?? '', copied = await navigator.clipboard.writeText(text).then(() => true, () => false);
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ text }); return null; }
+    const copied = await navigator.clipboard.writeText(text).then(() => true, () => false);
+    if (b) {
+      const was = b.dataset.was ??= b.textContent ?? '';
       b.textContent = copied ? 'Copied, now paste it to a friend' : 'The browser did not allow copying';
       setTimeout(() => (b.textContent = was), 2600);
     }
-  } catch { /* closed without sharing */ }
+    return copied;
+  } catch { return null; /* closed without sharing */ }
 }
 
 function drawBaro(cv: HTMLCanvasElement, s: Session, u: Units, world: World) {

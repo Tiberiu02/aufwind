@@ -13,6 +13,8 @@ import { attribution } from '../world/sources';
 
 export interface HudHooks {
   ears(): void;
+  /** A shout to the friends who fly along. */
+  call(): void;
   pause(): void;
   camera(): void;
   mute(): void;
@@ -40,6 +42,7 @@ export class Hud {
   private readonly score: HTMLElement;
   private readonly feats: HTMLElement;
   private readonly soundBtn: HTMLElement;
+  private readonly callBtn: HTMLElement;
   private readonly attrib: HTMLElement;
   private map: MapView | null = null;
   private timer = 0;
@@ -96,7 +99,8 @@ export class Hud {
       press(h('button', { class: 'tool', 'aria-label': 'Pause', title: 'Pause (Esc)' }, svg(ICON.pause)), () => hooks.pause()),
       press(h('button', { class: 'tool', 'aria-label': 'Change camera', title: 'Camera (C)' }, svg(ICON.camera)), () => hooks.camera()),
       press(h('button', { class: 'tool', 'aria-label': 'Map', title: 'Map (M)' }, svg(ICON.map)), () => this.toggleMap()),
-      this.soundBtn);
+      this.soundBtn,
+      this.callBtn = press(h('button', { class: 'tool call', hidden: true, 'aria-label': 'Call your friends', title: 'Call your friends (J)' }, svg(ICON.hand)), () => hooks.call()));
 
     this.launchBtn = h('button', { class: 'run', 'aria-label': 'Hold to run' }, 'Hold to run');
     let runner = -1;
@@ -229,6 +233,11 @@ export class Hud {
       this.rects = [...this.root.querySelectorAll<HTMLElement>('.lcd, .minimap, .tool, .notice.show, .score, .won, .attrib')].filter((e) => !e.closest('.bigmap') && e.style.visibility !== 'hidden').map((e) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom] as [number, number, number, number]; }).filter((b) => b[2] - b[0] > 4);
     }
     return this.rects;
+  }
+
+  /** Friends fly along. */
+  company(there: boolean) {
+    if (this.callBtn.hidden === there) this.callBtn.hidden = !there;
   }
 
   setMuted(m: boolean) {

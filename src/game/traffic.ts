@@ -43,6 +43,8 @@ export class Traffic {
   private readonly p = new THREE.Vector3();
   private readonly R: () => number;
   private started = false;
+  /** Friends fly here: pilots made by the computer would be in different places for each of them. */
+  birdsOnly = false;
   private time = 0;
   /** Everybody in a thermal circles the same way round, as those who came first. */
   private readonly ways = new WeakMap<Thermal, number>();
@@ -75,7 +77,7 @@ export class Traffic {
 
   /** Pilots in the air, for the map. */
   get positions() {
-    return this.started ? this.fliers.filter((f) => !f.bird) : [];
+    return this.started && !this.birdsOnly ? this.fliers.filter((f) => !f.bird) : [];
   }
 
   private usable() {
@@ -136,6 +138,7 @@ export class Traffic {
     if (player && Math.hypot(player.x - this.home.x, player.z - this.home.z) > 6000) this.home = { x: player.x, z: player.z };
     let nw = 0, nb = 0;
     for (const f of this.fliers) {
+      if (this.birdsOnly && !f.bird) continue;
       f.think -= dt;
       if (f.think <= 0) {
         f.think = 0.28;

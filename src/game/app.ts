@@ -24,6 +24,7 @@ import { decodeDuel, encodeDuel, type Course, type Duel } from './duel';
 import { painted, liveryById } from './liveries';
 import { scout, siteKey } from './anywhere';
 import { Summits } from './summits';
+import type { Friends } from './friends';
 import { Judge, MEDALS, challengesFor, medalFor, raceLevels, soaring, type Challenge, type ChallengeId, type Medal } from './challenges';
 import { Ghost, GhostWriter } from './ghost';
 import { PhotoMode } from './photo';
@@ -106,9 +107,13 @@ export class App {
   private profileTimer = 0;
   private dialog: { close(): void } | null = null;
   private readonly idle: PilotInput = { brakeL: 0, brakeR: 0, shift: 0, bar: 0, launch: false };
+  /** Those who fly along, if there are any. */
+  friends: Friends | null = null;
+  /** The link that was opened leads to friends, and they have not been joined yet. */
+  private invited = false;
   frames = 0;
 
-  constructor(canvas: HTMLCanvasElement, private readonly ui: HTMLElement) {
+  constructor(canvas: HTMLCanvasElement, readonly ui: HTMLElement) {
     const s = this.store.settings;
     this.stage = new Stage(canvas, this.wanted());
     let give = 0;
@@ -131,10 +136,12 @@ export class App {
     this.stage.pace.saver = s.rate === 'save';
     this.input = new Input(canvas);
     this.rig = new CameraRig(this.stage.camera, (x, z) => this.world.heightAt(x, z), (x, y, z) => { const o = this.world.obstacle(x, y, z, 0.6); return o === 'house' || o === 'tree'; });
-    this.hud = new Hud(ui, this.input, this.rig, this.units, this.store, { ears: () => this.act('ears'), pause: () => this.pause(), camera: () => this.act('camera'), mute: () => this.act('mute'), marks: () => this.marks() });
+    this.hud = new Hud(ui, this.input, this.rig, this.units, this.store, { ears: () => this.act('ears'), call: () => this.act('call'), pause: () => this.pause(), camera: () => this.act('camera'), mute: () => this.act('mute'), marks: () => this.marks() });
     this.menu = new Menu(ui, this.store, this.units, {
-      select: (site) => { this.recall(); this.seeking = this.eager = null; this.failure = false; this.open(site); },
-      weather: (c) => { this.recall(); void this.world.setConditions(c).then(() => this.demo()); },
+      select: (site) => { this.recall(); this.friends?.stray(); this.seeking = this.eager = null; this.failure = false; this.open(site); },
+      weather: (c) => { this.recall(); void this.world.setConditions(c).then(() => this.demo()); this.friends?.stray(); },
+      friends: () => void this.together(),
+      group: () => this.friends?.party.strip ?? null,
       own: () => { this.picker = new Picker(ui, this.units, this.world.site.launch, (s) => this.menu.addOwn(s)); },
       glider: () => { this.recall(); this.demo(); },
       fly: (mode) => this.fly(mode === 'lesson', mode === 'race', mode === 'rings', mode === 'climb'),
@@ -169,6 +176,8 @@ export class App {
     if (today) this.menu.pickDay(false); else this.menu.pick(site, false);
     const duel = /^#vs=([\w-]+)$/.exec(location.hash), rival = duel && !q.has('at') ? decodeDuel(duel[1]) : null;
     if (rival) this.menu.pickDuel(site, rival, false);
+    this.invited = location.hash.startsWith('#fly=');
+    if (this.invited) void this.together(location.hash);
     this.open(site);
     // a launch somebody has shared
     const at = /^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(q.get('at') ?? '');
@@ -195,6 +204,24 @@ export class App {
     if (go) this.fly(...go);
   }
 
+  /** Flying with friends. Its code is loaded only when somebody asks for it, or comes with an invitation. */
+  private async together(hash: string | null = null) {
+    const m = await import('./friends').catch(() => null);
+    if (m) m.together(this, hash);
+    else this.menu.setStatus('This part of the game could not be loaded. Check the connection and try again.');
+  }
+
+  /** On one's own again, or still. */
+  alone() {
+    this.invited = false;
+    history.replaceState(null, '', this.address(this.world.site));
+    this.menu.refresh();
+  }
+
+  get searching() {
+    return !!this.seeking;
+  }
+
   /** What the map shows besides the track: other pilots, race course, lift, and official landing fields nearby. */
   private marks() {
     const w = this.world, y = this.session?.g.pos[1] ?? 0, t = this.task;
@@ -203,7 +230,7 @@ export class App {
     if (t) t.points.forEach((p, i) => circles.push({ x: p.x, z: p.z, r: p.r, color: i < t.index ? '#8e969b' : '#d52b1e', label: i < 2 ? String(i + 1) : undefined, fill: i === t.index }));
     if (w.showLift) for (const q of w.weather.thermals) if (q.active > 0.15) { const l = w.weather.lean(q, y); circles.push({ x: q.x + l.x, z: q.z + l.z, r: q.radius, color: '#0b7a3b', fill: true }); }
     const peaks = this.summits?.all.map((p) => ({ x: p.x, z: p.z, mine: this.summits!.has(p) }));
-    return { peaks, others: [...(w.showTraffic ? w.traffic.positions : []), ...(this.rivals?.positions ?? [])], line: t ? [w.launch, ...t.points] : this.xc && this.xc.distance > 2500 ? this.xc.route : undefined, circles };
+    return { peaks, others: [...(w.showTraffic ? w.traffic.positions : []), ...(this.rivals?.positions ?? [])], line: t ? [w.launch, ...t.points] : this.xc && this.xc.distance > 2500 ? this.xc.route : undefined, circles, friends: this.friends?.marks };
   }
 
   // ------------------------------------------------------------------ worlds
@@ -217,7 +244,7 @@ export class App {
     if (this.world) this.world.dispose();
     this.store.settings.site = site.id;
     this.store.save();
-    history.replaceState(null, '', this.menu.day ? '?day' : this.menu.duel ? location.search + location.hash : site.own ? `?at=${site.launch.lat.toFixed(5)},${site.launch.lon.toFixed(5)}` : `?site=${site.id}`); // so that the address can be shared
+    history.replaceState(null, '', this.address(site)); // so that the address can be shared
     this.world = new World(this.stage, site, cond);
     this.world.showLift = false;
     this.world.showTraffic = this.store.settings.traffic;
@@ -230,6 +257,10 @@ export class App {
     if (this.frames) this.stage.sky.computeNow(site.launch.altitude); // on the first visit its worker does it, and the page stays free to load
     this.profileTimer = 0;
     void this.stage.warmUp(this.world.shadows.scene);
+  }
+
+  private address(site: Site) {
+    return this.friends?.search ?? (this.menu.day ? '?day' : this.menu.duel || this.invited ? location.search + location.hash : site.own ? `?at=${site.launch.lat.toFixed(5)},${site.launch.lon.toFixed(5)}` : `?site=${site.id}`);
   }
 
   /** The glider to fly: today's for the flight of the day, otherwise the chosen one, in the chosen colours. */
@@ -472,7 +503,7 @@ export class App {
     this.input.enabled = false;
     this.input.release();
     this.sound.suspend();
-    this.dialog = pausePanel(this.ui, this.input.touchMode, this.warp > 1, this.store.settings.smoke, { smoke: () => this.act('smoke'), fast: () => { this.warp = this.warp > 1 ? 1 : 4; }, resume: () => this.resume(), restart: () => this.restart(), photo: () => this.startPhoto(), settings: () => this.settings(), leave: () => this.leave() });
+    this.dialog = pausePanel(this.ui, this.input.touchMode, this.warp > 1, this.store.settings.smoke, this.friends ? 'Friends' : 'Fly with friends', { friends: () => void this.together(), smoke: () => this.act('smoke'), fast: () => this.rush(), resume: () => this.resume(), restart: () => this.restart(), photo: () => this.startPhoto(), settings: () => this.settings(), leave: () => this.leave() });
   }
 
   /** The flight stands still, the camera is free. */
@@ -502,6 +533,12 @@ export class App {
     this.labels.enabled = this.store.settings.labels;
     for (const o of [this.rings, this.task]) if (o) o.group.visible = true;
     this.resume();
+  }
+
+  /** Time runs faster, unless friends are there who share it. */
+  private rush() {
+    this.warp = this.warp > 1 || this.friends?.company ? 1 : 4;
+    this.hud.say(this.friends?.company ? 'With friends in the air time runs the same for everybody' : this.warp > 1 ? 'Time runs four times faster' : 'Normal time', this.friends?.company ? 3 : 1.6);
   }
 
   private resume() {
@@ -645,10 +682,11 @@ export class App {
         end: s.phase, medals: this.won.map((x) => x.medal), way: thin(s.track, 48).flatMap((p) => [Math.round((p.x - s.launchPos.x) / 10), Math.round((p.z - s.launchPos.z) / 10)]),
       });
     }
+    if (st.duration > 5) this.friends?.landed({ time: Math.round(st.duration), gain: Math.round(st.gain), far: Math.round(st.distance), top: Math.round(st.maxAlt) });
     const slope = w.terrain.normalAt(s.g.pos[0], s.g.pos[2], 12);
     const steep = Math.acos(clamp(slope.y, 0, 1)) / DEG;
     const relaunch = s.phase === 'landed' && steep > 9 && steep < 38 ? () => this.relaunch(Math.atan2(slope.x, -slope.z)) : null;
-    const data = { session: s, world: w, broke, race: this.task?.finish ?? null, rings: this.rings?.ready ? ([this.rings.hits, this.rings.rings.length] as [number, number]) : null, won: this.won, low: this.judge.low, tricks: this.judge.points, xc: this.xc, day: this.dayReport(), duel: this.duelReport(), summits: (this.summits?.today ?? []).map((t) => ({ name: t.summit.name, ele: t.summit.ele, fresh: t.fresh })) };
+    const data = { session: s, world: w, broke, race: this.task?.finish ?? null, rings: this.rings?.ready ? ([this.rings.hits, this.rings.rings.length] as [number, number]) : null, won: this.won, low: this.judge.low, tricks: this.judge.points, xc: this.xc, day: this.dayReport(), duel: this.duelReport(), friends: this.friends?.party.table() ?? null, summits: (this.summits?.today ?? []).map((t) => ({ name: t.summit.name, ele: t.summit.ele, fresh: t.fresh })) };
     const show = () => (this.dialog = reportPanel(this.ui, data, this.units, {
       watch: this.rec.length > 8 ? () => this.watch() : null,
       again: () => { this.dialog = null; this.restart(); },
@@ -746,7 +784,7 @@ export class App {
   /** Closes what lies on top of the rest. */
   private uncovered() {
     const top = [...this.ui.querySelectorAll<HTMLElement>('.veil:not(.gone)')].pop();
-    if (!top?.querySelector('.settings, .credits, .logbook')) return false;
+    if (!top?.querySelector('.settings, .credits, .logbook, .party')) return false;
     top.dispatchEvent(new Event('close'));
     return true;
   }
@@ -786,7 +824,8 @@ export class App {
       if (s?.phase !== 'fly' || s.flightTime < 15 || now < this.sure) this.restart(); else { this.sure = now + 3000; this.hud.say('Press R again to go back to launch', 3); }
     }
     else if (a === 'ears') { if (this.session?.phase === 'fly') { this.input.ears = !this.input.ears; this.hud.say(this.input.ears ? 'Big ears: wingtips in, sinking faster. Steer by leaning' : 'Wingtips open again', 2.6); } }
-    else if (a === 'fast') { this.warp = this.warp === 1 ? 4 : 1; this.hud.say(this.warp > 1 ? 'Time runs four times faster' : 'Normal time', 1.6); }
+    else if (a === 'call') this.friends?.call();
+    else if (a === 'fast') this.rush();
   }
 
   // ------------------------------------------------------------------ loop
@@ -872,6 +911,7 @@ export class App {
       if (this.profileTimer <= 0 && world.terrain.rootsReady && (world.terrain.resolutionAt(world.launch.x, world.launch.z) < 30 || performance.now() - this.curtain.since > 8000)) { this.menu.drawProfile(world); this.profileTimer = 1.5; }
     } else if (mode === 'loading' && s) {
       s.settle();
+      this.friends?.seat(s);
       this.view?.pilot.refine(); // while nobody waits for a picture
       // the pilot settles in double time: nobody sees it, and whoever starts again is waiting for it
       if (world.ready) { for (let k = 0; k < 2; k++) { this.ready(); s.update(dt, this.idle); } this.hud.update(dt, s, world); }
@@ -880,7 +920,7 @@ export class App {
       if (world.ready && (!this.rings || this.rings.ready || this.rings.failed) && ((done && res < 0.9 && this.laid > 40) || (late > 10 && res < 1.5) || (late > 14 && res < 4) || late > 20)) this.begin();
     } else if (mode === 'flying' && s) {
       s.settle();
-      steps = s.phase === 'fly' && s.agl > 60 ? this.warp : 1;
+      steps = s.phase === 'fly' && s.agl > 60 && !this.friends?.company ? this.warp : 1;
       for (let i = 0; i < steps; i++) { s.update(dt, inp); this.rec.update(dt, s, this.store.settings.smoke); this.writer?.update(s.flightTime, s); }
       this.smoke?.trail(this.rec.time, s, world.weather, this.store.settings.smoke);
       this.ghost?.update(s.flightTime, s.g.pos[0], s.g.pos[2]);
@@ -896,7 +936,7 @@ export class App {
       }
       this.hud.goal = t && t.finish === null ? { ...t.next, left: t.remaining(s.g.pos[0], s.g.pos[2]) } : null;
       if (this.climb?.show) { const c = this.climb.axis; this.hud.goal = { ...c, name: 'rising air', left: Math.hypot(c.x - s.g.pos[0], c.z - s.g.pos[2]) }; }
-      world.clock(world.cond.time + s.flightTime / 3600);
+      world.clock(world.cond.time + (this.friends?.company && this.friends.isHere ? Math.min(world.weather.t, 7200) : s.flightTime) / 3600);
       if (!this.lessonMode) this.compete(dt, s);
       this.hud.update(dt, s, world);
       if (s.over) {
@@ -915,6 +955,7 @@ export class App {
       if (this.photo) this.photo.apply(dt); else if (film) film.film.update(dt, film.t, film.pace, s, stage.camera); else this.rig.update(still ? 0 : dt, s, v, mode === 'flying' ? steps : mode === 'replay' && this.replay ? this.replay.pace : 1);
       if (!this.photo) this.shiftView(dt);
       stage.camera.updateMatrixWorld();
+      this.friends?.tick(dt);
       const here = { x: g.pos[0], y: g.pos[1], z: g.pos[2] };
       world.showLift = (this.store.settings.lift || !!this.climb?.show) && mode !== 'menu';
       world.terrain.coming = film?.film.coming ?? null;
@@ -927,6 +968,7 @@ export class App {
       this.sound.update(dt, null);
       this.shiftView(dt);
       stage.camera.updateMatrixWorld();
+      this.friends?.tick(dt);
       const c = stage.camera.position;
       world.update(dt, { x: c.x, y: c.y, z: c.z });
     }
