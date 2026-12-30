@@ -31,10 +31,10 @@ export interface NodeRequest {
   y: number;
   /** Metres per node side. */
   size: number;
-}
-
   /** 32x32 RGBA: what the next coarser piece knows about the bare ground here. */
   bare?: Uint8Array;
+}
+
 export interface NodeResult {
   type: 'node';
   id: number;

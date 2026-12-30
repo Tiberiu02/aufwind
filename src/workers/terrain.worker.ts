@@ -497,13 +497,14 @@ function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, c
   const from = guess && m.bare ? m.bare : null;
   if (guess && !from) { const top = pyr[pyr.length - 1].c, w = 0.05 * Math.min(N2, 4 * holes); [112, 114, 80].forEach((v, k) => { top[k] += v * w; }); top[3] += w; }
   let up: Float32Array | null = null;
-  for (let l = pyr.length - 1; l >= 0; l--) {
+  for (let l = from ? pyr.findIndex((p) => p.n === 32) : pyr.length - 1; l >= 0; l--) {
     const { c: q, n: h } = pyr[l], r = new Float32Array(h * h * 3), full = (n / h) ** 2;
     for (let y = 0; y < h; y++) for (let x = 0; x < h; x++) {
       const o = y * h + x, w = q[o * 4 + 3], t = Math.min(1, (w / full) * 3);
       for (let k = 0; k < 3; k++) {
         let below = q[o * 4 + k] / w;
-        if (up) {
+        if (!up && from) below = from[o * 4 + k];
+        else if (up) {
           // bilinear from the coarser level
           const H2 = h >> 1, u = Math.max(0, Math.min(H2 - 1.001, (x - 0.5) / 2)), v = Math.max(0, Math.min(H2 - 1.001, (y - 0.5) / 2)), i = u | 0, j = v | 0, fu = u - i, fv = v - j, a = (j * H2 + i) * 3 + k, i1 = Math.min(H2 - 1, i + 1) - i, j1 = (Math.min(H2 - 1, j + 1) - j) * H2;
           below = (up[a] * (1 - fu) + up[a + i1 * 3] * fu) * (1 - fv) + (up[a + j1 * 3] * (1 - fu) + up[a + (i1 + j1) * 3] * fu) * fv;

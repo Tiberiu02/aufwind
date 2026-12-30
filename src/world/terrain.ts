@@ -293,7 +293,6 @@ export class Terrain {
         n.kids = [];
         for (let k = 0; k < 4; k++) n.kids.push(new Node(n.z + 1, n.x * 2 + (k & 1), n.y * 2 + (k >> 1), n, this.opt.geo));
       }
-      let ok = true;
       for (const k of n.kids) {
         k.used = this.frame;
         if (k.state === S.Ready) continue;
@@ -427,13 +426,13 @@ export class Terrain {
       // Where a cell would only be a few pixels wide, every other point of the grid is enough.
       const cell = (n.px * 512) / N, coarse = cell < 9.5;
       gl.uniform4f(rel, n.ox - c.x, n.oz - c.z, n.size, -c.y);
+      // the other points of the grid come and go on the lines between their neighbours
+      gl.uniform4f(like, n.like, coarse ? 0 : Math.max(0, 1 - (cell - 9.5) / 3), n.span, n.uv[2] === 1 ? n.like : 0);
       gl.uniform3f(uv, n.uv[0], n.uv[1], n.uv[2]);
       gl.uniform1f(skirt, (n.size / N) * (coarse ? 4 : 2) + (n.max - n.min) * 0.06);
       gl.uniform1f(texel, n.size / 512 / n.uv[2]);
       gl.uniform2f(wrap, mod(n.ox), mod(n.oz));
       gl.uniform1f(depth, n.z);
-      // the other points of the grid come and go on the lines between their neighbours
-      gl.uniform4f(like, n.like, coarse ? 0 : Math.max(0, 1 - (cell - 9.5) / 3), n.span, n.uv[2] === 1 ? n.like : 0);
       for (let k = 0; k < 4; k++) { gl.activeTexture(units[k]); gl.bindTexture(gl.TEXTURE_2D, n.gl[k]); }
       gl.bindVertexArray(n.part!.vao);
       gl.drawElements(gl.TRIANGLES, coarse ? half : full, gl.UNSIGNED_SHORT, coarse ? full * 2 : 0);
