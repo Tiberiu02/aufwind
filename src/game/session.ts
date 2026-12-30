@@ -169,6 +169,11 @@ export class Session {
     this.phaseTime = 0;
   }
 
+  /** Wind from ahead where the pilot stands, m/s; negative from behind. */
+  get headwind() {
+    return this.wind[2] * Math.cos(this.heading) - this.wind[0] * Math.sin(this.heading);
+  }
+
   get airborne() {
     return this.phase === 'fly';
   }
@@ -340,7 +345,6 @@ export class Session {
       // Over an edge the pilot leaves the ground instead of following it down.
       g.vel[0] = dx * v; g.vel[1] = this.offGround > 0 ? this.vy : Math.max(this.vy, v * rise); g.vel[2] = dz * v;
       const rx = g.vel[0] - g.windP[0], ry = g.vel[1] - g.windP[1], rz = g.vel[2] - g.windP[2];
-      const va = Math.hypot(rx, ry, rz);
       const fwd = rx * dx + rz * dz;
       const gamma = Math.atan2(-ry, Math.max(0.5, fwd)); // descent angle through the air
       this.pitchNow = damp(this.pitchNow, clamp(0.1 - gamma, -0.55, 0.3), 5, dt);
@@ -355,7 +359,8 @@ export class Session {
       // ---- raising the canopy and keeping it overhead
       if (this.phase === 'inflate') {
         if (go) {
-          const rate = lerp(0.55, 1.25, clamp01(va / 6)) * (0.55 + 0.75 * Math.sin(Math.min(1.5, this.canopyPitch)));
+          // only air from ahead lifts the cloth; with the wind behind it stays down
+          const rate = lerp(this.assist ? 0.55 : 0.55 * clamp01((fwd + 0.2) / 1.6), 1.25, clamp01(fwd / 6)) * (0.55 + 0.75 * Math.sin(Math.min(1.5, this.canopyPitch)));
           this.canopyPitch = Math.max(0, this.canopyPitch - rate * dt);
           this.inflation = damp(this.inflation, 1, 2.6, dt);
           if (this.canopyPitch < 0.04) { this.enter('run'); this.onEvent('run'); }
@@ -365,7 +370,7 @@ export class Session {
           if (this.canopyPitch >= this.layAngle() - 0.02 && this.phaseTime > 0.6) this.enter('ready');
         }
       } else {
-        const hold = va > 3.2 && !(this.phase === 'runout' && this.still > 0.9);
+        const hold = fwd > (this.assist ? 2 : 3.2) && !(this.phase === 'runout' && this.still > 0.9);
         if (hold) {
           this.canopyPitch = damp(this.canopyPitch, 0.03 * Math.sin(this.time * 2.1), 3, dt);
           this.inflation = damp(this.inflation, 1, 4, dt);

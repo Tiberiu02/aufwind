@@ -18,6 +18,7 @@ export class Lesson {
     const T = this.touch(), g = s.g;
     this.t += dt;
     if (s.over) return '';
+    if (s.phase === 'ready' && s.headwind < -1.4) return `The wind comes from behind, ${this.kmh(-s.headwind)}. ${s.assist ? 'Run as hard as you can' : 'The wing hardly comes up: wait for a lull, or choose another wind'}`;
     if (s.phase === 'ready') return T ? 'Hold the button below to run and pull up the wing' : 'Hold the space bar to run and pull up the wing';
     if (s.phase === 'inflate') return 'Keep running while the wing comes up';
     if (s.phase === 'run') return s.stats.duration > 0 ? '' : 'Run! Keep going until your feet leave the ground';
