@@ -365,7 +365,6 @@ export class CanopyView {
   readonly group = new THREE.Group();
   readonly shadow: THREE.Mesh;
   private readonly u: Record<string, THREE.IUniform>;
-  private readonly lines: THREE.Mesh;
 
   constructor(readonly spec: WingSpec, g: Glider, high: boolean) {
     const rootChord = g.chord * 1.24;
@@ -392,14 +391,14 @@ export class CanopyView {
     const body = new THREE.Mesh(geo, sharedMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: this.u, side: THREE.DoubleSide }));
     body.frustumCulled = false;
     const thread = sharedMaterial({ vertexShader: LINE_VERT, fragmentShader: LINE_FRAG, uniforms: this.u, transparent: true, depthWrite: false, side: THREE.DoubleSide }), size = new THREE.Vector4();
-    this.lines = new THREE.Mesh(lineGeometry(high), thread);
-    this.lines.onBeforeRender = (r, _s, cam) => {
+    const lines = new THREE.Mesh(lineGeometry(high), thread);
+    lines.onBeforeRender = (r, _s, cam) => {
       this.u.uPx.value = 2 / (cam.projectionMatrix.elements[5] * r.getCurrentViewport(size).w);
       thread.uniformsNeedUpdate = true;
     };
-    this.lines.frustumCulled = false;
-    this.lines.renderOrder = 20;
-    this.group.add(body, this.lines);
+    lines.frustumCulled = false;
+    lines.renderOrder = 20;
+    this.group.add(body, lines);
     this.shadow = new THREE.Mesh(geo, sharedMaterial({ vertexShader: SHADOW_VERT, fragmentShader: SHADOW_FRAG, uniforms: this.u, side: THREE.DoubleSide, depthTest: false }));
     this.shadow.frustumCulled = false;
   }
@@ -441,10 +440,6 @@ export class CanopyView {
   /** Colour of the cloth, for the light that shines through it. */
   get color() {
     return this.u.uTop.value as THREE.Vector3;
-  }
-
-  setLinesVisible(v: boolean) {
-    this.lines.visible = v;
   }
 
   dispose() {

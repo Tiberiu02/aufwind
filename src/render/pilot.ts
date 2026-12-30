@@ -190,7 +190,7 @@ export class PilotView {
   private readonly looks: { m: THREE.Mesh; far: THREE.BufferGeometry; near: THREE.BufferGeometry | null; make: () => THREE.BufferGeometry }[] = [];
   private close = false;
   /** Brake handles in local coordinates, left and right. */
-  readonly hands: [THREE.Vector3, THREE.Vector3] = [new V(), new V()];
+  private readonly hands: [THREE.Vector3, THREE.Vector3] = [new V(), new V()];
   private readonly body = new THREE.Group();
   private readonly headGroup = new THREE.Group();
   /** 0 seated, 1 upright. */
@@ -204,6 +204,7 @@ export class PilotView {
   private readonly now = new V();
   private fresh = true;
   private lean = 0;
+  private bow = 0.1;
   /** How far the empty seat swings back, rad from straight ahead. */
   private trail = 1.42;
   /** How far the knees have to bend for both feet to reach the ground, m. */
@@ -306,12 +307,15 @@ export class PilotView {
     // a flight begins in its pose, not on the way to it
     this.upright = this.fresh ? legs : damp(this.upright, legs, 4.5, dt);
     this.lean = this.fresh ? shift : damp(this.lean, shift, 6, dt);
-    const u = this.upright, sits = p === 'fallen', pull = u * smoothstep(0.1, 0.6, up) * smoothstep(1.75, 1.2, up) * smoothstep(0.3, 1.5, speed);
-    this.body.rotation.set(lerp(0.10, -0.10 - Math.min(0.2, speed * 0.035) - 0.22 * pull, u), 0, -this.lean * 0.16);
+    const u = this.upright, sits = p === 'fallen', runs = p === 'run' ? speed : 0;
+    // leans into the run, most of all while the wing pulls back
+    const bow = 0.10 + Math.min(0.2, runs * 0.035) + 0.22 * smoothstep(0.1, 0.6, up) * smoothstep(1.75, 1.2, up) * smoothstep(0.3, 1.5, runs);
+    this.bow = this.fresh ? bow : damp(this.bow, bow, 8, dt);
+    this.body.rotation.set(lerp(0.10, -this.bow, u), 0, -this.lean * 0.16);
     this.body.position.set(this.lean * 0.05, 0, 0);
     this.headGroup.rotation.set(-this.headPitch * 0.8 - this.body.rotation.x, this.headYaw * 0.8, this.lean * 0.1, 'YXZ');
     // straight down behind the legs, and out of their way when they run
-    const trail = 1.42 + 0.75 * smoothstep(0.5, 4, legs ? speed : 0) + 0.1 * Math.sin(4 * Math.PI * Math.max(0, this.stride));
+    const trail = 1.42 + 0.75 * smoothstep(0.5, 4, runs) + 0.1 * Math.sin(4 * Math.PI * Math.max(0, this.stride));
     this.trail = this.fresh ? trail : damp(this.trail, trail, 5, dt);
     this.mat.uniforms.uFold.value.set(u, this.trail);
 
@@ -488,10 +492,6 @@ export class PilotView {
     this.mat.uniforms.uLit.value = direct;
     this.mat.uniforms.uGlow.value.set(r, g, b);
     this.passenger?.setLight(direct, r, g, b);
-  }
-
-  get isFirstPerson() {
-    return this.firstPerson;
   }
 
   dispose() {
