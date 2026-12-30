@@ -719,9 +719,7 @@ export class App {
   }
 
   private settings() {
-    settingsPanel(this.ui, this.store, 'DeviceOrientationEvent' in window && matchMedia('(pointer: coarse)').matches, (k) => this.applySetting(k), () => creditsPanel(this.ui), () => {
-      if (this.mode === 'menu') this.menu.refresh();
-    });
+    settingsPanel(this.ui, this.store, 'DeviceOrientationEvent' in window && matchMedia('(pointer: coarse)').matches, (k) => this.applySetting(k), () => creditsPanel(this.ui));
   }
 
   private async applySetting(k: keyof Settings) {
@@ -730,6 +728,7 @@ export class App {
     else if (k === 'vario') this.sound.varioOn = s.vario;
     else if (k === 'labels') this.labels.enabled = s.labels && !this.curtain.up;
     else if (k === 'traffic') this.world.showTraffic = s.traffic;
+    else if (k === 'units') { if (this.mode === 'menu') this.menu.refresh(); }
     else if (k === 'counter') this.counter.hidden = !s.counter;
     else if (k === 'rate') { this.stage.pace.saver = s.rate === 'save'; this.stage.pace.reset(); }
     else if (k === 'quality') { s.tuned = ''; this.lighter = false; this.store.save(); this.stage.setQuality(this.wanted()); }

@@ -60,7 +60,7 @@ export class Menu {
 
   constructor(parent: HTMLElement, private readonly store: Store, private readonly units: Units, private readonly hooks: MenuHooks) {
     const board = (this.board = (s: Site) => {
-      const b = h('button', { class: `board ${s.own ? 'own' : `l${s.level}`}`, title: s.own ? undefined : LEVELS[s.level - 1], 'data-id': s.id, onclick: () => { this.pick(s); this.root.classList.add('open'); } },
+      const b = h('button', { class: `board ${s.own ? 'own' : `l${s.level}`}`, title: s.own ? undefined : LEVELS[s.level - 1], 'data-id': s.id, onclick: () => { const again = s === this.site && !this.day && !this.duel; this.pick(s); this.root.classList.add('open'); if (again) this.sheet.querySelector<HTMLElement>('.go')!.focus({ preventScroll: true }); } }, // the second time it leads on to the flight
         h('span', { class: 'face' }, h('span', { class: 'nm' }, s.name), h('span', { class: 'pl' }, s.swiss ? s.place || 'Switzerland' : where(s)), h('span', { class: 'al' }, units.altText(s.launch.altitude)), h('span', { class: 'dots' })));
       this.boards.set(s.id, b);
       return b;
@@ -154,7 +154,11 @@ export class Menu {
 
   show(v: boolean) {
     this.root.hidden = !v;
-    if (v) { this.render(); (this.day ? this.today : this.boards.get(this.site.id))?.scrollIntoView({ block: 'nearest' }); }
+    if (!v) return;
+    this.render();
+    const b = this.day ? this.today : this.boards.get(this.site.id);
+    b?.scrollIntoView({ block: 'nearest' });
+    b?.focus({ preventScroll: true }); // back from a flight, the keyboard starts here
   }
 
   /** Draws the sheet again, say after the units changed. */
@@ -168,10 +172,11 @@ export class Menu {
     return { left: this.post.getBoundingClientRect().right, right: innerWidth - this.sheet.getBoundingClientRect().left };
   }
 
-  /** Medals on the signposts and all together. */
+  /** Heights and medals on the signposts, and all medals together. */
   private medals() {
     for (const [id, b] of this.boards) {
       const got = Object.values(this.store.medals(id)).map((w) => w.medal).filter((m) => m > 0).sort((p, q) => q - p);
+      b.querySelector('.al')!.textContent = this.units.altText(this.store.site(id).launch.altitude); // the units may have changed
       b.querySelector('.dots')!.replaceChildren(...got.map((m) => h('i', { class: `medal m${m}` })));
     }
     const d = dailyFor(new Date()), got = this.store.day(d.key), row = streak(this.store.flownDays, new Date());
@@ -450,7 +455,7 @@ export function dialog(parent: HTMLElement, cls: string, ...children: (Node | nu
   return { close, box, veil };
 }
 
-export function settingsPanel(parent: HTMLElement, store: Store, tiltSupported: boolean, apply: (k: keyof Settings) => void | Promise<void>, credits: () => void, close: () => void) {
+export function settingsPanel(parent: HTMLElement, store: Store, tiltSupported: boolean, apply: (k: keyof Settings) => void | Promise<void>, credits: () => void) {
   const s = store.settings;
   const save = (k: keyof Settings) => { store.save(); void apply(k); };
   const toggle = (k: 'vario' | 'labels' | 'lift' | 'tilt' | 'traffic' | 'counter', label: string, note: string) => {
@@ -480,7 +485,7 @@ export function settingsPanel(parent: HTMLElement, store: Store, tiltSupported: 
     toggle('traffic', 'Other pilots', 'They circle where they find lift'),
     toggle('counter', 'Show the frame rate', 'Pictures a second, and their size in pixels'),
     tiltSupported ? toggle('tilt', 'Steer by tilting', 'Lean the phone to shift your weight') : null,
-    h('footer', { class: 'foot' }, h('button', { class: 'go', onclick: () => { d.close(); close(); } }, 'Done'), h('button', { class: 'plain', onclick: credits }, 'About and credits')));
+    h('footer', { class: 'foot' }, h('button', { class: 'go', onclick: () => d.close() }, 'Done'), h('button', { class: 'plain', onclick: credits }, 'About and credits')));
   return d;
 }
 
