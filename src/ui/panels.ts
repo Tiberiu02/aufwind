@@ -475,7 +475,7 @@ export function creditsPanel(parent: HTMLElement) {
 
 /** A result in the unit of its challenge. */
 export function resultText(c: Challenge, v: number, u: Units) {
-  return c.unit === 'time' ? duration(v) : c.unit === 'rings' ? `${v} rings` : c.unit === 'height' ? u.altText(v) : c.unit === 'points' ? `${Math.round(v)} points` : c.unit === 'xc' ? `${v.toFixed(1)} points` : v < 100 && c.less ? `${v.toFixed(1)} m` : u.dist(v);
+  return c.unit === 'time' ? duration(v) : c.unit === 'rings' ? `${v} rings` : c.unit === 'height' ? u.altText(v) : c.unit === 'points' ? `${Math.round(v)} points` : c.unit === 'xc' ? `${Number.isInteger(v) ? v : v.toFixed(1)} points` : v < 100 && c.less ? `${Number.isInteger(v) ? v : v.toFixed(1)} m` : u.dist(v);
 }
 
 // ------------------------------------------------------------------------ flight report
