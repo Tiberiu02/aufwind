@@ -63,6 +63,18 @@ describe('the moving air', () => {
       }
       expect(s.g.pos[1] - y).toBeGreaterThan(100);
     }
+  }, 30000);
+
+  it('has thermals with an even core, an edge to be felt within seconds, and sinking air around them', async () => {
+    const w = await make({ windSpeed: 4 }), sum = [0, 0, 0, 0], list = w.thermals.filter((q) => q.top - q.ground > 900 && q.strength > 4);
+    for (const t of list) {
+      t.active = 1;
+      const y = t.ground + 500, l = w.lean(t, y), r = t.radius * (0.55 + 0.75 * (500 / (t.top - t.ground)) ** 0.45);
+      [0, 0.35, 1, 1.4].forEach((d, i) => { for (let a = 0; a < 6; a++) sum[i] += lift(w, t.x + l.x + Math.sin(a) * d * r, y, t.z + l.z + Math.cos(a) * d * r) / t.strength / 6 / list.length; });
+    }
+    expect(sum[1]).toBeGreaterThan(sum[0] * 0.8);
+    expect(sum[2]).toBeLessThan(sum[0] * 0.3);
+    expect(sum[3]).toBeLessThan(-0.03);
   });
 
   it('has no thermals at night or when they are switched off', async () => {

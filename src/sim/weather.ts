@@ -454,15 +454,19 @@ export class Weather {
     const wob = 0.14 * q.radius;
     const cx = q.x + l.x + wob * noise3(this.t / 45, y / 220, q.seed), cz = q.z + l.z + wob * noise3(this.t / 45, y / 220, q.seed + 31.7);
     const hh = clamp(h, 0.02, 1);
-    const r = q.radius * (0.55 + 0.75 * Math.pow(hh, 0.45));
-    const d2 = ((x - cx) ** 2 + (z - cz) ** 2) / (r * r);
-    if (d2 > 9) return 0;
+    let r = q.radius * (0.55 + 0.75 * Math.pow(hh, 0.45));
+    let d2 = ((x - cx) ** 2 + (z - cz) ** 2) / (r * r);
+    if (d2 > 6) return 0;
+    // No thermal is a round column: the edge bulges in and out as bubbles rise past.
+    r *= 1 + 0.3 * noise3((x - l.x) / 75, y / 110 - this.t * 0.02, (z - l.z) / 75 + q.seed);
+    d2 = ((x - cx) ** 2 + (z - cz) ** 2) / (r * r);
     // strongest in the lower middle, easing off below cloud base
     const prof = Math.pow(hh, 0.22) * (1.18 - 0.62 * hh) * (1 - smoothstep(0.97, 1.04, h));
     const w = q.strength * q.active * prof * smoothstep(0, 35, agl);
-    const e = Math.exp(-d2);
-    this.core = e * q.active * (1 - smoothstep(0.9, 1.04, h));
-    return w * e * (1 - 0.92 * d2);
+    this.core = Math.exp(-d2) * q.active * (1 - smoothstep(0.9, 1.04, h));
+    // An even core, an edge one flies through in a few seconds, and a ring of sinking air around it.
+    const d = Math.sqrt(d2);
+    return 0.93 * w * (1 - smoothstep(0.3, 1, d) - 0.13 * Math.exp(-(((d - 1.4) / 0.4) ** 2)));
   }
 
   /**
@@ -535,9 +539,9 @@ export class Weather {
       out[0] = lerp(out[0], this.mean.x * k, e);
       out[2] = lerp(out[2], this.mean.z * k, e);
     }
-    // What goes up comes down: gentle sink between the thermals.
+    // What goes up comes down: gentle sink between the thermals, with weak bubbles in it.
     const top = this.cond.base + 100;
-    lift -= 0.32 * this.cond.thermals * this.heating() * smoothstep(60, 400, agl) * (1 - smoothstep(top - 300, top, y));
+    if (heat > 0) lift += (1.1 * noise3((x - this.drift.x) / 140, y / 190 + this.t / 150, (z - this.drift.z) / 140) - 0.32) * heat * smoothstep(60, 400, agl) * (1 - smoothstep(top - 300, top, y));
     out[1] += lift;
     return out;
   }
