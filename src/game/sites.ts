@@ -263,7 +263,7 @@ export const SITES: Site[] = [
     id: 'tenerife', name: 'Izaña', place: 'Tenerife', country: 'Spain', cc: 'ES', swiss: false,
     imagery: 'pnoa', elevationMax: 16,
     launch: { name: 'Izaña', lat: 28.32900, lon: -16.49152, heading: 319, altitude: 2191 },
-    landing: { name: 'Puerto de la Cruz', lat: 28.41185, lon: -16.56130, altitude: 5 },
+    landing: { name: 'Playa Jardín, Puerto de la Cruz', lat: 28.41269, lon: -16.55965, altitude: 5 },
     level: 2, kind: 'Big glide',
     blurb: 'From the shoulder of a volcano at 2200 m down to a black sand beach, over pine forest and banana terraces, with Teide looking on.',
     tip: 'It is eleven kilometres to the beach, so do not dawdle on launch. The trade wind picks up near the coast: come in with height to spare.',
