@@ -127,7 +127,9 @@ export class Terrain {
   private inflight = 0;
   private frame = 0;
   private readonly maxZ: number;
-  private readonly gridWaits = new Map<number, (h: Float32Array) => void>();
+  private readonly gridWaits = new Map<number, { ask: ToWorker; done(h: Float32Array): void }>();
+  /** Pieces that did not arrive after several tries, and when to try again. */
+  private readonly lame = new Map<Node, number>();
   /** Nodes drawn in the last frame, for statistics. */
   drawn = 0;
   /** Pending work, for the loading screen. */
@@ -214,18 +216,21 @@ export class Terrain {
   requestGrid(z: number, x0: number, y0: number, nx: number, ny: number): Promise<Float32Array> {
     const id = this.nextId++;
     return new Promise((res) => {
-      this.gridWaits.set(id, (h) => { this.survey ??= { z, x0, y0, nx, ny, h: h.slice() }; res(h); });
-      this.workers[0].postMessage({ type: 'grid', id, z, x0, y0, nx, ny } satisfies ToWorker);
+      const ask: ToWorker = { type: 'grid', id, z, x0, y0, nx, ny };
+      this.gridWaits.set(id, { ask, done: (h) => { this.survey ??= { z, x0, y0, nx, ny, h: h.slice() }; res(h); } });
+      this.workers[0].postMessage(ask);
     });
   }
 
   private receive(m: FromWorker) {
     if (this.disposed) return;
     if (m.type === 'grid') {
-      this.gridWaits.get(m.id)?.(m.heights);
+      this.gridWaits.get(m.id)?.done(m.heights);
       this.gridWaits.delete(m.id);
       return;
     }
+    const grid = this.gridWaits.get(m.id);
+    if (grid) { this.failures++; setTimeout(() => { if (!this.disposed) this.workers[0].postMessage(grid.ask); }, 4000); return; }
     const n = this.byId.get(m.id);
     this.byId.delete(m.id);
     if (!n) return;
@@ -233,6 +238,7 @@ export class Terrain {
     if (m.type === 'error') {
       n.tries++;
       n.state = n.tries > 3 && m.message !== 'cancelled' ? S.Failed : S.New;
+      if (n.state === S.Failed) this.lame.set(n, performance.now() + 12000);
       this.failures++;
       return;
     }
@@ -289,7 +295,10 @@ export class Terrain {
       if (this.inflight >= limit) break;
       this.request(n);
     }
-    if (this.frame % 30 === 0) this.evict();
+    if (this.frame % 30 === 0) {
+      this.evict();
+      for (const [n, at] of this.lame) if (now > at) { this.lame.delete(n); if (n.state === S.Failed) { n.state = S.New; n.tries = 3; } }
+    }
   }
 
   /** The world has no edge: new roots are added when the camera gets within 24 km of a missing one. */
@@ -641,7 +650,7 @@ export class Terrain {
 
   /** The first pieces of terrain have arrived; stays true from then on. */
   get rootsReady() {
-    if (!this.started && this.roots.every((r) => r.state === S.Ready || r.state === S.Failed)) { this.started = true; this.arrive(); }
+    if (!this.started && this.roots.every((r) => r.state === S.Ready)) { this.started = true; this.arrive(); }
     return this.started;
   }
   private arrive!: () => void;

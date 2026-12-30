@@ -126,12 +126,12 @@ vec3 mirrored(vec3 p, vec3 r, float spread) {
   vec3 up = normalize(vec3(r.x, max(r.y, 0.02), r.z)), sky = skyRadiance(up);
   if (uCloudRect.w > 0.0 && el > 0.05 && uSunDir.y > 0.1) {
     float up_ = uWind.w - p.y, white = 0.0;
-    vec2 to = p.xz - uSunDir.xz / uSunDir.y * (uWind.w - uCloudAlt.x) - uCloudRect.xy;
+    vec2 to = p.xz - uCloudAlt.xy * (uWind.w - uCloudAlt.z) - uCloudRect.xy;
     // waves draw a cloud out into a long soft glimmer
     for (int i = 0; i < 2; i++) {
       float e = max(el + (float(i) * 1.4 - 0.7) * spread, 0.04);
-      vec2 uv = (to + d * up_ / e) * uCloudRect.z + 0.5, in_ = step(abs(uv - 0.5), vec2(0.5));
-      white += textureLod(uCloudMap, uv, log2(1.0 + up_ / e * spread * 2.0 * uCloudRect.z * 128.0)).r * in_.x * in_.y * smoothstep(0.05, 0.2, e);
+      vec2 uv = (to + d * up_ / e) * uCloudRect.z + 0.5;
+      white += textureLod(uCloudMap, uv, log2(1.0 + up_ / e * spread * 2.0 * uCloudRect.z * 256.0)).r * smoothstep(0.05, 0.2, e);
     }
     sky = mix(sky, uSunLight * 0.52 + uAmbient, 0.42 * white);
   }

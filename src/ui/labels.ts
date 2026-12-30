@@ -18,9 +18,22 @@ interface Item {
   on: boolean;
   /** Pixels between its place and the name. */
   lift: number;
+  /** Second line, instead of the height. */
+  sub?: string;
   check: number;
   mine?: boolean;
   text?: { key: string; img: HTMLCanvasElement; w: number; scale: number };
+}
+
+/** A friend in the air. */
+export interface Person {
+  id: string;
+  name: string;
+  /** Second line: how far, how fast up. */
+  text: string;
+  x: number;
+  y: number;
+  z: number;
 }
 
 export class Labels {
@@ -33,6 +46,9 @@ export class Labels {
   /** Is this mountain in the player's collection? */
   owned: (name: string, x: number, z: number) => boolean = () => false;
   private readonly v = new THREE.Vector3();
+  /** Friends have their names over their gliders, whether or not the landscape shows its own. */
+  people: Person[] = [];
+  private readonly folk = new Map<string, Item>();
 
   constructor(parent: HTMLElement, private readonly units: Units) {
     this.canvas.className = 'labels';
@@ -64,7 +80,7 @@ export class Labels {
   update(dt: number, cam: THREE.PerspectiveCamera, W: number, H: number, clear?: { x: number; y: number; z: number; r: number }, left = 0, right = 0, covered: [number, number, number, number][] = []) {
     const { canvas: c, g, world } = this;
     // An empty sheet over the whole picture would cost time all the same.
-    if (!world || !this.enabled || left >= W) { if (!c.hidden) c.hidden = true; return; }
+    if (!world || (!this.enabled && !this.people.length) || left >= W) { if (!c.hidden) c.hidden = true; return; }
     if (c.hidden) c.hidden = false;
     const pr = Math.min(2, devicePixelRatio || 1);
     if (c.width !== Math.round(W * pr) || c.height !== Math.round(H * pr)) { c.width = Math.round(W * pr); c.height = Math.round(H * pr); }
@@ -78,7 +94,7 @@ export class Labels {
     }
     const p = cam.position;
     const shown: { i: Item; sx: number; sy: number; d: number; score: number }[] = [];
-    for (const i of this.items) {
+    for (const i of this.enabled ? this.items : []) {
       const d = Math.hypot(i.x - p.x, i.z - p.z);
       const far = i.peak ? 60000 : 9000 * (0.6 + i.weight * 0.35);
       if (!i.peak && !i.y) { i.y = world.heightAt(i.x, i.z) + 25; if (i.y < 26) i.y = 0; }
@@ -106,6 +122,7 @@ export class Labels {
     }
     const small = W < 700 || H < 420, size = small ? 11 : 13, max = small ? 9 : 16;
     let n = 0;
+    if (this.people.length) this.friends(dt, cam, W, H, size, boxes, world);
     for (const { i, sx, sy, d } of shown) {
       const t = this.text(i, size), w = t.w, hh = i.ele ? size * 2.4 : size * 1.4, usual = i.peak ? 26 : 16;
       let lift = usual;
@@ -126,16 +143,41 @@ export class Labels {
     g.globalAlpha = 1;
   }
 
+  /** Names of friends come before those of mountains, and are pale while something stands in between. */
+  private friends(dt: number, cam: THREE.PerspectiveCamera, W: number, H: number, size: number, boxes: [number, number, number, number][], world: World) {
+    const { g, folk: all } = this, p = cam.position;
+    for (const q of this.people) {
+      let i = all.get(q.id);
+      if (!i) all.set(q.id, (i = { name: q.name, ele: 0, x: 0, y: 0, z: 0, weight: 9, peak: false, alpha: 0, seen: true, on: true, lift: 0, check: 0 }));
+      i.name = q.name; i.x = q.x; i.y = q.y; i.z = q.z;
+      if ((i.check -= dt) <= 0) { i.check = 0.4; i.sub = q.text; i.seen = this.visible(i, p, Math.hypot(q.x - p.x, q.z - p.z), world); }
+      const d = Math.hypot(q.x - p.x, q.z - p.z), depth = this.v.set(q.x, q.y - (d * d) / 14866000, q.z).applyMatrix4(cam.matrixWorldInverse).z;
+      this.v.applyMatrix4(cam.projectionMatrix);
+      const sx = (this.v.x * 0.5 + 0.5) * W, sy = (-this.v.y * 0.5 + 0.5) * H, inside = depth < -2 && sx > -30 && sx < W + 30 && sy > 10 && sy < H + 60;
+      i.alpha = damp(i.alpha, inside ? (i.seen ? 1 : 0.45) : 0, 7, dt);
+      if (!inside || i.alpha < 0.03) continue;
+      const t = this.text(i, size + 1), w = t.w, hh = (size + 1) * (i.sub ? 2.4 : 1.4), y = Math.max(sy - 13, hh + 4);
+      boxes.push([sx - w / 2, y - hh, sx + w / 2, y + 4]);
+      g.globalAlpha = i.alpha;
+      if (y < sy - 6) { g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 1; g.beginPath(); g.moveTo(sx, y + 4); g.lineTo(sx, sy - 2); g.stroke(); }
+      g.drawImage(t.img, sx - t.img.width / t.scale / 2, y + 6 - t.img.height / t.scale, t.img.width / t.scale, t.img.height / t.scale);
+    }
+    if (all.size > this.people.length) for (const id of all.keys()) if (!this.people.some((q) => q.id === id)) all.delete(id);
+  }
+
   /** 0.5 once the typeface is there; asking is slow. */
   private lettered = 0;
 
   /** Name and height as a small picture, drawn once: writing text is slow. */
   private text(i: Item, size: number) {
-    const scale = Math.min(2, devicePixelRatio || 1), sub = i.ele ? this.units.altText(i.ele) : '', key = `${size} ${scale} ${this.lettered ||= document.fonts?.check('700 13px "Istok Web"') ? 0.5 : 0} ${sub}`;
+    const scale = Math.min(2, devicePixelRatio || 1), sub = i.sub ?? (i.ele ? this.units.altText(i.ele) : ''), key = `${i.name} ${size} ${scale} ${this.lettered ||= document.fonts?.check('700 13px "Istok Web"') ? 0.5 : 0} ${sub}`;
     if (i.text?.key === key) return i.text;
     const img = document.createElement('canvas'), g = img.getContext('2d')!, bold = `700 ${size}px "Istok Web", sans-serif`, thin = `400 ${size - 1}px "Istok Web", sans-serif`;
     g.font = bold;
-    const w = Math.max(g.measureText(i.name).width, 30) + (i.mine ? size * 2 + 12 : 12), h = (sub ? size * 2.4 : size * 1.4) + 6;
+    g.font = thin;
+    const second = sub ? g.measureText(sub).width : 0;
+    g.font = bold;
+    const w = Math.max(g.measureText(i.name).width, second, 30) + (i.mine ? size * 2 + 12 : 12), h = (sub ? size * 2.4 : size * 1.4) + 6;
     img.width = Math.ceil(w * scale); img.height = Math.ceil(h * scale);
     g.scale(scale, scale);
     g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';

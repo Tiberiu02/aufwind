@@ -87,7 +87,7 @@ void main() {
         base = mix(base, dark, pane);
         gloss = pane;
         float at = dice(bay + 31.0, fl); // lamps are on inside, which shows when it gets dark
-        lamp = vec3(0.075, 0.041, 0.014) * step(at, 0.38) * (0.5 + at * 1.6) * pane;
+        lamp = vec3(0.0088, 0.0048, 0.0016) * min(1.0, 140.0 / uExposure) * step(at, 0.38) * (0.5 + at * 1.6) * pane;
       }
       ao *= 1.0 - 0.22 * band(h, lo - 0.22, lo - 0.09, w.y) * band(ax, -1.0, half_ + 0.09, w.x) * has * near;
     }

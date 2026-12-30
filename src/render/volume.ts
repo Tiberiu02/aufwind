@@ -70,8 +70,8 @@ vec2 cloudWarp(vec3 p) {
   vec4 w = textureLod(uNoise, (p - uDrift) * vec3(0.0021, 0.0026, 0.0021) + vec3(0.0, 0.0, 0.43), 0.0);
   return (w.gb - vec2(0.42, 0.5)) * vec2(300.0, 420.0);
 }
-/** Density at a point; h is the height in the cloud, 0 at its base. Below 0 outside: roughly how far away the cloud is, as a share of its thickness. */
-float cloudAt(vec3 p, vec4 m, bool fine, out float h) {
+/** Density at a point; h is the height in the cloud, 0 at its base. fine: how much detail, 0 to 2. Below 0 outside: roughly how far away the cloud is, as a share of its thickness. */
+float cloudAt(vec3 p, vec4 m, int fine, out float h) {
   float base = uAlt.x + m.g / uAlt.y, thick = m.b / uAlt.z + 1.0;
   h = (p.y - base) / thick;
   float top = sqrt(max(m.r, 0.0)), body = (top - h) * smoothstep(0.0, 0.25, top);
@@ -81,11 +81,11 @@ float cloudAt(vec3 p, vec4 m, bool fine, out float h) {
   // big billows push the outline in and out, more so towards the top
   float big = smoothstep(0.34, 0.80, n.r), up = clamp(h * 1.5, 0.0, 1.0);
   float d = body * 1.45 - (1.0 - big) * mix(0.38, 0.54, up) - 0.14 * up + 0.10 * m.a - 0.02;
-  if (d > -0.05 && d < 0.75) {
+  if (fine > 0 && d > -0.05 && d < 0.75) {
     vec4 f = textureLod(uNoise, q * vec3(0.0034, 0.0038, 0.0034) + 0.31, 0.0);
     float mid = smoothstep(0.30, 0.82, f.r), edge = 1.0 - smoothstep(0.15, 0.75, d);
     d -= (1.0 - mid) * 0.34 * edge;
-    if (fine && d > -0.05) {
+    if (fine > 1 && d > -0.05) {
       vec4 s = textureLod(uNoise, q * vec3(0.0125, 0.0135, 0.0125) + 0.67, 0.0);
       d -= (1.0 - smoothstep(0.25, 0.80, s.r)) * 0.17 * edge;
     }
@@ -121,19 +121,22 @@ void main() {
   float ph0 = mix(hg(mu, 0.72), hg(mu, -0.22), 0.42), ph1 = mix(hg(mu, 0.36), hg(mu, -0.11), 0.5);
   float deep = mix(0.10, 0.17, smoothstep(0.0, 0.4, uSunDir.y)); // a low sun leaves the shady sides to the blue of the sky
   vec3 col = vec3(0.0);
+  vec4 m = vec4(0.0);
   float od = 0.0;
   for (int i = 0, n = 0; i < STEPS + 48 && n < STEPS; i++) {
     if (t > t1 || clear < 0.02) break;
     vec3 p = eye + d * t;
     p.y += dot(d.xz, d.xz) * t * t * CURVE;
-    float free = cloudFree(p.xz);
-    if (free > 0.0) { t += free; continue; }
+    if (m.a < 0.01) {
+      float free = cloudFree(p.xz);
+      if (free > 0.0) { t += free; continue; }
+    }
     n++;
-    float ds = t < 2720.0 ? mix(20.0, 34.0, min(t / 700.0, 1.0)) : t * 0.0125;
+    float ds = t < 2720.0 ? mix(24.0, 34.0, min(t / 500.0, 1.0)) : t * 0.0125;
     vec2 warp = cloudWarp(p);
-    vec4 m = cloudMap(p.xz + warp);
+    m = cloudMap(p.xz + warp);
     if (m.a < 0.01) { t += ds * (1.4 + noise); continue; }
-    float h, den = cloudAt(p, m, t < 26000.0, h);
+    float h, den = cloudAt(p, m, t < 12000.0 ? 2 : 1, h);
     if (den <= 0.0) { t += max(ds * 0.9, -0.6 * den * (m.b / uAlt.z)); continue; }
     // sunlight that reaches this point; behind the first veils it hardly changes any more
     float l = 24.0, at = 12.0;
@@ -142,7 +145,7 @@ void main() {
       vec3 q = p + uSunDir * at;
       vec4 mq = cloudMap(q.xz + warp);
       float hq;
-      if (mq.a > 0.01) od += max(cloudAt(q, mq, false, hq), 0.0) * l;
+      if (mq.a > 0.01) od += max(cloudAt(q, mq, k < 2 ? 1 : 0, hq), 0.0) * l;
       l *= 1.9; at += l * 0.75;
     }
     float sig = 0.040, tau = od * sig * 0.9, e = sig * den;
@@ -178,22 +181,25 @@ uniform vec2 uShift;
 uniform mat4 uOldView;  // world, relative to the camera now, to clip space of the last picture
 uniform vec3 uMoved;
 uniform float uKeep;
+const vec2 NEAR[5] = vec2[5](vec2(0.0), vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(-1.0, 0.0), vec2(0.0, -1.0));
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outDepth;
 void main() {
   ivec2 size = textureSize(uNow, 0);
   vec2 p = (vNdc - uShift) * 0.5 * vec2(size) + 0.5 * vec2(size) - 0.5, near = floor(p + 0.5);
   vec4 sum = vec4(0.0), lo = vec4(1e9), hi = vec4(-1e9);
-  float dep = 1e6, all_ = 0.0;
-  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-    vec2 at = near + vec2(float(i), float(j)), off = at - p;
-    ivec2 k = clamp(ivec2(at), ivec2(0), size - 1);
-    vec4 c = texelFetch(uNow, k, 0);
+  float all_ = 0.0;
+  for (int k = 0; k < 5; k++) {
+    vec2 at = near + NEAR[k], off = at - p;
+    vec4 c = texelFetch(uNow, clamp(ivec2(at), ivec2(0), size - 1), 0);
     float w = exp(-2.2 * dot(off, off));
     sum += c * w; all_ += w;
     lo = min(lo, c); hi = max(hi, c);
-    dep = min(dep, texelFetch(uNowDepth, k, 0).r);
   }
+  outColor = vec4(0.0); outDepth = vec4(1e6);
+  if (hi.a <= 0.0) return; // empty sky, most of the picture
+  float dep = 1e6;
+  for (int k = 0; k < 5; k++) dep = min(dep, texelFetch(uNowDepth, clamp(ivec2(near + NEAR[k]), ivec2(0), size - 1), 0).r);
   vec4 now = sum / all_;
   outDepth = vec4(dep);
   vec3 d = normalize(vec3((vNdc + uTan.zw) * uTan.xy, -1.0) * mat3(viewMatrix));
@@ -247,7 +253,7 @@ void main() {
   vec3 ray = vec3((vNdc + uTan.zw) * uTan.xy, -1.0), dir = ray * mat3(viewMatrix);
   vec4 q = uSeen * vec4(dir, 1.0);
   vec2 uv = q.xy / q.w * 0.5 + 0.5;
-  if (textureLod(uImage, uv, 0.0).a < 0.001) discard;
+  if (max(abs(uv.x - 0.5), abs(uv.y - 0.5)) > 0.54 || textureLod(uImage, uv, 0.0).a < 0.001) discard; // seen only now: rather nothing than the edge drawn out
   vec4 c = enlarge(uImage, uv);
   if (c.a < 0.004) discard;
   float t = min(texture(uDepthImage, uv).r, 60000.0);
@@ -255,7 +261,7 @@ void main() {
   float z = -t / length(ray), clip = (uClip.x * z + uClip.y) / -z;
   gl_FragDepth = uClip.z > 0.5 ? clip : clip * 0.5 + 0.5;
   aerialThrough(rel, 1.0, ext, ins);
-  fragColor = vec4(finish(c.rgb / c.a * ext + ins), c.a);
+  fragColor = vec4(finish(c.rgb / c.a * ext + ins) + DITHER, c.a);
 }
 `;
 
@@ -286,6 +292,8 @@ export class VolumeClouds {
   private fresh = true;
   private readonly at = new THREE.Vector3(1e9, 0, 0);
   private readonly lastCam = new THREE.Vector3();
+  private readonly lastSun = new THREE.Vector3();
+  private readonly lastLight = new THREE.Vector3();
   private readonly lastView = new THREE.Matrix4();
   private readonly noise: { value: THREE.Data3DTexture };
   private readonly alt = { value: new THREE.Vector3(0, 1, 1) };
@@ -389,17 +397,23 @@ export class VolumeClouds {
       this.aim(camera);
       return;
     }
+    const cam = camera.position;
     this.rested = false;
     this.mesh.visible = false;
     dt = this.frameTime;
     this.frameTime = 0;
+    // A cut to another place, other weather or another time of day: nothing of the last picture is of use.
+    const sun = shared.uSunDir.value, light = shared.uSunLight.value;
+    if (field !== this.field || this.lastCam.distanceTo(cam) > 300 || this.lastSun.distanceTo(sun) > 0.012 || this.lastLight.distanceTo(light) > 0.05 * light.length()) { this.fresh = true; if (field !== this.field) this.version = -1; }
+    this.field = field;
+    this.lastSun.copy(sun);
+    this.lastLight.copy(light);
     const old = r.getRenderTarget(), auto = r.autoClear, clear = r.getClearColor(this.tone), alpha = r.getClearAlpha();
     r.autoClear = false;
-    const cam = camera.position;
     // The billows drift with the wind and keep rising, so clouds are never still.
     this.drift.value.x += wind.x * dt * 0.35; this.drift.value.z += wind.z * dt * 0.35; this.drift.value.y += dt * 1.1;
     if (field.version !== this.version || this.at.distanceTo(cam) > 900) {
-      if (field.version !== this.version && this.frame % 3 === 0) { this.version = field.version; this.gather(field); }
+      if (field.version !== this.version && (this.fresh || this.frame % 3 === 0)) { this.version = field.version; this.gather(field); }
       this.at.copy(cam);
       r.setClearColor(0x000000, 0);
       [22000, 122000].forEach((wide, k) => {
@@ -423,32 +437,33 @@ export class VolumeClouds {
       this.hist = next;
     }
     if (this.count) {
-      this.frame++;
-      const u = this.march.uniforms, s = shared;
-      this.aim(camera);
-      u.uFrame.value = this.frame % 64;
+      const u = this.march.uniforms, b = this.blend.uniforms, s = shared, g = s.uSunLight.value;
       const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
-      u.uShift.value.set((halton((this.frame % 16) + 1, 2) * 2 - 1) / w, (halton((this.frame % 16) + 1, 3) * 2 - 1) / h);
-      const g = s.uSunLight.value, up = s.uSunDir.value.y;
-      u.uGroundLight.value.set(g.x * 0.075, g.y * 0.085, g.z * 0.06).multiplyScalar(Math.max(0, up));
       // full-screen passes need the real camera's view for their rays
       const pass = (m: THREE.RawShaderMaterial, t: THREE.WebGLRenderTarget) => { this.quad.material = m; r.setRenderTarget(t); r.render(this.scene, camera); };
-      pass(this.march, this.now);
-      const [from, to] = this.frame % 2 ? this.hist : [this.hist[1], this.hist[0]], b = this.blend.uniforms;
-      b.uNow.value = this.now.textures[0]; b.uNowDepth.value = this.now.textures[1]; b.uOld.value = (this.worn ?? from).textures[0];
-      b.uOldView.value.copy(this.lastView);
-      b.uMoved.value.set(cam.x - this.lastCam.x, cam.y - this.lastCam.y, cam.z - this.lastCam.z);
-      b.uKeep.value = this.fresh ? 0 : 0.88;
-      pass(this.blend, to);
-      this.worn?.dispose();
-      this.worn = null;
-      this.fresh = false;
-      this.lastCam.copy(cam);
-      this.lastView.copy(camera.matrixWorldInverse).setPosition(0, 0, 0).premultiply(camera.projectionMatrix);
-      this.show.uniforms.uImage.value = to.textures[0];
-      this.show.uniforms.uDepthImage.value = to.textures[1];
-      this.show.uniforms.uSeen.value.copy(this.lastView);
       this.aim(camera);
+      u.uGroundLight.value.set(g.x * 0.075, g.y * 0.085, g.z * 0.06).multiplyScalar(Math.max(0, s.uSunDir.value.y));
+      // Without a past the first picture is put together out of several, or it would be grainy.
+      for (let k = 0, n = this.fresh ? 6 : 1; k < n; k++) {
+        this.frame++;
+        u.uFrame.value = this.frame % 64;
+        u.uShift.value.set((halton((this.frame % 16) + 1, 2) * 2 - 1) / w, (halton((this.frame % 16) + 1, 3) * 2 - 1) / h);
+        pass(this.march, this.now);
+        const [from, to] = this.frame % 2 ? this.hist : [this.hist[1], this.hist[0]];
+        b.uNow.value = this.now.textures[0]; b.uNowDepth.value = this.now.textures[1]; b.uOld.value = (this.worn ?? from).textures[0];
+        b.uOldView.value.copy(this.lastView);
+        b.uMoved.value.copy(cam).sub(this.lastCam);
+        b.uKeep.value = this.fresh ? (k ? 1 - 1.2 / (k + 1) : 0) : 0.88;
+        pass(this.blend, to);
+        this.worn?.dispose();
+        this.worn = null;
+        this.lastCam.copy(cam);
+        this.lastView.copy(camera.matrixWorldInverse).setPosition(0, 0, 0).premultiply(camera.projectionMatrix);
+        this.show.uniforms.uImage.value = to.textures[0];
+        this.show.uniforms.uDepthImage.value = to.textures[1];
+      }
+      this.fresh = false;
+      this.show.uniforms.uSeen.value.copy(this.lastView);
       this.mesh.visible = true;
     }
     r.setRenderTarget(old);
@@ -462,6 +477,7 @@ export class VolumeClouds {
     this.show.uniforms.uTan.value.set(1 / e[0], 1 / e[5], e[8], e[9]); // the menu shifts the view to the side
   }
   private rested = false;
+  private field: Clouds | null = null;
   private frameTime = 0;
   private readonly tone = new THREE.Color();
 
