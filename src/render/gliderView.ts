@@ -49,19 +49,22 @@ export class GliderView {
   }
 
   private legsOut = false;
+  /** Seconds since the feet left the ground; counted here because a replay knows only the phases. */
+  private aloft = 99;
   /** What the pilot does at this moment of the flight. */
-  private poseOf(s: Session): Pose {
+  private poseOf(s: Session, dt: number): Pose {
+    this.aloft = s.phase !== 'fly' ? 0 : s.agl > 12 ? 99 : this.aloft + dt;
     if (s.phase === 'crashed') return 'fallen';
     if (s.phase === 'water') return 'afloat';
     if (s.phase !== 'fly') return s.runSpeed > 0.3 ? 'run' : 'stand';
     // Runs on for a moment and leaves the legs down until there is air below; out of the seat again for the landing, but not while soaring low.
-    this.legsOut = s.flightTime < 3.2 || (this.legsOut ? s.agl < 14 && (s.vario < 0.3 || s.agl < 5) : s.agl < 9 && (s.vario < -0.4 || s.agl < 3));
-    return s.flightTime < 1.3 ? 'run' : this.legsOut ? 'stand' : 'fly';
+    this.legsOut = this.aloft < 3.2 || (this.legsOut ? s.agl < 14 && (s.vario < 0.3 || s.agl < 5) : s.agl < 9 && (s.vario < -0.4 || s.agl < 3));
+    return this.aloft < 1.3 ? 'run' : this.legsOut ? 'stand' : 'fly';
   }
 
   /** @param ground height of the ground, for the feet and for cloth that lies on it */
   update(time: number, dt: number, s: Session, ground: (x: number, z: number) => number) {
-    const pose = this.poseOf(s), { canopyPitch, inflation } = s;
+    const pose = this.poseOf(s, dt), { canopyPitch, inflation } = s;
     const g = this.g;
     this.bodyQ.set(g.q[0], g.q[1], g.q[2], g.q[3]);
     this.group.position.set(g.pos[0], g.pos[1] - this.pilot.drop, g.pos[2]);
