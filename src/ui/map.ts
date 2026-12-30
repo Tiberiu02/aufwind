@@ -94,10 +94,17 @@ export class MapView {
     g.lineTo(X(m.x), Y(m.z));
     if (t.length) g.stroke();
     g.lineWidth = 2.6 * scale;
+    // pieces of one colour go in one stroke, and none that lie outside: after a long flight there are thousands
+    let color = '';
     for (let i = step; i < t.length; i += step) {
-      g.strokeStyle = climbColor(t[i].climb);
-      g.beginPath(); g.moveTo(X(t[i - step].x), Y(t[i - step].z)); g.lineTo(X(t[i].x), Y(t[i].z)); g.stroke();
+      const ax = X(t[i - step].x), ay = Y(t[i - step].z), bx = X(t[i].x), by = Y(t[i].z), c = climbColor(t[i].climb);
+      const out = (ax < 0 && bx < 0) || (ay < 0 && by < 0) || (ax > w && bx > w) || (ay > hgt && by > hgt);
+      if (color && (out || c !== color)) { g.stroke(); color = ''; }
+      if (out) continue;
+      if (!color) { g.strokeStyle = color = c; g.beginPath(); g.moveTo(ax, ay); }
+      g.lineTo(bx, by);
     }
+    if (color) g.stroke();
     if (m.launch) this.dot(g, X(m.launch.x), Y(m.launch.z), 4 * scale, '#fff', '#000');
     if (m.target) {
       const x = X(m.target.x), y = Y(m.target.z);

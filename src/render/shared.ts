@@ -298,15 +298,25 @@ export const CUTOUT = {
   blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
 } as const;
 
-/** ShaderMaterial wired to the shared uniforms. */
+const kinds = new Set<string>();
+
+/**
+ * ShaderMaterial wired to the shared uniforms. The first one of every kind is never given back to three.js:
+ * with it goes the shader, which phones take long to build and which the next site needs again.
+ */
 export function sharedMaterial(p: THREE.ShaderMaterialParameters & { uniforms?: Record<string, THREE.IUniform> }) {
-  return new THREE.RawShaderMaterial({
+  const m = new THREE.RawShaderMaterial({
     ...p,
     glslVersion: THREE.GLSL3,
     vertexShader: GLSL_COMMON + p.vertexShader,
     fragmentShader: GLSL_COMMON + p.fragmentShader,
     uniforms: { ...shared, ...(p.uniforms ?? {}) },
-  });
+  }), kind = JSON.stringify({ ...p, uniforms: 0 });
+  if (!kinds.has(kind)) {
+    kinds.add(kind);
+    m.dispose = () => { for (const k in p.uniforms) m.uniforms[k] = { value: null }; }; // but it lets go of its pictures
+  }
+  return m;
 }
 
 /** Tileable noise used for close-up ground detail, waves and clouds. */

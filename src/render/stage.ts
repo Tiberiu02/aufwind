@@ -166,10 +166,23 @@ export class Stage {
     this.camera.updateProjectionMatrix();
   }
 
+  /**
+   * Shaders are being built. Drawing with them now would make the page wait for one after the other, on phones for
+   * seconds, in which nothing could be loaded either.
+   */
+  get building() {
+    return this.builds > 0;
+  }
+  private builds = 0;
+
   /** Builds the shaders of everything in the scene, hidden things too, so that none has to be built in mid-flight. */
-  warmUp() {
-    if (this.renderer.extensions.has('KHR_parallel_shader_compile')) void this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
-    else this.renderer.compile(this.scene, this.camera);
+  async warmUp(...more: THREE.Scene[]) {
+    const r = this.renderer;
+    if (!r.extensions.has('KHR_parallel_shader_compile')) { r.compile(this.scene, this.camera); return; }
+    this.builds++;
+    const all = [this.scene, ...more, ...(this.volume ? [this.volume.shaders] : [])].map((s) => r.compileAsync(s, this.camera).catch(() => {}));
+    await Promise.race([Promise.all(all), new Promise((f) => setTimeout(f, 10000))]);
+    this.builds--;
   }
 
   /** Vertical resolution actually rendered. */

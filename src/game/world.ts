@@ -103,6 +103,7 @@ export class World implements Ground {
     stage.scene.add(this.roads.group, this.boats.group, this.falls.group);
     this.applySun();
     this.weather = this.makeWeather();
+    void this.startWeather();
     this.props = new Props(this);
     this.crowd = new Crowd(this);
     this.traffic = new Traffic(this, q.name === 'low' ? 6 : 10, q.name === 'low' ? 3 : 6);
@@ -111,7 +112,6 @@ export class World implements Ground {
     const space = site.imagery === 'sentinel';
     this.grass = site.id === 'pilat' ? null : new Grass(this.terrain, IMAGERY[site.imagery].grade, q.name, this.landing, site.flora === 'alpine' || site.flora === 'mixed' ? 0.13 : 0.03, (x, z) => this.scenery.waterAt(x, z) || this.crowd.covers(x, z), space ? (x, z) => this.forest.cleared(x, z) && this.scenery.kindAt(x, z) === COVER.wood : undefined);
     if (this.grass) stage.scene.add(this.grass.group);
-    void this.startWeather();
   }
 
   private makeWeather() {
@@ -262,7 +262,7 @@ export class World implements Ground {
   /** Pieces of the country around the eye that are still on their way. At 0 nothing more will pop up. */
   get todo() {
     const v = this.stage.volume;
-    return (this.ready ? 0 : 8) + (this.dressed ? 0 : 1) + (this.grass?.todo ?? 0) + this.terrain.pending + this.scenery.todo + this.forest.todo(this.stage.camera.position) + (groundPainted() ? 0 : 3) + (v && !v.ready ? 1 : 0);
+    return (this.ready ? 0 : 8) + (this.dressed ? 0 : 1) + (this.stage.sky.ready ? 0 : 1) + (this.grass?.todo ?? 0) + this.terrain.pending + this.scenery.todo + this.forest.todo(this.stage.camera.position) + (groundPainted() ? 0 : 3) + (v && !v.ready ? 1 : 0);
   }
 
   /** @param player position of the player's glider, if there is one that others should avoid */
@@ -272,24 +272,25 @@ export class World implements Ground {
     const top = this.cond.fog ?? 0, deep = top ? 1 - smoothstep(top - 75, top + 5, stage.camera.position.y) : 0;
     shared.uFog.value.set(top, top - FOG_DEPTH, top ? 0.03 : 0, deep);
     stage.sky.under = deep;
-    // at high frame rates one new piece per picture is plenty, and two would be felt
-    this.terrain.update(stage.camera, stage.pixels, stage.covered ? 6 : dt > 0.03 || stage.pace.target < 11 ? 1 : 2, stage.covered);
+    // one new piece per picture is plenty, and two would be felt
+    this.terrain.update(stage.camera, stage.pixels, stage.covered ? 6 : 1, stage.covered);
     this.scenery.update(dt, stage.camera.position, focus, stage.covered);
     const eye = stage.camera.position, under = this.terrain.heightAt(eye.x, eye.z), above = Math.max(0, eye.y - under);
     stage.camera.getWorldDirection(this.ahead);
+    this.forest.facing.copy(this.ahead);
     this.forest.update(dt, eye, this.scenery, !stage.covered, { dir: this.ahead, half: Math.atan(Math.tan((stage.camera.fov * DEG) / 2) * Math.hypot(1, stage.camera.aspect)) });
     // Shadows matter most where the view meets the ground.
     const lead = Math.min(q0(above) * 0.55, above * 1.2), flat = Math.hypot(this.ahead.x, this.ahead.z) || 1;
     this.ground.set(eye.x + (this.ahead.x / flat) * lead, 0, eye.z + (this.ahead.z / flat) * lead);
     this.ground.y = this.terrain.heightAt(this.ground.x, this.ground.z);
-    this.shadows.update(dt, eye, this.ground, above, this.terrain.sent);
+    if (!stage.covered || !stage.building) this.shadows.update(dt, eye, this.ground, above, this.terrain.sent);
     if ((this.sunTimer -= dt) <= 0) { this.sunTimer = 0.25; this.sunny = deep < 0.3 && this.seesSun(eye) ? 1 : 0; }
     shared.uSunSeen.value = damp(shared.uSunSeen.value, this.sunny, 1.6, dt);
     if (this.clouds) this.clouds.mesh.visible = !stage.volume;
     this.clouds?.update(dt, stage.camera.position);
     stage.glare.clear = (this.clouds ? this.clouds.sunThrough(eye) : 1) * (1 - deep);
     stage.glare.update(dt, stage.camera);
-    if (!stage.covered || this.missing < 3) stage.volume?.render(this.clouds, stage.camera, { x: this.breeze[0], z: this.breeze[2] }, dt, stage.renderer.domElement.width, stage.pixels, stage.pace.target < 11);
+    if (!stage.covered || (this.missing < 3 && !stage.building)) stage.volume?.render(this.clouds, stage.camera, { x: this.breeze[0], z: this.breeze[2] }, dt, stage.renderer.domElement.width, stage.pixels, stage.pace.target < 11);
     if (this.terrain.rootsReady) { this.props.update(dt, stage.camera.position); this.crowd.update(dt, stage.camera.position, this.showTraffic, player ?? eye); }
     if (this.terrain.rootsReady && this.weather.ready) {
       this.weather.windAt(eye.x, eye.y, eye.z, this.breeze, false);
