@@ -17,6 +17,7 @@ const Z = 16;
 interface MapOf {
   coverOf(x: number, y: number): Uint8Array | null;
   roadsIn(x: number, y: number, ox: number, oz: number, size: number): Float32Array;
+  housesIn(x: number, y: number, ox: number, oz: number, size: number): Float32Array;
 }
 
 export interface ForestQuality {
@@ -285,7 +286,7 @@ export class Forest {
     const id = this.nextId++;
     this.byId.set(id, t);
     const m: ForestRequest = {
-      id, x, y, size, photoUrl: this.imagery.url, photoMax: this.imagery.maxZoom, lidar: this.swiss, coarse: !!this.imagery.paint, flora: this.kind, larch: this.larch, cover, coverN: n, density: this.q.density, tint: this.tint, roads: map.roadsIn(x >> 2, y >> 2, o.x, o.z, size),
+      id, x, y, size, photoUrl: this.imagery.url, photoMax: this.imagery.maxZoom, lidar: this.swiss, coarse: !!this.imagery.paint, flora: this.kind, larch: this.larch, cover, coverN: n, density: this.q.density, tint: this.tint, roads: map.roadsIn(x >> 2, y >> 2, o.x, o.z, size), houses: map.housesIn(x >> 2, y >> 2, o.x, o.z, size),
       alt: [terrain.heightAt(o.x, o.z), terrain.heightAt(o.x + size, o.z), terrain.heightAt(o.x, o.z + size), terrain.heightAt(o.x + size, o.z + size)],
     };
     this.workers[(x + y * 3) % this.workers.length].postMessage(m);
