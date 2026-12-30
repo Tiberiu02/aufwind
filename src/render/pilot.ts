@@ -319,7 +319,7 @@ export class PilotView {
     const reach = (side: -1 | 1, b: number, h: THREE.Vector3) => {
       const k = clamp01(b);
       // from the pulleys down past the shoulders to the hips
-      h.set(side * lerp(0.275, 0.30, k) + side * 0.09 * Math.sin(k * Math.PI), lerp(0.40, -0.36, k), lerp(-0.045, 0.02, k) - 0.10 * Math.sin(k * Math.PI));
+      h.set(side * lerp(0.31, 0.30, k) + side * 0.09 * Math.sin(k * Math.PI), lerp(0.40, -0.36, k), lerp(-0.045, 0.02, k) - 0.10 * Math.sin(k * Math.PI));
       // with the wing on the ground behind, the hands are low beside the hips and come up in an arc as it rises
       const a = Math.sin(back * Math.PI);
       h.lerp(new V(side * 0.37, -0.25, 0.12), back).add(new V(side * 0.13 * a, 0.02 * a, 0.14 * a));
@@ -334,9 +334,9 @@ export class PilotView {
       sh.set(s * 0.195, 0.015, 0.17).applyEuler(this.body.rotation).add(this.body.position);
       const tog = this.parts['tog' + n], target = this.hands[i].clone();
       if (!tog) target.set(s * 0.13, -0.28, -0.12); // passenger holds the straps
-      // elbows out and a little forward under raised hands, behind the body when the brakes are pulled
+      // elbows out under raised hands, behind the body when the brakes are pulled
       const low = clamp01((0.40 - target.y) / 0.5);
-      this.bend('upper' + n, 'fore' + n, sh, target, 0.27, 0.315, new V(s * lerp(lerp(0.6, 0.9, low), 0.35, back), -0.5, lerp(lerp(-0.45, 0.45, low), 1, back)));
+      this.bend('upper' + n, 'fore' + n, sh, target, 0.27, 0.315, new V(s * lerp(lerp(0.75, 0.9, low), 0.35, back), -0.5, lerp(lerp(-0.12, 0.45, low), 1, back)));
       if (tog) {
         // The grip lies in the fist, the strap points to the pulley on the rear riser.
         const fore = this.parts['fore' + n], pulley = new V(PULLEY[0] * s, PULLEY[1], PULLEY[2]).applyQuaternion(tilt);
