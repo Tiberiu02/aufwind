@@ -382,7 +382,7 @@ export class PilotView {
       this.parts['thigh' + n].visible = shin.visible = shoe.visible = !(this.hasPod && u < 0.25);
     }
     // what is missing now comes on top of what is bent already; after a crash the pilot sits on the ground
-    drop = sits && on ? Math.max(0, c.y + this.drop - on.ground(c.x, c.z) - 0.72) : p === 'afloat' ? 0 : clamp(this.drop + drop, 0, 0.35) * u;
+    drop = sits && on ? Math.max(0, c.y + this.drop - on.ground(c.x, c.z) - 0.72) : p === 'afloat' ? 0 : clamp(this.drop + 0.85 * drop, 0, 0.3) * u;
     this.drop = this.fresh ? drop : damp(this.drop, drop, 5, dt);
     this.fresh = false;
     if (this.passenger) {
@@ -415,7 +415,7 @@ export class PilotView {
           const step = (ph - down) / (1 - down);
           if (F.step < 0) { F.from.copy(F.at); F.begun = step; }
           F.step = step;
-          home.addScaledVector(f, (speed * (1 - F.step) * (1 - down)) / rate + reach / 2);
+          home.addScaledVector(f, (speed * (1 - F.step) * (1 - down)) / rate + reach / 2 + 0.25 * clamp(F.rise, -0.7, 0)); // downhill the foot lands closer
           lift = 0.05 + 0.03 * Math.min(6, speed);
         }
       } else {

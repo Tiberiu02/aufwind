@@ -58,7 +58,7 @@ export class GliderView {
     if (s.phase === 'water') return 'afloat';
     if (s.phase !== 'fly') return s.runSpeed > 0.3 ? 'run' : 'stand';
     // Runs on for a moment and leaves the legs down until there is air below; out of the seat again for the landing, but not while soaring low.
-    this.legsOut = this.aloft < 3.2 || (this.legsOut ? s.agl < 14 && (s.vario < 0.3 || s.agl < 5) : s.agl < 9 && (s.vario < -0.4 || s.agl < 3));
+    this.legsOut = this.aloft < 3.2 || (this.legsOut ? s.agl < 20 && (s.vario < 0.3 || s.agl < 5) : s.agl < 14 && (s.vario < -0.4 || s.agl < 3));
     return this.aloft < 1.3 ? 'run' : this.legsOut ? 'stand' : 'fly';
   }
 
