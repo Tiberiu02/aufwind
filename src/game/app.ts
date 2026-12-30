@@ -4,7 +4,7 @@ import { DEG, clamp, damp, wrapPi } from '../core/math';
 import { Sound } from '../audio/audio';
 import { GliderView } from '../render/gliderView';
 import { Smoke } from '../render/smoke';
-import { Stage, guessQuality } from '../render/stage';
+import { Stage, guessQuality, type QualityName } from '../render/stage';
 import type { Conditions } from '../sim/weather';
 import { wingById } from '../sim/wings';
 import { duration, h } from '../ui/dom';
@@ -96,7 +96,7 @@ export class App {
 
   constructor(canvas: HTMLCanvasElement, private readonly ui: HTMLElement) {
     const s = this.store.settings;
-    this.stage = new Stage(canvas, s.quality === 'auto' ? guessQuality() : s.quality);
+    this.stage = new Stage(canvas, this.wanted());
     this.stage.onContextLost = () => {
       ui.append(h('div', { class: 'veil' }, h('div', { class: 'box' }, h('h2', {}, 'The graphics stopped'), h('p', {}, 'The browser reset the 3D view. Reload the page to go on; lower picture quality in the settings if it happens again.'), h('button', { class: 'go', onclick: () => location.reload() }, 'Reload'))));
     };
@@ -375,6 +375,7 @@ export class App {
   }
 
   restart() {
+    if (this.lighten()) this.open(this.world.site);
     this.fly(this.lessonMode && !this.climbMode && !this.store.settings.taught, this.race, this.ringMode, this.climbMode);
   }
 
@@ -385,7 +386,7 @@ export class App {
     this.sound.suspend();
     this.white.style.opacity = '0';
     this.menu.show(true);
-    this.demo();
+    if (this.lighten()) this.open(this.world.site); else this.demo();
     this.profileTimer = 0;
   }
 
@@ -585,7 +586,7 @@ export class App {
     else if (k === 'traffic') this.world.showTraffic = s.traffic;
     else if (k === 'counter') this.counter.hidden = !s.counter;
     else if (k === 'rate') { this.stage.pace.saver = s.rate === 'save'; this.stage.pace.reset(); }
-    else if (k === 'quality') this.stage.setQuality(s.quality === 'auto' ? guessQuality() : s.quality);
+    else if (k === 'quality') { s.tuned = ''; this.lighter = false; this.store.save(); this.stage.setQuality(this.wanted()); }
     else if (k === 'tilt') { if (!(await this.input.enableTilt(s.tilt))) { s.tilt = false; this.store.save(); this.hud.say('The phone did not allow motion access', 3); } }
   }
 
@@ -594,7 +595,7 @@ export class App {
     if (a === 'pause') {
       // Escape first closes what lies on top
       const top = [...this.ui.querySelectorAll<HTMLElement>('.veil')].pop();
-      if (top?.querySelector('.settings, .credits')) { top.remove(); return; }
+      if (top?.querySelector('.settings, .credits, .logbook')) { top.remove(); return; }
     }
     if (a === 'mute') { this.sound.muted = !this.sound.muted; this.hud.setMuted(this.sound.muted); return; }
     if (a === 'labels') { s.labels = !s.labels; this.labels.enabled = s.labels; this.store.save(); return; }
@@ -627,13 +628,44 @@ export class App {
     const t0 = performance.now();
     this.stage.begin();
     this.tick(dt);
-    if (this.mode !== 'paused') this.stage.adapt(ms, performance.now() - t0);
+    if (this.mode !== 'paused') { this.stage.adapt(ms, performance.now() - t0); this.mind(dt); }
     if (this.store.settings.counter && (this.counterTimer -= dt) <= 0) {
       this.counterTimer = 0.5;
       const c = this.stage.canvas;
       this.counter.textContent = `${Math.round(this.stage.pace.fps)} fps, ${c.width} × ${c.height}`;
     }
   };
+
+  /** Automatic quality: a guess from the device, unless it turned out too much not long ago. */
+  private wanted(): QualityName {
+    const s = this.store.settings;
+    return s.quality !== 'auto' ? s.quality : s.tuned && Date.now() - s.tunedAt < 14 * 864e5 ? s.tuned : guessQuality();
+  }
+  private slow = 0;
+  /** The next flight gets a simpler picture. */
+  private lighter = false;
+  /** When even half the resolution does not run well, the picture has to become simpler. */
+  private mind(dt: number) {
+    const p = this.stage.pace, name = this.stage.quality.name;
+    if (this.store.settings.quality !== 'auto' || p.saver || name === 'low' || this.lighter) return;
+    const bad = p.scale <= 0.52 && p.fps < 38 && this.world.ready && this.world.terrain.pending < 6;
+    this.slow = bad ? this.slow + dt : Math.max(0, this.slow - 2 * dt);
+    if (this.slow < 12) return;
+    this.slow = 0;
+    this.lighter = true;
+    if (this.mode === 'menu') { this.lighten(); this.open(this.world.site); }
+    else if (this.mode === 'flying') this.hud.say('This device has a hard time. The next flight starts with a simpler picture', 5);
+  }
+  private lighten() {
+    if (!this.lighter) return false;
+    const s = this.store.settings, order: QualityName[] = ['low', 'medium', 'high', 'ultra'];
+    this.lighter = false;
+    s.tuned = order[Math.max(0, order.indexOf(this.stage.quality.name) - 1)];
+    s.tunedAt = Date.now();
+    this.store.save();
+    this.stage.setQuality(s.tuned);
+    return true;
+  }
 
   tick(dt: number) {
     const { world, stage, mode } = this;

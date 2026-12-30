@@ -6,6 +6,9 @@ import { SITES, siteById, type Site } from './sites';
 
 export interface Settings {
   quality: 'auto' | QualityName;
+  /** What automatic quality has learned about this device, and when, ms. */
+  tuned: QualityName | '';
+  tunedAt: number;
   /** Pictures a second: as many as the screen shows, or about 60. */
   rate: 'max' | 'save';
   counter: boolean;
@@ -30,7 +33,7 @@ export interface Settings {
 }
 
 const DEFAULTS: Settings = {
-  quality: 'auto', rate: 'max', counter: false, volume: 0.8, vario: true, units: 'metric', relaxed: true, camera: 'chase', labels: true, lift: false, tilt: false,
+  quality: 'auto', tuned: '', tunedAt: 0, rate: 'max', counter: false, volume: 0.8, vario: true, units: 'metric', relaxed: true, camera: 'chase', labels: true, lift: false, tilt: false,
   wing: 'kite', site: 'interlaken', traffic: true, taught: false, livery: '', smoke: false, challengesOpen: true,
 };
 
