@@ -79,6 +79,16 @@ describe('thumbs', () => {
     expect(run(2).brakeL).toBeLessThan(0.05);
   });
 
+  it('that the system took away do not hold on for ever', () => {
+    finger('down', 1, 60, 300); finger('move', 1, 60, 400);
+    finger('down', 2, 80, 300);
+    const e = new Event('touchstart'); Object.assign(e, { touches: [2] });
+    document.dispatchEvent(e);
+    finger('move', 2, 80, 305); finger('move', 2, 80, 306);
+    expect(run(0.1).brakeL).toBeLessThan(0.05);
+    expect([...input.touches.keys()]).toEqual([2]);
+  });
+
   it('let go when the phone is turned', () => {
     finger('down', 1, 60, 300); finger('move', 1, 60, 400);
     Object.assign(globalThis, { innerWidth: 844, innerHeight: 390 });

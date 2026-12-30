@@ -16,7 +16,7 @@ export interface XcFlight {
 
 type P = { x: number; z: number };
 
-export const XC_NAMES: Record<XcKind, string> = { free: 'free flight', flat: 'flat triangle', fai: 'FAI triangle' };
+export const XC_NAMES: Record<XcKind, string> = { free: 'cross-country', flat: 'flat triangle', fai: 'FAI triangle' };
 
 /** Keeps the shape of a track with at most `max` points; circles in thermals fall together. */
 export function thin(track: readonly P[], max: number): P[] {

@@ -183,6 +183,8 @@ export class Terrain {
     const cx = Math.floor(c.x - 0.5), cy = Math.floor(c.y - 0.5);
     // Two or three roots per axis, so at least half a root lies on every side of the site.
     for (let y = cy; y <= cy + 1; y++) for (let x = cx; x <= cx + 1; x++) this.roots.push(new Node(ROOT_Z, x, y, null, geo));
+    // the workers start on the base while the page still builds everything else
+    for (const r of this.roots) this.request(r);
   }
 
   /** The grid that all pieces have in common. */
@@ -266,12 +268,13 @@ export class Terrain {
     // Finer pieces take over within half a second. After a cut there is nothing to hide.
     const now = performance.now();
     this.step = hidden || this.eye.distanceTo(p) > 60 ? 1 : (now - this.before) / 500;
-    this.eye.copy(p); this.before = now;
+    this.eye.copy(p);
     // Behind the curtain the finest pieces are fetched straight away, without the coarser ones that they would cover.
     // On a slow line that does not come to an end, so after a while it goes from coarse to fine again.
-    if (!hidden) this.hiddenAt = 0; else this.hiddenAt ||= now;
+    this.hidden = hidden ? this.hidden + Math.min(200, now - this.before) : 0; // a page in the background does not wait for anything
+    this.before = now;
     this.joins = 0;
-    if (hidden && now - this.hiddenAt < 8000) for (const r of this.roots) this.plan(r, p, focal);
+    if (hidden && this.hidden < 8000) for (const r of this.roots) this.plan(r, p, focal);
     else for (const r of this.roots) this.visit(r, p, focal, 0, false);
     if (this.coming) this.prepare(this.coming, viewportHeight);
     this.show.sort((a, b) => a.d - b.d); // what is in front hides the rest before it costs anything
@@ -295,7 +298,9 @@ export class Terrain {
     }
   }
 
-  private hiddenAt = 0;
+  /** For how long nobody has seen the picture, ms, and when it was made last. */
+  private hidden = 0;
+  private before = 0;
   /** Coarser pieces put together from their quarters in this picture. */
   private joins = 0;
 
@@ -363,7 +368,6 @@ export class Terrain {
   }
 
   private readonly eye = new THREE.Vector3(1e9, 0, 0);
-  private before = 0;
   private step = 1;
 
   /** @param like how much of the coarser piece still shows; @param close it wants its place back */

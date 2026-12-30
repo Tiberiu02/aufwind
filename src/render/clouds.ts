@@ -4,7 +4,7 @@
  * of soft, lit puffs; their shadows are drawn into a map that the ground shaders read.
  */
 import * as THREE from 'three';
-import { clamp, clamp01, damp, lerp, rng, smoothstep } from '../core/math';
+import { clamp01, damp, hash2, lerp, rng, smoothstep } from '../core/math';
 import type { Weather } from '../sim/weather';
 import { shared, sharedMaterial } from './shared';
 
@@ -80,7 +80,29 @@ export interface Cloud {
   puffs: Float32Array;
 }
 
-const SHADOW_N = 128;
+/** A cloud as seen from above: one main dome and smaller ones leaning on it. Calls `put` with the middle, radius and height share of each, and returns its thickness. */
+export function lobes(c: Cloud, put: (x: number, z: number, r: number, top: number) => void) {
+  const g = 0.45 + 0.55 * c.life, w = c.w * g, id = Math.round(c.x * 0.37 + c.z * 0.11), n = 9 + (id & 3), turn = hash2(id, 9) * 6.283, long = 1 + 0.5 * hash2(id, 8), cs = Math.cos(turn), sn = Math.sin(turn);
+  const at = (u: number, v: number, r: number, t: number) => put(c.x + u * cs * long - v * sn, c.z + u * sn * long + v * cs, r, t);
+  at((hash2(id, 5) - 0.5) * w * 0.5, (hash2(id, 6) - 0.5) * w * 0.5, w * 0.58, 1);
+  for (let k = 0; k < n; k++) {
+    const an = (k / n) * 6.283 + hash2(id, k, 1) * 1.3, r = w * (0.25 + 0.55 * hash2(id, k, 2));
+    at(Math.cos(an) * r, Math.sin(an) * r, w * (0.26 + 0.30 * hash2(id, k, 3)), 0.12 + 0.75 * hash2(id, k, 4) ** 1.4);
+  }
+  return c.h * 2.5 * g;
+}
+
+const SHADOW_N = 256, SHADOW_WIDE = 26000;
+/** Frays the edges of the shadows. */
+let frays: Float32Array | null = null;
+function fray() {
+  const f = new Float32Array(SHADOW_N * SHADOW_N), px = SHADOW_WIDE / SHADOW_N, soft = (x: number, z: number) => {
+    const i = Math.floor(x), j = Math.floor(z), u = smoothstep(0, 1, x - i), v = smoothstep(0, 1, z - j);
+    return lerp(lerp(hash2(i, j, 5), hash2(i + 1, j, 5), u), lerp(hash2(i, j + 1, 5), hash2(i + 1, j + 1, 5), u), v);
+  };
+  for (let j = 0; j < SHADOW_N; j++) for (let i = 0; i < SHADOW_N; i++) f[j * SHADOW_N + i] = 0.5 * soft((i * px) / 620, (j * px) / 620) + 0.3 * soft((i * px) / 270, (j * px) / 270);
+  return f;
+}
 
 export class Clouds {
   /** Soft discs, the simple way to draw them; hidden while the volumes are on. */
@@ -94,14 +116,16 @@ export class Clouds {
   private lookAttr: THREE.InstancedBufferAttribute;
   private readonly order: { i: number; p: number; d: number }[] = [];
   private timer = 0;
+  private shadowTimer = 0;
+  private casting: Generator<undefined, void> | null = null;
   private readonly shadow = new Uint8Array(SHADOW_N * SHADOW_N);
+  private readonly dome = new Float32Array(SHADOW_N * SHADOW_N);
   private readonly shadowTex: THREE.DataTexture;
   private readonly centre: { x: number; z: number };
-  private readonly extent = 26000;
   /** How deep the camera is inside a cloud, 0..1. */
   inside = 0;
 
-  constructor(private weather: Weather, centre: { x: number; z: number }, base: number, amount: number, seed: number, private readonly groundY: (x: number, z: number) => number) {
+  constructor(private weather: Weather, centre: { x: number; z: number }, base: number, amount: number, seed: number, groundY: (x: number, z: number) => number) {
     this.centre = centre;
     let R = rng(seed + 77);
     const make = (thermal: number, x: number, y: number, z: number, w: number, h: number, n: number, life: number) => {
@@ -119,7 +143,7 @@ export class Clouds {
       if (this.clouds.length > 90 * amount) return;
       R = rng(t.seed + 77); // the same thermal always wears the same cloud
       const c = weather.cloudPos(t);
-      make(i, c.x, t.top, c.z, 190 + 85 * t.strength * (0.8 + 0.5 * R()), 110 + 62 * t.strength * (0.7 + 0.6 * R()), near, t.cloud);
+      make(i, c.x, base + (t.top - base) * 0.4, c.z, 190 + 85 * t.strength * (0.8 + 0.5 * R()), 110 + 62 * t.strength * (0.7 + 0.6 * R()), near, t.cloud);
     });
     // Fair-weather clouds all the way to the horizon, tied to places so that they stay put when the grid moves.
     const cell = 8400, inner = weather.thermals.length ? 13500 : 3000, share = (weather.thermals.length ? 0.55 : 0.34) * amount;
@@ -129,7 +153,7 @@ export class Clouds {
       if (R() > share) continue;
       const x = (ci + i + R() - 0.5) * cell, z = (cj + j + R() - 0.5) * cell, d = Math.hypot(x - centre.x, z - centre.z);
       if (d < inner || d > 56000) continue;
-      make(-1, x, base + (R() - 0.4) * 250, z, 320 + R() * 620, 160 + R() * 330, far, 0.55 + 0.45 * R());
+      make(-1, x, base + (R() - 0.4) * 130, z, 320 + R() * 620, 160 + R() * 330, far, 0.55 + 0.45 * R());
     }
     const total = this.clouds.reduce((s, c) => s + c.puffs.length / 6, 0);
     this.geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
@@ -150,7 +174,8 @@ export class Clouds {
     this.shadowTex.generateMipmaps = true;
     this.shadowTex.unpackAlignment = 1;
     shared.uCloudMap.value = this.shadowTex;
-    shared.uCloudRect.value.set(centre.x, centre.z, 1 / this.extent, 0);
+    shared.uCloudRect.value.set(centre.x, centre.z, 1 / SHADOW_WIDE, 0);
+    shared.uCloudAlt.value.set(Math.max(0, groundY(centre.x, centre.z)), base);
   }
 
   setWeather(w: Weather) {
@@ -159,6 +184,9 @@ export class Clouds {
 
   update(dt: number, cam: THREE.Vector3) {
     this.timer -= dt;
+    this.shadowTimer -= dt;
+    if (!this.casting && this.shadowTimer <= 0) { this.casting = this.castShadows(); this.shadowTimer = 0.5; }
+    if (this.casting?.next().done) this.casting = null;
     for (const c of this.clouds) {
       if (c.thermal < 0) continue;
       const t = this.weather.thermals[c.thermal];
@@ -167,7 +195,7 @@ export class Clouds {
     if (this.timer > 0) return;
     this.timer = 0.2;
     this.version++;
-    if (!this.mesh.visible) { this.immerse(cam); this.castShadows(); return; }
+    if (!this.mesh.visible) { this.immerse(cam); return; }
     this.mesh.position.set(cam.x, 0, cam.z);
     for (const o of this.order) {
       const c = this.clouds[o.i], q = c.puffs, k = o.p * 6;
@@ -198,7 +226,6 @@ export class Clouds {
     this.geo.instanceCount = n;
     this.puffAttr.needsUpdate = true;
     this.lookAttr.needsUpdate = true;
-    this.castShadows();
   }
 
   /** How deep the camera is in a cloud, without going through the discs. */
@@ -216,36 +243,54 @@ export class Clouds {
   sunThrough(p: { x: number; y: number; z: number }) {
     const s = shared.uSunDir.value;
     if (s.y < 0.03) return 1;
-    let left = 1;
+    let hidden = 0;
     for (const c of this.clouds) {
-      if (c.life < 0.05) continue;
-      const g = 0.45 + 0.55 * c.life, t = (c.y + c.h * 0.6 * g - p.y) / s.y;
-      if (t < 0) continue;
-      const d = Math.sqrt((p.x + s.x * t - c.x) ** 2 + (p.z + s.z * t - c.z) ** 2) / (c.w * g);
-      if (d < 1.1) left = Math.min(left, smoothstep(0.55, 1.1, d));
+      if (c.life < 0.05 || hidden > 0.99) continue;
+      const H = c.h * 2.5 * (0.45 + 0.55 * c.life), mid = (c.y + H * 0.4 - p.y) / s.y;
+      if (mid < 0 || Math.sqrt((p.x + s.x * mid - c.x) ** 2 + (p.z + s.z * mid - c.z) ** 2) > c.w * 1.6 + H * 0.5 / s.y) continue;
+      lobes(c, (x, z, r, top) => {
+        for (const h of [0.1, 0.35, 0.6]) {
+          const t = (c.y + H * h - p.y) / s.y, q = 1 - ((p.x + s.x * t - x) ** 2 + (p.z + s.z * t - z) ** 2) / (r * r);
+          if (t > 0 && q > 0) hidden = Math.max(hidden, smoothstep(h + 0.05, h + 0.35, Math.sqrt(q * top)));
+        }
+      });
     }
-    return left;
+    return 1 - hidden;
   }
 
-  private castShadows() {
-    const s = shared.uSunDir.value, N = SHADOW_N, E = this.extent, m = this.shadow;
+  /**
+   * Every point of a cloud goes down along the sun's rays into one level plane; whatever lies below, at any
+   * height, finds its shadow there. A little is done with every picture, because all at once would be felt.
+   */
+  private *castShadows() {
+    const s = shared.uSunDir.value.clone(), N = SHADOW_N, E = SHADOW_WIDE, m = this.shadow, dome = this.dome, rough = (frays ??= fray());
     if (s.y < 0.1) { shared.uCloudRect.value.w = 0; return; }
-    m.fill(0);
+    let n = 0;
+    const { x: cx, z: cz } = this.centre, ref = shared.uCloudAlt.value.x;
+    dome.fill(0);
+    const put = (px: number, pz: number, pr: number, top: number) => {
+      const x = ((px - cx) / E + 0.5) * N, z = ((pz - cz) / E + 0.5) * N, r = (pr / E) * N;
+      const i0 = Math.max(0, Math.floor(x - r)), i1 = Math.min(N - 1, Math.ceil(x + r)), j0 = Math.max(0, Math.floor(z - r)), j1 = Math.min(N - 1, Math.ceil(z + r));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const v = (1 - ((i + 0.5 - x) ** 2 + (j + 0.5 - z) ** 2) / (r * r)) * top, k = j * N + i;
+        if (v > dome[k]) dome[k] = v;
+      }
+    };
     for (const c of this.clouds) {
       if (c.life < 0.05) continue;
-      const h = Math.max(0, c.y - this.groundY(c.x, c.z)) / s.y;
-      const x = ((c.x - s.x * h - this.centre.x) / E + 0.5) * N, z = ((c.z - s.z * h - this.centre.z) / E + 0.5) * N;
-      const r = (c.w * (0.5 + 0.5 * c.life) * 1.05) / E * N;
-      if (x < -r || z < -r || x > N + r || z > N + r) continue;
-      const i0 = Math.max(0, Math.floor(x - r - 1)), i1 = Math.min(N - 1, Math.ceil(x + r + 1)), j0 = Math.max(0, Math.floor(z - r - 1)), j1 = Math.min(N - 1, Math.ceil(z + r + 1));
-      const dark = c.life * 235;
-      for (let j = j0; j <= j1; j++) for (let i = i0, dz = (j + 0.5 - z) ** 2; i <= i1; i++) {
-        const v = (1 - smoothstep(0.45, 1.1, Math.sqrt((i + 0.5 - x) ** 2 + dz) / r)) * dark, k = j * N + i;
-        if (v > m[k]) m[k] = v;
+      const H = c.h * 2.5 * (0.45 + 0.55 * c.life), full = smoothstep(0.03, 0.4, c.life);
+      for (const h of [0.05, 0.4]) {
+        const t = (c.y + H * h - ref) / s.y, dx = s.x * t, dz = s.z * t;
+        lobes(c, (x, z, r, top) => { if (top > h * 1.2) put(x - dx, z - dz, r * Math.sqrt(1 - (h * h) / top), top * full); });
       }
+      if (++n % 10 === 0) yield;
+    }
+    for (let k = 0; k < m.length; k++) {
+      m[k] = dome[k] > 0 ? 255 * smoothstep(0, 0.3, Math.sqrt(dome[k]) * 1.45 - rough[k]) : 0;
+      if (k % 16384 === 16383) yield;
     }
     this.shadowTex.needsUpdate = true;
-    shared.uCloudRect.value.set(this.centre.x, this.centre.z, 1 / E, 0.62 * clamp(s.y * 3, 0, 1));
+    shared.uCloudRect.value.set(cx, cz, 1 / E, 0.8 * smoothstep(0.1, 0.3, s.y));
   }
 
   dispose() {

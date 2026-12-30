@@ -37,4 +37,19 @@ describe('feet', () => {
     expect(Math.abs(v.feet[0].at.z - v.feet[1].at.z)).toBeLessThan(0.3);
     expect(v.feet[0].step).toBe(-1);
   });
+  it('swing on without a jerk when the ground is gone', () => {
+    const v = new PilotView(WINGS[1], new THREE.Texture()), place = new THREE.Matrix4(), dt = 1 / 60, was = v.feet.map(() => new THREE.Vector3()), fast = v.feet.map(() => new THREE.Vector3());
+    let jerk = 0;
+    for (let i = 0; i < 240; i++) {
+      const z = -6 * i * dt, up = Math.max(0, i - 90) * 0.02;
+      place.makeTranslation(0, slope(0, z) + STAND - v.drop + up, z);
+      v.pose(i < 130 ? 'run' : 'stand', 0, 0, 0, 0, 6, dt, 0, { place, ground: slope });
+      v.feet.forEach((f, k) => {
+        const s = f.off.clone().sub(was[k]).divideScalar(dt);
+        if (i > 60) jerk = Math.max(jerk, s.distanceTo(fast[k]));
+        was[k].copy(f.off); fast[k].copy(s);
+      });
+    }
+    expect(jerk).toBeLessThan(8);
+  });
 });

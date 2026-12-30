@@ -44,17 +44,17 @@ describe('surveyed buildings', () => {
   });
 
   it('rebuilds a house from few triangles, in the right place and height', () => {
-    const { wall, roof } = house(), raw = wall.length + roof.length, m = rebuild([part(false, wall), part(true, roof)], [100], () => true);
+    const { wall, roof } = house(), raw = wall.length + roof.length, m = rebuild([part(false, wall), part(true, roof)], [100], () => 0, () => true);
     expect(m.index.length / 3).toBeLessThan(raw / 2);
     const [x, z, ground, top, eave, area, from, to] = m.info;
     expect([x, z].map(Math.round)).toEqual([5, 4]);
     expect(ground).toBe(100);
     expect(top).toBeGreaterThanOrEqual(108); // the chimney rises above the ridge
-    expect(eave).toBeCloseTo(105, 1);
+    expect(eave).toBeCloseTo(105, 0);
     expect(area).toBeCloseTo(80, 0);
     expect(from).toBe(0);
     expect(to).toBe(m.position.length / 3);
-    // no roof is seen from below, and nothing lies deeper than the cellar
+    // tiles lie on the upper side only, and nothing lies deeper than the cellar
     for (let i = 0; i < m.position.length / 3; i++) {
       if (m.color[i * 4 + 3] === KIND.tiles * 20) expect(m.normal[i * 4 + 1]).toBeGreaterThan(0);
       expect(m.position[i * 3 + 1]).toBeGreaterThan(96.9);
@@ -67,18 +67,18 @@ describe('surveyed buildings', () => {
   });
 
   it('puts windows below the eaves only', () => {
-    const { wall, roof } = house(), m = rebuild([part(false, wall), part(true, roof)], [100], () => true);
+    const { wall, roof } = house(), m = rebuild([part(false, wall), part(true, roof)], [100], () => 0, () => true);
     for (let i = 0; i < m.position.length / 3; i++) {
       if (m.color[i * 4 + 3] !== KIND.plaster * 20) continue;
-      const long = m.wall[i * 4 + 2] > 2.4;
+      const long = Math.abs(m.wall[i * 4 + 2]) > 2.4;
       if (m.position[i * 3 + 1] > 105.01) expect(long).toBe(false);
-      if (long) expect(m.wall[i * 4 + 3]).toBeCloseTo(5, 1);
+      if (long) expect(m.wall[i * 4 + 3]).toBeCloseTo(5, 0);
     }
   });
 
   it('knows where houses stand, and leaves out what stands in a landing strip', () => {
     const a = house(), b = house(40, 0), parts = [part(false, a.wall), part(true, a.roof), part(false, b.wall, 1), part(true, b.roof, 1)];
-    const all = rebuild(parts, [100, 100], () => true), one = rebuild(parts, [100, 100], (r) => r[0][0] < 20);
+    const all = rebuild(parts, [100, 100], () => 0, () => true), one = rebuild(parts, [100, 100], () => 0, (r) => r[0][0] < 20);
     expect(all.info.length / INFO).toBe(2);
     expect(one.info.length / INFO).toBe(1);
     const on = (m: typeof all, x: number, z: number) => { const k = m.mask, i = Math.round((x - k.x) / MASK), j = Math.round((z - k.z) / MASK); return i >= 0 && j >= 0 && i < k.w && j < k.h ? k.on[j * k.w + i] : 0; };

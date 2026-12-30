@@ -57,7 +57,7 @@ export const WINGS: WingSpec[] = [
     blurb: 'Long, thin and fast. Superb glide, but it bites when the air gets rough.',
     area: 24.2, aspect: 6.9, cells: 80, wingMass: 5.2, payload: 98,
     trimSpeed: 41.5, trimGlide: 11.8, topSpeed: 64, topGlide: 8.2,
-    collapseMargin: 7.2, reinflate: 0.5, brakeGain: 1.05, shiftGain: 0.85, turnDamping: 1.25,
+    collapseMargin: 7.2, reinflate: 0.5, brakeGain: 1.05, shiftGain: 0.85, turnDamping: 1.1,
     colors: { top: '#e9f1f7', accent: '#c1121f', accent2: '#14213d', bottom: '#dfe9f1' },
   },
   {

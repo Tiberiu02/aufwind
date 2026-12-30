@@ -41,6 +41,8 @@ export interface ForestRequest {
   veil?: [number, number, number];
   /** Pieces of road: x, z, x, z from the north-west corner and half the width, m. */
   roads: Float32Array;
+  /** Outlines of houses: number of corners, then x, z of each. */
+  houses: Float32Array;
 }
 
 export interface ForestReply {
@@ -227,11 +229,13 @@ async function plant(m: ForestRequest): Promise<ForestReply> {
       return true;
     });
   }
-  if (m.roads.length) {
-    // nothing grows on the roads; where trees were measured, only trunks that would stand in the way are left out
+  if (m.roads.length || m.houses.length) {
+    // nothing grows on the roads and in houses; where trees were measured, only trunks that would stand in the way are left out
     const g = new OffscreenCanvas(N, N).getContext('2d', { willReadFrequently: true })!, R = m.roads;
     g.lineCap = 'round';
     for (let k = 0; k < R.length; k += 5) { g.lineWidth = (2 * (R[k + 4] + (laser ? 0.4 : dryLand(m) ? 0.8 : 2))) / mpp; g.beginPath(); g.moveTo(R[k] / mpp, R[k + 1] / mpp); g.lineTo(R[k + 2] / mpp, R[k + 3] / mpp); g.stroke(); }
+    g.lineWidth = 2.4 / mpp;
+    for (let k = 0, H = m.houses; k < H.length; k += 1 + H[k] * 2) { g.beginPath(); for (let i = 0; i < H[k]; i++) g.lineTo(H[k + 1 + i * 2] / mpp, H[k + 2 + i * 2] / mpp); g.closePath(); g.fill(); g.stroke(); }
     const on = g.getImageData(0, 0, N, N).data;
     trees = trees.filter((t) => on[(t.y * N + t.x) * 4 + 3] < 128);
   }
