@@ -129,6 +129,11 @@ export class SunShadows {
     for (const c of this.cascades) c.stale = true;
   }
 
+  /** The graphics card has forgotten everything. */
+  renew() {
+    for (const c of this.cascades) { c.valid = c.made = false; c.stale = true; }
+  }
+
   /** What was built since the last map shall be in it with the next picture. */
   hurry() {
     for (const c of this.cascades) c.age = 9;

@@ -313,6 +313,13 @@ export class World implements Ground {
     if (player && this.followTimer <= 0) { this.followTimer = 3; void this.follow(player); }
   }
 
+  /** The graphics card has forgotten everything that three.js does not know about. */
+  renew() {
+    this.terrain.renew();
+    this.forest.renew();
+    this.shadows.renew();
+  }
+
   /** Is the way to the sun clear of mountains? */
   private seesSun(p: { x: number; y: number; z: number }) {
     const [x, y, z] = this.sun;

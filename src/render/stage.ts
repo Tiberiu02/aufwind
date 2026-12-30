@@ -65,7 +65,7 @@ export class Stage {
   readonly pace = new Pace();
   /** Milliseconds the GPU spends on a picture; 0 where it cannot be measured. */
   gpuAvg = 0;
-  private readonly timer: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null;
+  private timer: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null;
   private readonly queries: WebGLQuery[] = [];
   private running: WebGLQuery | null = null;
   private tick = 0;
@@ -80,7 +80,11 @@ export class Stage {
   /** Something lies over the picture while the country is being built: loading comes before smooth motion. */
   covered = true;
   private stretched = true;
-  onContextLost: () => void = () => {};
+  /** The browser has taken the graphics card away, as phones do when they run out of memory: nothing can be drawn. */
+  lost = false;
+  onLost: () => void = () => {};
+  /** It is back, and has forgotten everything. */
+  onBack: () => void = () => {};
 
   constructor(readonly canvas: HTMLCanvasElement, q: QualityName) {
     this.quality = QUALITY[q];
@@ -89,17 +93,33 @@ export class Stage {
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.sortObjects = true;
     this.renderer.info.autoReset = true;
-    this.timer = this.renderer.getContext().getExtension('EXT_disjoint_timer_query_webgl2');
+    this.timer = this.clock();
     shared.uDetail.value = makeDetailTexture();
     this.sky = new Sky(this.renderer.capabilities.reversedDepthBuffer);
     this.scene.add(this.sky.mesh);
     this.glare = new Glare(this.renderer, this.renderer.capabilities.reversedDepthBuffer);
     this.scene.add(this.glare.group);
     this.makeVolume();
-    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.onContextLost(); });
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; this.onLost(); });
+    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.renew(); this.onBack(); });
     new ResizeObserver(() => this.fit()).observe(canvas);
     addEventListener('resize', () => { this.seen.width = innerWidth; this.seen.height = innerHeight; this.fit(); }); // the pixel ratio may change without the size
     this.apply();
+  }
+
+  private clock() {
+    return this.renderer.getContext().getExtension('EXT_disjoint_timer_query_webgl2') as Stage['timer'];
+  }
+
+  /** three.js sends its own things to the card again by itself; the rest is made anew. */
+  private renew() {
+    this.timer = this.clock();
+    this.queries.length = this.stale = 0;
+    this.running = null;
+    this.fresh = true;
+    this.glare.renew();
+    this.makeVolume();
+    this.resize();
   }
 
   private makeVolume() {

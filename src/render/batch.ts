@@ -122,6 +122,12 @@ export class Batch {
     for (const b of p.buffers) this.gl.deleteBuffer(b);
   }
 
+  /** The graphics card has forgotten everything, the places of the uniforms too. */
+  renew() {
+    this.places.clear();
+    this.units.clear();
+  }
+
   dispose() {
     this.mesh.removeFromParent();
     this.mesh.geometry.dispose();

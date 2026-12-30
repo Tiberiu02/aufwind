@@ -114,14 +114,29 @@ export class Forest {
     });
     this.flora.farMaterial.uniforms.uReach.value.set(q.reach * 0.55, q.reach);
     const B = (this.batch = new Batch(renderer, this.flora.farMaterial, 1, (b, cam) => this.paint(b, cam)));
-    this.common = B.free(() => [B.buffer(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1])), B.buffer(new Uint16Array([0, 1, 2, 2, 1, 3]), true)]);
+    this.lend();
     this.group.add(B.mesh);
     this.caster = shadows ? new Batch(renderer, shadows.treeMaterial(this.flora.albedo.texture, this.flora.radii), 0, (b) => this.cast(b)) : null;
     if (this.caster) shadows!.scene.add(this.caster.mesh);
   }
   private readonly batch: Batch;
   private readonly caster: Batch | null;
-  private readonly common: WebGLBuffer[];
+  private common: WebGLBuffer[] = [];
+  /** The square that every picture of a tree is drawn on. */
+  private lend() {
+    const B = this.batch;
+    this.common = B.free(() => [B.buffer(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1])), B.buffer(new Uint16Array([0, 1, 2, 2, 1, 3]), true)]);
+  }
+
+  /** The graphics card has forgotten everything: the trees are planted again, and their pictures taken anew. */
+  renew() {
+    this.batch.renew(); this.caster?.renew();
+    this.lend();
+    this.flora.renew();
+    for (const t of this.tiles.values()) if (t.state === 'planted') { for (const c of t.chunks) this.trees -= c.n; t.chunks = []; t.buffers = []; t.state = 'arrived'; }
+    this.nearDirty = true;
+  }
+
   private readonly frustum = new THREE.Frustum();
   private readonly sphere = new THREE.Sphere();
   private readonly seen: Chunk[] = [];

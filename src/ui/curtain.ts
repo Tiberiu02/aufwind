@@ -34,10 +34,11 @@ export class Curtain {
     return !!this.img;
   }
 
-  /** Keeps the present picture on the screen. Call right after it has been drawn. */
-  freeze() {
+  /** Keeps the present picture on the screen, unless there is none. Call right after it has been drawn. */
+  freeze(picture = true) {
     this.since = performance.now();
     if (this.up) return;
+    if (!picture) { this.view.classList.remove('lit'); this.up = true; return; }
     const v = this.view, f = this.frozen, k = Math.min(1, 1600 / Math.max(v.width, v.height));
     clearTimeout(this.clearing);
     f.width = Math.max(1, Math.round(v.width * k)); f.height = Math.max(1, Math.round(v.height * k));
