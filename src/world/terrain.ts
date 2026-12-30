@@ -11,6 +11,7 @@ import { groundMaterials, paintGround } from '../render/ground';
 import { sharedMaterial } from '../render/shared';
 import { makeWaves, water } from '../render/water';
 import type { GeoFrame } from './geo';
+import { coarser, makeGrid } from './grid';
 import { ELEVATION, type ImagerySource } from './sources';
 import type { FromWorker, NodeResult, ToWorker } from '../workers/protocol';
 import { TERRAIN_FRAG, TERRAIN_VERT } from './terrain.glsl';
@@ -61,6 +62,13 @@ class Node {
   /** Distance and size on the screen when last seen. */
   d = 0;
   px = 0;
+  /** Last picture it was in view, itself or through its quarters. */
+  seen = -9;
+  /** How far its four quarters have taken its place, 0..1, and how much this one still looks like the piece it came from. */
+  open = 0;
+  like = 0;
+  /** Largest difference in height to that piece, m. */
+  span = 0;
   tex: THREE.Texture | null = null;
   data: NodeResult | null = null;
   heights: Float32Array | null = null;
@@ -76,7 +84,6 @@ class Node {
   /** Lowest and highest point are known, at least roughly. */
   sure = false;
   tries = 0;
-  born = 0;
   readonly ox: number;
   readonly oz: number;
   readonly size: number;
@@ -136,6 +143,7 @@ export class Terrain {
     this.source = { vertexShader: TERRAIN_VERT, fragmentShader: `#define MIRROR ${opt.mirror}\n#define GROW ${(170 ** (1 / Math.max(1, opt.mirror - 1))).toFixed(4)}\n` + TERRAIN_FRAG };
     this.uniforms = {
         uRel: { value: new THREE.Vector4() },
+        uLike: { value: new THREE.Vector4() },
         uSkirt: { value: 10 },
         uMap: { value: null },
         uUv: { value: new THREE.Vector3(0, 0, 1) },
@@ -167,7 +175,7 @@ export class Terrain {
     for (let i = 0; i < opt.workers; i++) {
       const w = new Worker(new URL('../workers/terrain.worker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
-      const init: ToWorker = { type: 'init', imageryUrl: imagery.url, imageryMax: imagery.maxZoom, paint, elevationUrl: ELEVATION.url, elevationMax: opt.elevationMax, cells, relief: opt.relief, lidar: opt.lidar, grade: imagery.grade, photoSun, tint: opt.tint };
+      const init: ToWorker = { type: 'init', imageryUrl: imagery.url, imageryMax: imagery.maxZoom, paint, elevationUrl: ELEVATION.url, elevationMax: opt.elevationMax, cells, relief: opt.relief, lidar: opt.lidar, grade: imagery.grade, photoSun, tint: opt.tint, veil: imagery.veil };
       w.postMessage(init);
       this.workers.push(w);
     }
@@ -257,14 +265,17 @@ export class Terrain {
     this.want.length = 0;
     this.drawn = 0;
     if (this.frame % 40 === 0) this.grow(p.x, p.z);
+    // Finer pieces take over within half a second. After a cut there is nothing to hide.
+    const now = performance.now();
+    this.step = hidden || this.eye.distanceTo(p) > 60 ? 1 : (now - this.before) / 500;
+    this.eye.copy(p);
     // Behind the curtain the finest pieces are fetched straight away, without the coarser ones that they would cover.
     // On a slow line that does not come to an end, so after a while it goes from coarse to fine again.
-    const now = performance.now();
     this.hidden = hidden ? this.hidden + Math.min(200, now - this.before) : 0; // a page in the background does not wait for anything
     this.before = now;
     this.joins = 0;
     if (hidden && this.hidden < 8000) for (const r of this.roots) this.plan(r, p, focal);
-    else for (const r of this.roots) this.visit(r, p, focal);
+    else for (const r of this.roots) this.visit(r, p, focal, 0, false);
     if (this.coming) this.prepare(this.coming, viewportHeight);
     this.show.sort((a, b) => a.d - b.d); // what is in front hides the rest before it costs anything
     this.want.sort((a, b) => b.priority - a.priority);
@@ -312,6 +323,7 @@ export class Terrain {
     this.box.min.set(n.ox, n.min - 60, n.oz);
     this.box.max.set(n.ox + n.size, n.max + 20, n.oz + n.size);
     const seen = this.frustum.intersectsBox(this.box), px = (n.px = ((n.size / 512) * focal) / d), base = !n.parent;
+    n.like = 0;
     n.priority = px * (seen ? 1 : 0.3) + (base ? 1e6 : 0);
     let all = false, own = true;
     if (n.sure && px > this.opt.detail * (seen ? 1 : 2.2) && n.z < this.maxZ) {
@@ -326,6 +338,7 @@ export class Terrain {
       if (own) this.want.push(n); else if (all && this.joins++ < 6) this.join(n);
     }
     if (n.state !== S.Ready) return false;
+    n.open = all ? 1 : 0;
     if (!all && seen) { this.show.push(n); this.drawn++; }
     return true;
   }
@@ -354,7 +367,11 @@ export class Terrain {
     n.gl[0] = this.batch.handle(t);
   }
 
-  private visit(n: Node, p: THREE.Vector3, focal: number) {
+  private readonly eye = new THREE.Vector3(1e9, 0, 0);
+  private step = 1;
+
+  /** @param like how much of the coarser piece still shows; @param close it wants its place back */
+  private visit(n: Node, p: THREE.Vector3, focal: number, like: number, close: boolean) {
     n.used = this.frame;
     const dx = Math.max(n.ox - p.x, 0, p.x - n.ox - n.size);
     const dz = Math.max(n.oz - p.z, 0, p.z - n.oz - n.size);
@@ -366,32 +383,41 @@ export class Terrain {
     const px = ((n.size / 512) * focal) / d;
     // the base comes before everything else: nothing can start without it
     n.priority = px * (seen ? 1 : 0.3) + (!n.parent && n.state !== S.Ready ? 1e6 : 0);
-    n.d = d; n.px = px;
+    n.d = d; n.px = px; n.like = like;
+    const smooth = seen && n.seen === this.frame - 1;
+    if (seen) n.seen = this.frame;
     if (n.state === S.New) {
       this.want.push(n);
       return false;
     }
     if (n.state !== S.Ready) return false;
     // Behind the camera a coarser level will do until the view turns there.
-    if (px > this.opt.detail * (seen ? 1 : 2.2) && n.z < this.maxZ) {
+    let split = !close && px > this.opt.detail * (seen ? 1 : 2.2) && n.z < this.maxZ;
+    if (split) {
       if (!n.kids) {
         n.kids = [];
         for (let k = 0; k < 4; k++) n.kids.push(new Node(n.z + 1, n.x * 2 + (k & 1), n.y * 2 + (k >> 1), n, this.opt.geo));
       }
-      let ok = true;
       for (const k of n.kids) {
         k.used = this.frame;
         if (k.state === S.Ready) continue;
-        ok = false;
+        split = false;
         if (k.state === S.New) {
           k.priority = px * (seen ? 1 : 0.3);
           this.want.push(k);
         }
       }
-      if (ok) {
-        for (const k of n.kids) this.visit(k, p, focal);
-        return true;
-      }
+    }
+    if (split && smooth && like > 0 && n.open === 0) split = false; // one step after the other
+    if (split) n.open = smooth ? Math.min(1, n.open + this.step) : 1;
+    else if (n.open > 0) {
+      const whole = n.kids!.every((k) => k.state === S.Ready);
+      // the quarters of the quarters go first
+      if (!smooth || !whole) n.open = 0; else if (!n.kids!.some((k) => k.open > 0)) n.open = Math.max(0, n.open - this.step);
+    }
+    if (n.open > 0) {
+      for (const k of n.kids!) this.visit(k, p, focal, 1 - n.open, !split);
+      return true;
     }
     if (seen) {
       this.show.push(n);
@@ -441,12 +467,14 @@ export class Terrain {
     const h = new Float32Array(count);
     const s = new Int8Array(count * 4);
     h.set(d.heights);
-    s.set(d.surface);
+    const { parent, half, span } = coarser(d.heights, n.parent?.heights ?? null, N, n.x & 1, n.y & 1);
+    n.span = span;
+    for (let k = 0; k < V * V; k++) { s[k * 4] = Math.round((parent[k] / span) * 127); s[k * 4 + 1] = Math.round((half[k] / span) * 127); s[k * 4 + 2] = d.surface[k * 2]; s[k * 4 + 3] = d.surface[k * 2 + 1]; }
     let o = V * V;
     for (let e = 0; e < 4; e++) for (let i = 0; i < V; i++, o++) {
       const k = e === 0 ? i : e === 1 ? N * V + i : e === 2 ? i * V : i * V + N;
       h[o] = d.heights[k];
-      s[o * 4] = d.surface[k * 4]; s[o * 4 + 1] = d.surface[k * 4 + 1]; s[o * 4 + 2] = d.surface[k * 4 + 2]; s[o * 4 + 3] = d.surface[k * 4 + 3];
+      s.copyWithin(o * 4, k * 4, k * 4 + 4);
     }
     const B = this.batch;
     n.part = B.free(() => {
@@ -475,7 +503,6 @@ export class Terrain {
     n.map = a.tex;
     // Send the pictures now, one piece at a time, and not all at once when the piece is first drawn.
     n.gl = [n.map, ...n.maps].map((t) => (t ? B.handle(t) : null));
-    n.born = performance.now();
     this.gpu.add(n);
     n.state = S.Ready;
   }
@@ -503,14 +530,16 @@ export class Terrain {
   /** Pieces in view, nearest first: those where things stand, or those beyond. */
   private paint(b: Batch, cam: THREE.Camera, beyond: boolean) {
     const { gl } = b, c = cam.position, N = this.opt.cells, { full, half } = this.grid;
-    const rel = b.at('uRel'), uv = b.at('uUv'), skirt = b.at('uSkirt'), texel = b.at('uTexel'), wrap = b.at('uWrap'), depth = b.at('uDepthOfMap');
+    const rel = b.at('uRel'), like = b.at('uLike'), uv = b.at('uUv'), skirt = b.at('uSkirt'), texel = b.at('uTexel'), wrap = b.at('uWrap'), depth = b.at('uDepthOfMap');
     const units = [b.unit('uMap'), b.unit('uGeo'), b.unit('uMask'), b.unit('uGround')], mod = (v: number) => ((v % 4096) + 4096) % 4096;
     if (!beyond) this.tris = 0;
     for (const n of this.show) {
       if (n.d > this.farFrom !== beyond) continue;
       // Where a cell would only be a few pixels wide, every other point of the grid is enough.
-      const coarse = (n.px * 512) / N < 9.5;
+      const cell = (n.px * 512) / N, coarse = cell < 9.5;
       gl.uniform4f(rel, n.ox - c.x, n.oz - c.z, n.size, -c.y);
+      // the other points of the grid come and go on the lines between their neighbours
+      gl.uniform4f(like, n.like, coarse ? 0 : Math.max(0, 1 - (cell - 9.5) / 3), n.span, n.uv[2] === 1 ? n.like : 0);
       gl.uniform3f(uv, n.uv[0], n.uv[1], n.uv[2]);
       gl.uniform1f(skirt, (n.size / N) * (coarse ? 4 : 2) + (n.max - n.min) * 0.06);
       gl.uniform1f(texel, n.size / 512 / n.uv[2]);
@@ -538,7 +567,7 @@ export class Terrain {
     n.tex?.dispose();
     for (const t of n.maps) t.dispose();
     n.part = null; n.map = null; n.gl = []; n.tex = null; n.maps = []; n.heights = null; n.surface = null; n.colors = null; n.bare = null; n.kids = null;
-    n.state = S.New;
+    n.state = S.New; n.open = 0;
     this.last = null;
     this.gpu.delete(n);
   }
@@ -670,35 +699,4 @@ function picture(d: Uint8Array, n: number, srgb = false) {
   t.anisotropy = 2;
   t.needsUpdate = true;
   return t;
-}
-
-/** Unit grid with a skirt, position = (u, skirt, v), and its triangles twice: all of them, then those of every other point. */
-function makeGrid(N: number) {
-  const V = N + 1;
-  const pos = new Float32Array((V * V + 4 * V) * 3);
-  let o = 0;
-  for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) { pos[o++] = i / N; pos[o++] = 0; pos[o++] = j / N; }
-  for (let e = 0; e < 4; e++) for (let i = 0; i < V; i++) {
-    pos[o++] = e < 2 ? i / N : e === 2 ? 0 : 1;
-    pos[o++] = 1;
-    pos[o++] = e < 2 ? (e === 0 ? 0 : 1) : i / N;
-  }
-  const idx: number[] = [], base = V * V;
-  const mesh = (q: number) => {
-    for (let j = 0; j < N; j += q) for (let i = 0; i < N; i += q) {
-      const a = j * V + i, b = a + q, c = a + V * q, d = c + q;
-      idx.push(a, c, b, b, c, d);
-    }
-    for (let e = 0; e < 4; e++) for (let i = 0; i < N; i += q) {
-      const s0 = base + e * V + i, s1 = s0 + q;
-      const t0 = e === 0 ? i : e === 1 ? N * V + i : e === 2 ? i * V : i * V + N;
-      const t1 = e < 2 ? t0 + q : t0 + V * q;
-      if (e === 0 || e === 3) idx.push(t0, t1, s0, t1, s1, s0);
-      else idx.push(t0, s0, t1, t1, s0, s1);
-    }
-  };
-  mesh(1);
-  const full = idx.length;
-  mesh(2);
-  return { position: pos, index: new Uint16Array(idx), full, half: idx.length - full };
 }
