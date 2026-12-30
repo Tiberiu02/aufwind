@@ -874,9 +874,9 @@ export class App {
       s.settle();
       this.view?.pilot.refine(); // while nobody waits for a picture
       if (world.ready) { this.ready(); s.update(dt, this.idle); this.hud.update(dt, s, world); }
-      const res = world.terrain.resolutionAt(world.launch.x, world.launch.z), wait = performance.now() - this.loadingSince, done = this.look();
+      const res = world.terrain.resolutionAt(world.launch.x, world.launch.z), wait = performance.now() - this.loadingSince, done = this.look(), late = (performance.now() - this.curtain.since) / 1000 - this.readyAt; // seconds since the base has been there
       this.curtain.announce(world.site.name, world.ready ? 'Laying out the wing' : this.trouble ?? 'Loading the terrain', world.ready ? 0.25 + 0.75 * (1 - world.missing / this.most) : 0.2 * (1 - Math.exp(-wait / 4000)));
-      if (world.ready && (!this.rings || this.rings.ready || this.rings.failed) && ((done && res < 0.9 && this.laid > 40) || (wait > 7000 && res < 1.5) || (wait > 10000 && res < 4) || wait > 15000)) { this.begin(); }
+      if (world.ready && (!this.rings || this.rings.ready || this.rings.failed) && ((done && res < 0.9 && this.laid > 40) || (late > 10 && res < 1.5) || (late > 14 && res < 4) || late > 20)) this.begin();
     } else if (mode === 'flying' && s) {
       s.settle();
       steps = s.phase === 'fly' && s.agl > 60 ? this.warp : 1;
