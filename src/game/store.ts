@@ -2,6 +2,7 @@
 import type { QualityName } from '../render/stage';
 import type { CameraMode } from './camera';
 import type { ChallengeId, Medal } from './challenges';
+import { SITES, siteById, type Site } from './sites';
 
 export interface Settings {
   quality: 'auto' | QualityName;
@@ -83,7 +84,7 @@ export class Store {
   /** Number of bronze, silver and gold medals, each challenge counted with its best. */
   get medalCount(): [number, number, number] {
     const n: [number, number, number] = [0, 0, 0];
-    for (const s of Object.values(this.won)) for (const w of Object.values(s)) if (w.medal) n[w.medal - 1]++;
+    for (const [id, s] of Object.entries(this.won)) if (!id.startsWith('at:')) for (const w of Object.values(s)) if (w.medal) n[w.medal - 1]++;
     return n;
   }
 
@@ -91,6 +92,24 @@ export class Store {
   get points(): number {
     const n = this.medalCount;
     return n[0] + 2 * n[1] + 3 * n[2];
+  }
+
+  /** Launches the player has found. */
+  readonly spots: Site[] = (() => { try { const a: unknown = JSON.parse(localStorage.getItem('aufwind.spots') ?? '[]'); return Array.isArray(a) ? (a as Site[]).filter((s) => s?.launch && s?.landing) : []; } catch { return []; } })();
+  addSpot(s: Site) {
+    const i = this.spots.findIndex((q) => q.id === s.id);
+    if (i >= 0) this.spots.splice(i, 1);
+    this.spots.unshift(s);
+    this.spots.length = Math.min(this.spots.length, 12);
+    write('aufwind.spots', this.spots);
+  }
+  dropSpot(id: string) {
+    const i = this.spots.findIndex((q) => q.id === id);
+    if (i >= 0) this.spots.splice(i, 1);
+    write('aufwind.spots', this.spots);
+  }
+  site(id: string): Site {
+    return SITES.find((s) => s.id === id) ?? this.spots.find((s) => s.id === id) ?? siteById(id);
   }
 
   /** Flights of the day, by date. */

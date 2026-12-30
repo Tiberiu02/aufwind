@@ -74,7 +74,7 @@ export class World implements Ground {
     stage.scene.add(this.terrain.group);
     this.mirror = q.mirror ? new Mirror(this.terrain, IMAGERY[site.imagery].grade) : null;
     this.shadows = new SunShadows(stage.renderer, q.shadows);
-    this.scenery = new Scenery(this.geo, this.terrain, q, site.swiss || site.id === 'chamonix' || site.id === 'annecy', this.shadows);
+    this.scenery = new Scenery(this.geo, this.terrain, q, site.swiss || site.id === 'chamonix' || site.id === 'annecy' || (!!site.own && site.flora === 'alpine'), this.shadows);
     stage.scene.add(this.scenery.group);
     const L = this.launch, T = this.landing, hd = site.launch.heading * DEG, a = Math.atan2(L.x - T.x, L.z - T.z);
     const clear = [

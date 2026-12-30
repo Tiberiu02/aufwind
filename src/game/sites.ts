@@ -41,6 +41,8 @@ export interface Site {
   /** Trees that grow here. */
   flora: 'alpine' | 'mixed' | 'pine' | 'tropical' | 'shrub';
   cows?: boolean;
+  /** Found by the player. */
+  own?: boolean;
   /** Height of the snow line in the middle of winter and of summer, m. */
   snow?: [number, number];
   /** Traffic keeps to the left. */

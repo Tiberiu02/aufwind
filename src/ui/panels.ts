@@ -18,12 +18,17 @@ import { MapView, climbColor } from './map';
 
 
 
+/** Place and country, as far as they are known. */
+const where = (s: Site) => [s.place, s.country].filter(Boolean).join(', ');
+
 export const thermalWord = (t: number) => (t < 0.05 ? 'no thermals' : t < 0.45 ? 'weak thermals' : t < 0.85 ? 'good thermals' : t < 1.2 ? 'strong thermals' : 'rough thermals');
 
 export interface MenuHooks {
   select(site: Site): void;
   weather(c: Conditions): void;
   fly(mode: 'free' | 'lesson' | 'race' | 'rings'): void;
+  /** Choose a launch on the map of the world. */
+  own(): void;
   /** Another wing or other colours were chosen. */
   glider(): void;
   settings(): void;
@@ -39,6 +44,7 @@ export class Menu {
   private readonly post: HTMLElement;
   private readonly count: HTMLElement;
   private readonly today: HTMLElement;
+  private readonly mine: HTMLElement;
   /** The flight of the day, while it is chosen. */
   day: Daily | null = null;
   private site: Site = SITES[0];
@@ -47,18 +53,20 @@ export class Menu {
   private status: HTMLElement | null = null;
 
   constructor(parent: HTMLElement, private readonly store: Store, private readonly units: Units, private readonly hooks: MenuHooks) {
-    const board = (s: Site) => {
-      const b = h('button', { class: `board l${s.level}`, 'data-id': s.id, onclick: () => { this.pick(s); this.root.classList.add('open'); } },
-        h('span', { class: 'face' }, h('span', { class: 'nm' }, s.name), h('span', { class: 'pl' }, s.swiss ? s.place : `${s.place}, ${s.country}`), h('span', { class: 'al' }, units.altText(s.launch.altitude)), h('span', { class: 'dots' })));
+    const board = (this.board = (s: Site) => {
+      const b = h('button', { class: `board ${s.own ? 'own' : `l${s.level}`}`, 'data-id': s.id, onclick: () => { this.pick(s); this.root.classList.add('open'); } },
+        h('span', { class: 'face' }, h('span', { class: 'nm' }, s.name), h('span', { class: 'pl' }, s.swiss ? s.place || 'Switzerland' : where(s)), h('span', { class: 'al' }, units.altText(s.launch.altitude)), h('span', { class: 'dots' })));
       this.boards.set(s.id, b);
       return b;
-    };
+    });
+    this.mine = h('div', { class: 'mine' }, ...store.spots.map(board));
     this.today = h('button', { class: 'board today', onclick: () => { this.pickDay(); this.root.classList.add('open'); } });
     this.post = h('nav', { class: 'post', 'aria-label': 'Flying sites' },
       h('div', { class: 'plate title' }, h('h1', {}, 'Aufwind'), h('p', {}, 'Paragliding over the real Alps, and beyond'), this.count = h('p', { class: 'count', hidden: true })),
       this.today,
       h('h2', { class: 'plate' }, 'Switzerland'), ...SITES.filter((s) => s.swiss).map(board),
       h('h2', { class: 'plate' }, 'Further afield'), ...SITES.filter((s) => !s.swiss).map(board),
+      h('h2', { class: 'plate' }, 'Anywhere'), h('button', { class: 'board own pick', onclick: () => hooks.own() }, h('span', { class: 'face' }, h('span', { class: 'nm' }, 'Your own launch'), h('span', { class: 'pl' }, 'Pick any mountain on the map'), h('span', { class: 'al' }, ''), h('span', { class: 'dots' }))), this.mine,
       h('div', { class: 'plate legend' }, h('p', {}, h('i', { class: 'k l1' }), 'relaxed'), h('p', {}, h('i', { class: 'k l2' }), 'some experience'), h('p', {}, h('i', { class: 'k l3' }), 'demanding')));
     this.sheet = h('section', { class: 'sheet', 'aria-live': 'polite' });
     this.root = h('main', { class: 'menu' },
@@ -67,6 +75,25 @@ export class Menu {
         h('button', { class: 'tool', 'aria-label': 'Settings', title: 'Settings', onclick: () => hooks.settings() }, svg(ICON.gear)),
         h('button', { class: 'text', onclick: () => hooks.credits() }, 'About and credits')));
     parent.append(this.root);
+  }
+
+  private readonly board: (s: Site) => HTMLElement;
+  /** A launch found on the map gets its own sign. */
+  addOwn(s: Site) {
+    this.store.addSpot(s);
+    this.boards.get(s.id)?.remove();
+    this.mine.prepend(this.board(s));
+    for (const [id, b] of this.boards) if (id.startsWith('at:') && !this.store.spots.some((q) => q.id === id)) { b.remove(); this.boards.delete(id); }
+    this.pick(s);
+    this.root.classList.add('open');
+  }
+
+  private removeOwn(s: Site) {
+    this.store.dropSpot(s.id);
+    this.boards.get(s.id)?.remove();
+    this.boards.delete(s.id);
+    this.pick(SITES[0]);
+    this.root.classList.remove('open');
   }
 
   get conditions() {
@@ -238,7 +265,7 @@ export class Menu {
     this.sheet.replaceChildren(
       h('button', { class: 'tool back', 'aria-label': 'Back to the list', onclick: () => this.root.classList.remove('open') }, svg(ICON.back)),
       h('div', { class: 'body' },
-        h('header', {}, h('h2', {}, s.name), h('p', {}, `${s.place}, ${s.country}`)),
+        h('header', {}, h('h2', {}, s.name), h('p', {}, where(s) || 'Your own launch')),
         h('p', { class: 'blurb' }, s.blurb),
         h('figure', {}, this.profile, h('figcaption', {}, `Launch ${u.altText(s.launch.altitude)}, landing ${s.landing.name} ${u.altText(s.landing.altitude)}, ${u.altText(drop)} of height to fly down`)),
         h('p', { class: 'tip' }, h('b', {}, 'Local knowledge '), s.tip),
@@ -252,6 +279,7 @@ export class Menu {
         h('button', { class: `plain ${set.taught ? '' : 'first'}`, onclick: () => this.hooks.fly('lesson') }, 'First flight lesson'),
         h('button', { class: 'plain', onclick: () => this.hooks.fly('rings') }, 'Rings'),
         h('button', { class: 'plain', onclick: () => this.hooks.fly('race') }, 'Race'),
+        s.own ? h('button', { class: 'plain', onclick: () => this.removeOwn(s) }, 'Remove') : null,
         this.status));
   }
 
@@ -392,7 +420,7 @@ export function creditsPanel(parent: HTMLElement) {
     h('p', {}, 'Aufwind is German for rising air. Terrain, photos, houses, forests and cableways are real and load while you fly. Wind is computed over the actual terrain, and every glider flies by its own aerodynamics.'),
     h('p', {}, 'It is a game. It cannot teach you to fly: for that, find a certified school.'),
     h('h3', {}, 'Data'),
-    h('ul', {}, ...Object.values(IMAGERY).map((i) => h('li', {}, a(i.credit, i.link))), h('li', {}, a(ELEVATION.credit, ELEVATION.link)), h('li', {}, a(VECTOR.credit, VECTOR.link)), h('li', {}, a(FOREST.credit, FOREST.link)), h('li', {}, a('Swiss National Map © swisstopo', 'https://www.swisstopo.admin.ch')), h('li', {}, a('Weather right now: Open-Meteo.com', 'https://open-meteo.com'))),
+    h('ul', {}, ...Object.values(IMAGERY).map((i) => h('li', {}, a(i.credit, i.link))), h('li', {}, a(ELEVATION.credit, ELEVATION.link)), h('li', {}, a(VECTOR.credit, VECTOR.link)), h('li', {}, a(FOREST.credit, FOREST.link)), h('li', {}, a('Swiss National Map © swisstopo', 'https://www.swisstopo.admin.ch')), h('li', {}, a('Weather right now and place search: Open-Meteo.com', 'https://open-meteo.com'))),
     h('h3', {}, 'Code'),
     h('p', {}, 'Open source under the MIT licence: ', a('github.com/Tiberiu02/aufwind', 'https://github.com/Tiberiu02/aufwind'), '. Built with three.js. Typefaces: Istok Web and B612.'),
     h('button', { class: 'go', onclick: () => d.close() }, 'Close'));

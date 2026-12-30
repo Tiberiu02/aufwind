@@ -10,10 +10,12 @@ import { wingById } from '../sim/wings';
 import { duration, h } from '../ui/dom';
 import { Hud } from '../ui/hud';
 import { Labels } from '../ui/labels';
+import { Picker } from '../ui/picker';
 import { Menu, creditsPanel, pausePanel, reportPanel, resultText, settingsPanel } from '../ui/panels';
 import { Autopilot } from './autopilot';
 import { dailyFor, streak } from './daily';
 import { painted, liveryById } from './liveries';
+import { scout, siteKey } from './anywhere';
 import { Judge, MEDALS, challengesFor, medalFor, raceLevels, type Challenge, type ChallengeId, type Medal } from './challenges';
 import { Ghost, GhostWriter } from './ghost';
 import { PhotoMode } from './photo';
@@ -24,7 +26,7 @@ import { toIgc } from './igc';
 import { Input, type Action } from './input';
 import { Lesson } from './lesson';
 import { Session, type PilotInput } from './session';
-import { siteById, type Site } from './sites';
+import type { Site } from './sites';
 import { Store, Units, type Settings } from './store';
 import { Task } from './task';
 import { World } from './world';
@@ -99,6 +101,7 @@ export class App {
     this.menu = new Menu(ui, this.store, this.units, {
       select: (site) => this.open(site),
       weather: (c) => void this.world.setConditions(c).then(() => this.demo()),
+      own: () => { const L = this.world.site.launch; new Picker(ui, this.units, L, (s) => this.menu.addOwn(s)); },
       glider: () => this.demo(),
       fly: (mode) => this.fly(mode === 'lesson', mode === 'race', mode === 'rings'),
       settings: () => this.settings(),
@@ -115,10 +118,22 @@ export class App {
     for (const e of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(e, () => { if (this.mode !== 'paused') this.sound.start(); }, { passive: true });
     document.addEventListener('visibilitychange', () => { if (document.hidden) { this.sound.suspend(); if (this.mode === 'flying' && this.session?.phase === 'fly') this.pause(); } });
 
-    const q = new URLSearchParams(location.search), today = q.has('day') ? dailyFor(new Date()) : null, site = today?.site ?? siteById(q.get('site') ?? s.site);
+    const q = new URLSearchParams(location.search), today = q.has('day') ? dailyFor(new Date()) : null, site = today?.site ?? this.store.site(q.get('site') ?? s.site);
     if (today) this.menu.pickDay(false); else this.menu.pick(site, false);
     this.open(site);
+    // a launch somebody has shared
+    const at = /^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(q.get('at') ?? '');
+    if (at) void this.find({ lat: clamp(Number(at[1]), -84, 84), lon: clamp(Number(at[2]), -180, 180) });
     requestAnimationFrame(this.frame);
+  }
+
+  private async find(p: { lat: number; lon: number }) {
+    const known = this.store.spots.find((s) => s.id === siteKey(p));
+    if (known) { this.menu.addOwn(known); return; }
+    this.menu.setStatus('Looking for the launch in the link');
+    const r = await scout(p, true).catch(() => null);
+    if (r?.ok) this.menu.addOwn(r.site);
+    else this.menu.setStatus(r ? r.why : 'The launch in the link could not be loaded.');
   }
 
   /** What the map shows besides the track: other pilots, race course, lift, and official landing fields nearby. */
@@ -139,7 +154,7 @@ export class App {
     if (this.world) this.world.dispose();
     this.store.settings.site = site.id;
     this.store.save();
-    history.replaceState(null, '', this.menu.day ? '?day' : `?site=${site.id}`); // so that the address can be shared
+    history.replaceState(null, '', this.menu.day ? '?day' : site.own ? `?at=${site.launch.lat.toFixed(5)},${site.launch.lon.toFixed(5)}` : `?site=${site.id}`); // so that the address can be shared
     this.world = new World(this.stage, site, cond);
     this.world.showLift = false;
     this.world.showTraffic = this.store.settings.traffic;

@@ -125,7 +125,8 @@ export class Stage {
 
   /** Builds the shaders of everything in the scene, hidden things too, so that none has to be built in mid-flight. */
   warmUp() {
-    void this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
+    if (this.renderer.extensions.has('KHR_parallel_shader_compile')) void this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
+    else this.renderer.compile(this.scene, this.camera);
   }
 
   /** Vertical resolution actually rendered. */
