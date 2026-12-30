@@ -117,7 +117,11 @@ void main() {
   float grain = vSnow > 0.0 ? texture(uDetail, vec2(world.x + world.z, world.y) * 0.37).g : 0.5;
   if (vLook.y > 1.5) {
     if (uFall.y * vChange.a > 0.5) discard; // no leaves, no shade inside the crown
-    c = foliage(laden(leafTone(t.rgb * 0.55 * vTint, vChange), n, vLook.x, vSnow * 0.6, grain), n, v, vLook.x * 0.7, sun * 0.7);
+    // deeper leaves in the shade of the outer ones, ragged where the shape turns away
+    t = textureGrad(uLeaf, fract(vUv), dFdx(vUv), dFdy(vUv));
+    float leaf = smoothstep(0.3, 0.6, t.a);
+    if (leaf < 0.5 && abs(dot(normalize(cross(dFdx(vRel), dFdy(vRel))), v)) < 0.5) discard;
+    c = foliage(laden(leafTone(t.rgb * mix(0.30, 0.68, leaf) * vTint, vChange), n, vLook.x, vSnow * 0.6 * leaf, grain), n, v, vLook.x * mix(0.45, 0.8, leaf), sun * mix(0.35, 0.8, leaf));
   }
   else if (vLook.y > 0.5) {
     vec4 d = texture(uDetail, vec2(vUv.x * 0.6, vUv.y * 0.35));
@@ -158,7 +162,7 @@ void main() {
   vec4 t = texture(uLeaf, vUv);
   vec3 c = t.rgb;
   if (uBare > 0.5 && vLook.y > 1.5) discard; // the dark inside of a leafy crown
-  if (vLook.y > 1.5) c = t.rgb * 0.55;
+  if (vLook.y > 1.5) c = t.rgb * mix(0.36, 0.62, smoothstep(0.3, 0.6, t.a));
   else if (vLook.y > 0.5) c = uBark;
   else if (t.a < 0.5) discard;
   fragColor = uPass < 0.5 ? vec4(sqrt(c), 1.0) : vec4(normalize(vN) * 0.5 + 0.5, vLook.y > 1.5 ? vLook.x * 0.7 : vLook.x);

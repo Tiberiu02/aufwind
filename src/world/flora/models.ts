@@ -46,11 +46,17 @@ class Builder {
       this.i.push(a, a + sides, b, b, a + sides, b + sides);
     }
   }
-  /** Dark, closed shape inside the foliage so that no light falls through the crown. */
-  core(cx: number, cy: number, cz: number, rx: number, ry: number, shade: number) {
-    const o = this.p.length / 3;
-    for (const [x, y, z] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) this.v(cx + x * rx, cy + y * ry, cz + z * rx, x + cx * 2, y + 0.3, z + cz * 2, 0.5, 0.5, shade, 2, 0);
-    for (const [a, b, c] of [[0, 2, 4], [4, 2, 1], [1, 2, 5], [5, 2, 0], [4, 3, 0], [1, 3, 4], [5, 3, 1], [0, 3, 5]]) this.i.push(o + a, o + b, o + c);
+  /** Closed, uneven shape of deeper leaves inside the foliage, so that no light falls through the crown. */
+  core(cx: number, cy: number, cz: number, rx: number, ry: number, shade: number, R: () => number) {
+    const o = this.p.length / 3, S = 6, put = (x: number, y: number, z: number, k: number) => this.v(cx + x * rx * k, cy + y * ry * k, cz + z * rx * k, x + cx * 2, y + 0.3, z + cz * 2, 0.5 + cx + 0.42 * x + 0.23 * z, 0.5 + cy + 0.42 * y + 0.21 * z - 0.15 * x, shade * (0.75 + 0.25 * y), 2, 0);
+    put(0, 1, 0, 0.9 + 0.25 * R());
+    for (const e of [0.72, -0.05, -0.75]) for (let i = 0; i < S; i++) { const a = ((i + (e < 0 && e > -0.5 ? 0.5 : 0)) / S) * 6.283, h = Math.sqrt(1 - e * e); put(Math.cos(a) * h, e, Math.sin(a) * h, 0.82 + 0.4 * R()); }
+    put(0, -1, 0, 0.8 + 0.2 * R());
+    for (let i = 0; i < S; i++) {
+      const n = (i + 1) % S;
+      this.i.push(o, o + 1 + n, o + 1 + i, o + 1 + S * 3, o + 1 + S * 2 + i, o + 1 + S * 2 + n);
+      for (let k = 0; k < 2; k++) { const u = o + 1 + k * S, d = u + S; this.i.push(u + i, u + n, d + i, d + i, u + n, d + n); }
+    }
   }
   done(): TreeModel {
     const g = new THREE.BufferGeometry();
@@ -123,7 +129,7 @@ function crown(o: CrownSpec): TreeModel {
   }
   const yr = Math.min(1, ry / (o.width * 0.9));
   for (const l of lumps) {
-    if (o.core > 0) b.core(l.x, l.y, l.z, l.r * o.core, l.r * o.core * yr, 0.4 + 0.4 * clamp((l.y - o.base) / (1 - o.base), 0, 1));
+    if (o.core > 0) b.core(l.x, l.y, l.z, l.r * o.core, l.r * o.core * yr, 0.45 + 0.45 * clamp((l.y - o.base) / (1 - o.base), 0, 1), R);
     const ox = l.x / o.width, oy = (l.y - cy) / ry, oz = l.z / o.width;
     for (let k = 0; k < o.cards; k++) {
       let dx = 0, dy = 0, dz = 0;
@@ -180,9 +186,9 @@ export function treeModel(sp: Species, detail = 1): TreeModel {
     case 'spruce': return conifer({ width: 0.165, base: 0.04, levels: n(27), arms: 10, droop: 0.4, lift: 0.7, card: 0.82, core: 0.3, power: 0.92, hang: 1, seed: 5 });
     case 'larch': return conifer({ width: 0.17, base: 0.1, levels: n(21), arms: 8, droop: 0.28, lift: 0.75, card: 0.78, core: 0.16, power: 0.82, hang: 0.7, seed: 8 });
     case 'pine': return crown({ width: 0.24, base: 0.42, lumps: n(13), cards: n(15), card: 0.075, trunk: 0.018, flat: 0.75, seed: 21, core: 0.5, bare: true });
-    case 'beech': return crown({ width: 0.34, base: 0.1, lumps: n(20), cards: n(19), card: 0.072, trunk: 0.022, flat: 0.95, seed: 3, core: 0.6 });
-    case 'maple': return crown({ width: 0.3, base: 0.14, lumps: n(16), cards: n(19), card: 0.075, trunk: 0.021, flat: 0.9, seed: 14, core: 0.6 });
-    case 'tropic': return crown({ width: 0.42, base: 0.26, lumps: n(17), cards: n(18), card: 0.082, trunk: 0.024, flat: 0.55, seed: 33, core: 0.58 });
+    case 'beech': return crown({ width: 0.34, base: 0.1, lumps: n(20), cards: n(23), card: 0.072, trunk: 0.022, flat: 0.95, seed: 3, core: 0.6 });
+    case 'maple': return crown({ width: 0.3, base: 0.14, lumps: n(17), cards: n(23), card: 0.075, trunk: 0.021, flat: 0.9, seed: 14, core: 0.6 });
+    case 'tropic': return crown({ width: 0.42, base: 0.26, lumps: n(17), cards: n(22), card: 0.082, trunk: 0.024, flat: 0.55, seed: 33, core: 0.58 });
     case 'shrub': return crown({ width: 0.72, base: 0, lumps: n(8), cards: n(16), card: 0.2, trunk: 0, flat: 0.5, seed: 44, core: 0.6 });
     default: return palm();
   }

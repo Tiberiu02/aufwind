@@ -35,7 +35,10 @@ interface Tile {
   houses: THREE.Mesh | null;
   caster: THREE.Mesh | null;
   raising: boolean;
-  houseRes: number;
+  /** Heights the houses were set on, when that was, and which house to look at next. */
+  ground: Float32Array | null;
+  raised: number;
+  look: number;
   used: number;
 }
 
@@ -152,7 +155,7 @@ export class Scenery {
 
   private loadTile(x: number, y: number) {
     const o = this.geo.tileOrigin(Z, x, y), key = `${x}/${y}`;
-    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size: this.geo.tileSize(Z), data: null, houses: null, caster: null, raising: false, houseRes: Infinity, used: this.frame };
+    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size: this.geo.tileSize(Z), data: null, houses: null, caster: null, raising: false, ground: null, raised: 0, look: 0, used: this.frame };
     this.tiles.set(key, t);
     void this.ask(Z, x, y, false).then((r) => {
       t.state = r.ok ? 'ready' : 'failed';
@@ -172,24 +175,43 @@ export class Scenery {
     if (t.houses) t.houses.visible = d < R;
     const o = t.data!.outline, at = t.data!.outlineAt, n = at.length - 1;
     if (d > R * 0.95 || !n || t.raising) return;
-    // Finer ground has arrived: set the houses on it again.
-    const res = this.terrain.resolutionAt(t.ox + t.size / 2, t.oz + t.size / 2);
-    if (res > 9 || t.houseRes <= res * 2.1) return;
-    t.houseRes = res;
-    t.raising = true;
-    const ground = new Float32Array(n * 2), roofs = new Uint8Array(n * 3), rgb = this.rgb;
-    for (let i = 0; i < n; i++) {
+    /** Height of the ground in the middle of a house and at its lowest corner. */
+    const under = (i: number, out: [number, number]) => {
       let x = 0, z = 0, low = Infinity;
       const m = at[i + 1] - at[i];
       for (let k = at[i]; k < at[i + 1]; k++) { const px = o[k * 2], pz = o[k * 2 + 1]; x += px / m; z += pz / m; low = Math.min(low, this.terrain.heightAt(t.ox + px, t.oz + pz)); }
-      const y = this.terrain.heightAt(t.ox + x, t.oz + z);
-      ground[i * 2] = y; ground[i * 2 + 1] = Math.min(low, y);
-      if (this.terrain.colorAt(t.ox + x, t.oz + z, rgb, true)) roofs.set(rgb, i * 3); else roofs.set([128, 92, 74], i * 3);
+      out[0] = this.terrain.heightAt(t.ox + x, t.oz + z); out[1] = Math.min(low, out[0]);
+      this.mid[0] = t.ox + x; this.mid[1] = t.oz + z;
+    };
+    const h = this.seat;
+    if (t.ground) {
+      // Finer ground has arrived somewhere: look at some houses each time, and set all on it again where one floats or sinks in.
+      if (this.time - t.raised < 2.5) return;
+      let off = false;
+      for (let c = Math.min(n, 220); c > 0 && !off; c--) {
+        const i = (t.look = (t.look + 1) % n), k = at[i];
+        const far = Math.hypot(t.ox + o[k * 2] - cam.x, t.oz + o[k * 2 + 1] - cam.z);
+        if (far > R) continue;
+        under(i, h);
+        off = Math.max(Math.abs(h[0] - t.ground[i * 2]), Math.abs(h[1] - t.ground[i * 2 + 1])) > 0.35 + far * 0.002;
+      }
+      if (!off) return;
+    } else if (this.terrain.resolutionAt(t.ox + t.size / 2, t.oz + t.size / 2) > 9) return;
+    t.raised = this.time;
+    t.raising = true;
+    const ground = new Float32Array(n * 2), roofs = new Uint8Array(n * 3), rgb = this.rgb;
+    for (let i = 0; i < n; i++) {
+      under(i, h);
+      ground[i * 2] = h[0]; ground[i * 2 + 1] = h[1];
+      if (this.terrain.colorAt(this.mid[0], this.mid[1], rgb, true)) roofs.set(rgb, i * 3); else roofs.set([128, 92, 74], i * 3);
     }
+    t.ground = ground.slice();
     const id = this.nextId++;
     this.raises.set(id, (r) => { t.raising = false; if (t.data) this.putHouses(t, r); });
     this.worker.postMessage({ raise: true, id, key: t.key, ground, roofs, alpine: this.alpineHouses } satisfies RaiseRequest, [ground.buffer, roofs.buffer]);
   }
+  private readonly seat: [number, number] = [0, 0];
+  private readonly mid: [number, number] = [0, 0];
 
   private putHouses(t: Tile, r: RaiseReply) {
     this.takeHouses(t);

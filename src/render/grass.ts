@@ -138,7 +138,7 @@ void main() {
   vec3 rel = root + p;
   float q = floor(r2 * 4.0);
   vUv = (vec2(mod(q, 2.0), floor(q * 0.5)) + vec2(uv.x, 1.0 - uv.y)) * 0.5;
-  vC = grade(pow(aT.rgb, vec3(2.2))) * (0.85 + 0.3 * fract(r1 * 91.7));
+  vC = grade(pow(aT.rgb, vec3(2.2))) * (0.90 + 0.2 * fract(r1 * 91.7));
   if (uFall.x + uFall.y > 0.0) vC = mix(vC, dot(vC, vec3(0.2126, 0.7152, 0.0722)) * vec3(1.36, 0.98, 0.50), 0.30 * uFall.x + 0.62 * uFall.y);
   vY = position.y;
   vRel = rel;
@@ -165,7 +165,7 @@ void main() {
   // the texture brings light and dark, the place brings the colour
   float l = dot(t.rgb, vec3(0.3, 0.6, 0.1)) * 9.0;
   float low = smoothstep(-0.05, 0.30, uSunDir.y);
-  vec3 c = vC * mix(0.62, 1.32, clamp(l, 0.0, 1.4) * 0.72) * (uSunLight * ((0.22 + through * vec3(0.70, 1.0, 0.35)) * low + 0.78 * max(uSunDir.y, 0.0)) * sun * mix(0.6, 1.0, vY) + uAmbient * mix(0.55, 1.0, vY));
+  vec3 c = vC * mix(0.58, 1.12, clamp(l, 0.0, 1.4) * 0.72) * (uSunLight * ((0.22 + through * vec3(0.70, 1.0, 0.35)) * low + 0.78 * max(uSunDir.y, 0.0)) * sun * mix(0.6, 1.0, vY) + uAmbient * mix(0.55, 1.0, vY));
   fragColor = vec4(finish(c * vExt + vIns), a);
 }
 `;
@@ -291,7 +291,7 @@ export class Grass {
     const uGrade = { value: new THREE.Vector3(...grade) }, reach = (n * cell) / 2;
     this.breeze.value.z = flowers;
     this.rings.push(new Ring({ n, cell, ceiling: 26, height: (h) => h, geometry: tuft(blades), material: sharedMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, uniforms: { uReach: { value: reach }, uGrade, uBreeze: this.breeze } }) }, terrain, mown, wet, lawn));
-    const outer: [number, number, number, number][] = quality === 'low' ? [] : quality === 'medium' ? [[92, 1.0, 40, 0.18]] : quality === 'high' ? [[150, 1.0, 60, 0.18], [120, 3.4, 110, 0.4]] : [[190, 1.0, 75, 0.18], [150, 3.4, 130, 0.4]];
+    const outer: [number, number, number, number][] = quality === 'low' ? [] : quality === 'medium' ? [[92, 1.0, 40, 0.18]] : quality === 'high' ? [[150, 1.0, 60, 0.18], [130, 3.0, 110, 0.3]] : [[190, 1.0, 75, 0.18], [160, 3.0, 130, 0.32]];
     if (outer.length) this.leaf = leafTexture('grass');
     let from = reach * 0.6;
     for (const [on, oc, ceiling, extra] of outer) {
