@@ -12,7 +12,7 @@ in vec4 aTint;
 #endif
 #ifdef GEAR
 in vec4 detail;
-uniform float uFold;
+uniform vec2 uFold; // how far it is done, and the angle, rad
 out vec4 vDetail;
 out vec3 vLocal;
 #endif
@@ -32,11 +32,11 @@ void main() {
   vec3 n = normal;
 #ifdef GEAR
   float ahead = 0.20 - position.z;
-  if (detail.z > 4.5 && uFold > 0.0 && ahead > 0.0) {
+  if (detail.z > 4.5 && uFold.x > 0.0 && ahead > 0.0) {
     // the pilot stands: the seat and the empty leg cover hang down behind the legs
-    float a = uFold * 1.42 * smoothstep(0.0, 0.25, ahead), ca = cos(a), sa = sin(a);
-    vec2 q = vec2((position.y + 0.47) * mix(1.0, 0.65, uFold), -ahead * mix(1.0, detail.z > 5.5 ? 0.85 : 0.46, uFold));
-    p.yz = vec2(-0.47, 0.20 + 0.05 * uFold) + vec2(q.x * ca + q.y * sa, q.y * ca - q.x * sa);
+    float a = uFold.x * uFold.y * smoothstep(0.0, 0.25, ahead), ca = cos(a), sa = sin(a);
+    vec2 q = vec2((position.y + 0.47) * mix(1.0, 0.65, uFold.x), -ahead * mix(1.0, detail.z > 5.5 ? 0.85 : 0.46, uFold.x));
+    p.yz = vec2(-0.47, 0.20 + 0.05 * uFold.x) + vec2(q.x * ca + q.y * sa, q.y * ca - q.x * sa);
     n.yz = vec2(n.y * ca + n.z * sa, n.z * ca - n.y * sa);
   }
 #endif
@@ -132,6 +132,6 @@ export function solidMaterial(opts: { instanced?: boolean; gear?: boolean; side?
     vertexShader: d + VERT,
     fragmentShader: d + FRAG,
     side: opts.side ?? THREE.FrontSide,
-    uniforms: { uClip: { value: 0 }, uLit: { value: 1 }, uGlow: { value: new THREE.Vector3() }, uTrim: { value: new THREE.Vector3() }, uFold: { value: 0 } },
+    uniforms: { uClip: { value: 0 }, uLit: { value: 1 }, uGlow: { value: new THREE.Vector3() }, uTrim: { value: new THREE.Vector3() }, uFold: { value: new THREE.Vector2() } },
   });
 }

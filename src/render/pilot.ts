@@ -204,6 +204,8 @@ export class PilotView {
   private readonly now = new V();
   private fresh = true;
   private lean = 0;
+  /** How far the empty seat swings back, rad from straight ahead. */
+  private trail = 1.42;
   /** How far the knees have to bend for both feet to reach the ground, m. */
   drop = 0;
   private headYaw = 0;
@@ -308,7 +310,10 @@ export class PilotView {
     this.body.rotation.set(lerp(0.10, -0.10 - Math.min(0.2, speed * 0.035) - 0.22 * pull, u), 0, -this.lean * 0.16);
     this.body.position.set(this.lean * 0.05, 0, 0);
     this.headGroup.rotation.set(-this.headPitch * 0.8 - this.body.rotation.x, this.headYaw * 0.8, this.lean * 0.1, 'YXZ');
-    this.mat.uniforms.uFold.value = u;
+    // straight down behind the legs, and out of their way when they run
+    const trail = 1.42 + 0.75 * smoothstep(0.5, 4, legs ? speed : 0) + 0.1 * Math.sin(4 * Math.PI * Math.max(0, this.stride));
+    this.trail = this.fresh ? trail : damp(this.trail, trail, 5, dt);
+    this.mat.uniforms.uFold.value.set(u, this.trail);
 
     // ---- arms
     // the risers stay in line with the lines while the body swings below them
