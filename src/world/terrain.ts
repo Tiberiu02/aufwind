@@ -257,9 +257,11 @@ export class Terrain {
     if (this.frame % 40 === 0) this.grow(p.x, p.z);
     // Behind the curtain the finest pieces are fetched straight away, without the coarser ones that they would cover.
     // On a slow line that does not come to an end, so after a while it goes from coarse to fine again.
-    if (!hidden) this.hiddenAt = 0; else this.hiddenAt ||= performance.now();
+    const now = performance.now();
+    this.hidden = hidden ? this.hidden + Math.min(200, now - this.before) : 0; // a page in the background does not wait for anything
+    this.before = now;
     this.joins = 0;
-    if (hidden && performance.now() - this.hiddenAt < 8000) for (const r of this.roots) this.plan(r, p, focal);
+    if (hidden && this.hidden < 8000) for (const r of this.roots) this.plan(r, p, focal);
     else for (const r of this.roots) this.visit(r, p, focal);
     this.show.sort((a, b) => a.d - b.d); // what is in front hides the rest before it costs anything
     this.want.sort((a, b) => b.priority - a.priority);
@@ -282,7 +284,9 @@ export class Terrain {
     }
   }
 
-  private hiddenAt = 0;
+  /** For how long nobody has seen the picture, ms, and when it was made last. */
+  private hidden = 0;
+  private before = 0;
   /** Coarser pieces put together from their quarters in this picture. */
   private joins = 0;
 
