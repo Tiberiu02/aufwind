@@ -18,20 +18,24 @@ The coefficients are not guessed. When a wing is created, its rigging angle and 
 | Front collapse | opens in 2.3 s, 11° dive | opens in under 3 s, dive under 30° | [2] |
 | Half the wing folded | turns 80–180°, loses 20–30 m | turns 90–180°, loses 30–40 m | [6] |
 | Big ears | 2.1 m/s, 2.9 with speed bar | no figure used | |
+| Steep turn to steep turn, 45° to 45° | 1.8–2.0 s | no figure used | |
+| One brake buried | spins on the spot, up to about 70°/s, flies on when it is let go | no figure used | |
+
+Flying into rising air the wing falls 3–5° behind the pilot, and where the lift ends it dives by 4–9° before it swings level: that is what every pilot is taught to expect and to catch with the brakes. Full brakes from trim at about a metre above the ground trade the speed for a moment of level flight; pulled higher up, the wing stalls and drops.
 
 Sink in a turn follows the load on the wing (the power 1.5 of the load) plus 5 to 30 % for the pulled brake.
 
 ## The air
 
 - **Wind over terrain:** a linear flow solution over the real elevation data, on a 100 m grid for 25 km around and a 25 m grid near the pilot. It gives ridge lift, lee sink and the speed-up over crests. Behind obstacles there is shelter and rotor. Near the ground the wind follows the logarithmic profile.
-- **Thermals** start where the sun heats the ground most: slope, aspect, ground colour and terrain shape decide. They have a life cycle, lean with the wind, are strongest in the lower middle and end at cloud base, with sinking air in between.
+- **Thermals** start where the sun heats the ground most: slope, aspect, ground colour and terrain shape decide. They have a life cycle, lean with the wind, are strongest in the lower middle and end at cloud base. They have an even core, an edge that is crossed in a few seconds and bulges in and out, a ring of sinking air around them, and weak bubbles in the sinking air in between.
 - **Valley wind and slope wind** follow the sun's daily rhythm.
 - **Air density** falls with altitude and warmth, so wings fly faster and sink faster high up on a warm day.
-- **Turbulence** has eddies of 38 and 11 m that reach the wing strip by strip, stronger near rough ground, in the lee and at the edge of thermals.
+- **Turbulence** has eddies of 38 and 11 m that drift with the wind and reach the wing strip by strip, stronger near rough ground, in the lee and at the edge of thermals.
 
 ## What is simplified
 
-The canopy is a rigid arc apart from its folding strips; lines are always tight; a pulled-in or folded part keeps a fixed share of its lift and drag. How a half-folded wing banks (the load moves to the open side) and how quickly a surging canopy is slowed are set to match certification tests, not derived. Cravats, line overs and B-stalls do not exist. Relaxed flying, the default, keeps the wing open and softens the turbulence.
+The canopy is a rigid arc apart from its folding strips; lines are always tight; a pulled-in or folded part keeps a fixed share of its lift and drag. How a half-folded wing banks (the load moves to the open side), how quickly a surging canopy is slowed and how far a fresh gust holds the wing back are set to match certification tests and what pilots report, not derived. Cravats, line overs and B-stalls do not exist. Relaxed flying, the default, keeps the wing open, softens the turbulence, pulls a little brake at the end of the take-off run where no wind helps, and feeds in the brakes for the landing when both hands go down.
 
 It is a game. It cannot teach you to fly: for that, find a certified school.
 

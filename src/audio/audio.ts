@@ -155,7 +155,7 @@ export class Sound {
     this.shots.connect(this.world);
 
     // ---- one noise for all that rushes: the same loop twice, at two speeds, so that neither side repeats what the other did
-    const both = c.createChannelMerger(2), loop = (key: string, make: () => Float32Array, at: number, rate = 1) => {
+    const both = c.createChannelMerger(2), cross = c.createChannelMerger(2), loop = (key: string, make: () => Float32Array, at: number, rate = 1) => {
       const s = c.createBufferSource();
       s.buffer = this.sound(key, make); s.loop = true; s.playbackRate.value = rate;
       s.start(0, at);
@@ -163,17 +163,18 @@ export class Sound {
     };
     const rush = () => pink(RATE, 9);
     const left = loop('noise', rush, 0), right = loop('noise', rush, 4.3, 0.93);
-    left.connect(both, 0, 0);
-    right.connect(both, 0, 1);
+    left.connect(both, 0, 0); right.connect(both, 0, 1);
+    // sides exchanged: two bands of one and the same noise would cancel each other where they meet
+    left.connect(cross, 0, 1); right.connect(cross, 0, 0);
     // the first tap should not have to wait for what is needed later
     const rub = c.createGain(), beat = c.createGain();
     setTimeout(() => { const s = loop('cloth', () => cloth(RATE), 0); s.connect(rub); this.clothRate = new Knob(s.playbackRate); }, 250);
     setTimeout(() => { const s = loop('flaps', () => flaps(RATE), 0); s.connect(beat); this.flapRate = new Knob(s.playbackRate); }, 500);
     const layer = (from: AudioNode, type: BiquadFilterType, f: number, q: number) => new Layer(c, from, this.world, type, f, q);
     this.layers = {
-      wind: layer(both, 'bandpass', 500, 0.5), hiss: layer(both, 'bandpass', 3200, 0.7), lineL: layer(left, 'bandpass', 1900, 11), lineR: layer(right, 'bandpass', 2050, 11),
+      wind: layer(both, 'bandpass', 500, 0.5), hiss: layer(cross, 'bandpass', 3200, 0.7), lineL: layer(right, 'bandpass', 1900, 11), lineR: layer(left, 'bandpass', 2050, 11),
       cloth: layer(rub, 'lowpass', 5000, 0.4), flapL: layer(beat, 'lowpass', 3000, 0.4), flapR: layer(beat, 'lowpass', 3000, 0.4),
-      leaves: layer(both, 'bandpass', 2300, 0.6), surf: layer(both, 'lowpass', 500, 0.3), wash: layer(both, 'bandpass', 2600, 0.5), falls: layer(both, 'lowpass', 1200, 0.2), road: layer(both, 'bandpass', 800, 0.8),
+      leaves: layer(cross, 'bandpass', 2300, 0.6), surf: layer(both, 'lowpass', 500, 0.3), wash: layer(cross, 'bandpass', 2600, 0.5), falls: layer(both, 'lowpass', 1200, 0.2), road: layer(both, 'bandpass', 800, 0.8),
     };
 
     // ---- the vario has one voice, as the real one has: beeps and the sink tone only open its gates
@@ -236,7 +237,7 @@ export class Sound {
     const v = Math.max(0, s.airspeed + 0.8 * clamp(s.airspeed - this.calm, -4, 5) + sway), x = v / 11;
     // twice the speed is about fifteen decibels; past trim it grows more slowly, as ears and loudspeakers do
     const law = (slow: number, fast: number) => x ** (x < 1 ? slow : fast);
-    const pan = lerp(s.at, 0.42 * s.side + 0.14 * noise3(t * 0.6, 2.5, 8.5), own);
+    const pan = lerp(s.at, 0.6 * s.side + 0.14 * noise3(t * 0.6, 2.5, 8.5), own);
     L.wind.set(dt, now, 0.2 * law(2.4, 1.65) * own, 140 + 37 * v, pan, tc);
     L.hiss.set(dt, now, 0.06 * law(3.6, 2.3) * own, 2000 + 110 * v, pan * 1.2, tc);
     // lines a millimetre thick sing at two hundred times the airspeed
@@ -281,7 +282,7 @@ export class Sound {
   /** The country around. */
   private place(dt: number, now: number, s: SoundScene) {
     const L = this.layers, t = this.t;
-    L.leaves.set(dt, now, 0.17 * s.wood.level * clamp01((s.breeze + 0.6) / 7) * (1 + 0.5 * noise3(t * 0.45, 1.5, 4.5) + 0.25 * noise3(t * 1.7, 6.5, 4.5)), 1900 + 130 * s.breeze, s.wood.pan * 0.6, 0.3);
+    L.leaves.set(dt, now, 0.15 * s.wood.level * clamp01((s.breeze + 0.6) / 7) * (1 + 0.5 * noise3(t * 0.45, 1.5, 4.5) + 0.25 * noise3(t * 1.7, 6.5, 4.5)), 1900 + 130 * s.breeze, s.wood.pan * 0.6, 0.3);
     L.falls.set(dt, now, 0.36 * s.falls.level ** 1.7, 500 + 1900 * s.falls.level, s.falls.pan * 0.8, 0.4);
     L.road.set(dt, now, 0.36 * s.road.level, 620 + 500 * s.road.level, s.road.pan, 0.25);
     // ---- surf: every wave rises, breaks and runs out, and no two are alike
@@ -300,8 +301,8 @@ export class Sound {
     for (const q of s.cows) {
       const next = this.cows.get(q.id) ?? this.t + Math.random() * 5;
       if (this.t < next) { this.cows.set(q.id, next); continue; }
-      const more = Math.random() < 0.62;
-      this.cows.set(q.id, this.t + (more ? 0.28 + 0.5 * Math.random() : 1.6 + 6 * Math.random()));
+      const more = Math.random() < 0.56;
+      this.cows.set(q.id, this.t + (more ? 0.28 + 0.5 * Math.random() : 2 + 8 * Math.random()));
       const sheet = q.id % 3 > 0, f = sheet ? 1 + ((q.id * 0.37) % 1) * 0.9 : 1 + ((q.id * 0.61) % 1) * 0.8;
       this.play(this.sound(sheet ? 'trychel' : 'cowbell', () => (sheet ? bell(RATE, 330, TRYCHEL) : bell(RATE, 560, COWBELL))), 0.3 * q.level * (0.35 + 0.65 * Math.random()), q.pan, f * (0.995 + 0.01 * Math.random()), 900 + 7000 * q.level);
     }
@@ -340,9 +341,9 @@ export class Sound {
     while (this.birds.length < 3) this.birds.push({ kind: 0, bearing: 0, far: 0, next: this.t + Math.random() * 9, left: 0 });
     for (const b of this.birds) {
       if (this.t < b.next) continue;
-      if (b.left-- <= 0) { b.kind = Math.floor(Math.random() * (s.europe ? 5 : 2)); b.bearing = Math.random() * TAU; b.far = 0.25 + 0.75 * Math.random(); b.left = 3 + Math.floor(Math.random() * 6); }
+      if (b.left-- <= 0) { const k = Math.floor(Math.random() * (s.europe ? 4 : 2)); b.kind = this.birds.some((o) => o.kind === k) ? 0 : k; b.bearing = Math.random() * TAU; b.far = 0.25 + 0.75 * Math.random(); b.left = 3 + Math.floor(Math.random() * 6); }
       b.next = this.t + 3 + Math.random() * 9 + 8 * (1 - awake);
-      this.phrase(b.kind, 0.034 * awake ** 1.3 * b.far, 0.85 * Math.sin(b.bearing - s.heading));
+      this.phrase(b.kind, 0.08 * awake ** 1.3 * b.far, 0.85 * Math.sin(b.bearing - s.heading));
     }
   }
 
@@ -352,8 +353,7 @@ export class Sound {
     if (kind === 0) for (let i = 0, f = 3000 + 1400 * R(), n = 3 + Math.floor(R() * 5); i < n; i++) { notes.push([t, 0.07, f * (1 + 0.15 * R()), f * (0.8 + 0.4 * R()), 0.6 + 0.4 * R()]); t += 0.1 + 0.03 * R(); } // twitter
     else if (kind === 1) for (let i = 0, n = 4 + Math.floor(R() * 3); i < n; i++) { const f = 1750 * 2 ** (Math.floor(R() * 7) / 9), l = 0.12 + 0.14 * R(); notes.push([t, l, f, f * (0.9 + 0.22 * R()), 1]); t += l + 0.03 + 0.1 * R(); } // blackbird
     else if (kind === 2) for (let i = 0, n = 5 + Math.floor(R() * 3); i < n; i++) { notes.push([t, 0.1, 5300, 5150, 0.55], [t + 0.14, 0.13, 3950, 3900, 0.8]); t += 0.33; } // great tit
-    else if (kind === 3) { for (let i = 0; i < 13; i++) { const f = 4600 - 150 * i; notes.push([t, 0.07, f * 1.12, f * 0.86, 0.45 + 0.04 * i]); t += 0.13 - 0.004 * i; } notes.push([t, 0.16, 2500, 3700, 0.9]); } // chaffinch
-    else for (let i = 0, n = 3 + Math.floor(R() * 4); i < n; i++) { notes.push([t, 0.17, 655, 640, 1.5], [t + 0.36, 0.24, 525, 515, 1.5]); t += 1.25; } // cuckoo
+    else { for (let i = 0; i < 13; i++) { const f = 4600 - 150 * i; notes.push([t, 0.07, f * 1.12, f * 0.86, 0.45 + 0.04 * i]); t += 0.13 - 0.004 * i; } notes.push([t, 0.16, 2500, 3700, 0.9]); } // chaffinch
     p.pan.value = pan;
     e.gain.value = 0;
     const t0 = c.currentTime + 0.03;

@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PerspectiveCamera } from 'three';
-import { Ears } from '../src/audio/ears';
+import { Sound } from '../src/audio/audio';
+import { Ears, silence } from '../src/audio/ears';
 import { CHURCH, COWBELL, TRYCHEL, applause, bell, cloth, flaps, pink, step } from '../src/audio/samples';
 import { Vario, note, pace } from '../src/audio/vario';
 import type { Session } from '../src/game/session';
@@ -86,7 +87,7 @@ describe('what is heard at a place', () => {
     season: { line: 9999, amount: 0, gold: 0, bare: 0 }, sun: [0, 1, 0], cond: { windSpeed: 5 },
   } as unknown as World;
   const session = () => { const g = new Glider(WINGS[1]); g.reset(0, 1002, -15, 0); return { g, phase: 'fly', heading: 0, runSpeed: 0, canopyPitch: 0, inflation: 1, wind: [0, 0, 0], rough: 0, vario: 1 } as unknown as Session; };
-  const hear = (heading: number, y?: number, dt = 1 / 60) => { look(heading, y); const e = new Ears(), s = session(); let o = e.hear(dt, world, s, cam, { presence: 1, vario: true, head: false, steps: 0 }); for (let i = 0; i < 60; i++) o = e.hear(dt, world, s, cam, { presence: 1, vario: true, head: false, steps: 0 }); return o; };
+  const hear = (heading: number, y?: number, dt = 1 / 60) => { look(heading, y); const e = new Ears(), s = session(); let o = e.hear(dt, world, s, cam, { presence: 1, vario: true, steps: 0 }); for (let i = 0; i < 60; i++) o = e.hear(dt, world, s, cam, { presence: 1, vario: true, steps: 0 }); return o; };
   it('comes from where it is, whichever way one looks', () => {
     const north = hear(0), south = hear(Math.PI), east = hear(Math.PI / 2);
     expect(north.wood.pan).toBeGreaterThan(0.4); expect(north.falls.pan).toBeGreaterThan(0.8); expect(Math.abs(north.cows[0].pan)).toBeLessThan(0.05);
@@ -97,5 +98,62 @@ describe('what is heard at a place', () => {
     const low = hear(0), high = hear(0, 1300);
     expect(high.wood.level).toBeLessThan(0.25 * low.wood.level);
     expect(high.cows[0].level).toBeLessThan(0.3 * low.cows[0].level);
+  });
+});
+
+describe('the audio hardware', () => {
+  /** Just enough of a browser: every node takes every call, and the clock runs when told. */
+  class Fake {
+    state = 'running'; currentTime = 0; destination = {}; made = 0; asked: string[] = []; onstatechange: (() => void) | null = null;
+    param() { return { value: 0, setTargetAtTime() {}, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }; }
+    constructor() {
+      const node = () => { this.made++; return new Proxy({ connect: (t: unknown) => t, disconnect() {}, start() {}, stop() {}, setPeriodicWave() {} } as Record<string, unknown>, { get: (o, k: string) => (o[k] ??= this.param()), has: () => true }); };
+      for (const k of ['Gain', 'BiquadFilter', 'Oscillator', 'BufferSource', 'StereoPanner', 'Delay', 'DynamicsCompressor', 'ChannelMerger']) (this as Record<string, unknown>)['create' + k] = node;
+    }
+    createPeriodicWave() { return {}; }
+    createBuffer(_n: number, l: number) { return { getChannelData: () => new Float32Array(l) }; }
+    go(s: string) { this.asked.push(s); if (this.state !== s) { this.state = s; this.onstatechange?.(); } return Promise.resolve(); }
+    suspend() { return this.go('suspended'); }
+    resume() { return this.go('running'); }
+  }
+  let c: Fake, s: Sound;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', { AudioContext: function () { return (c = new Fake()); }, setTimeout: (f: () => void, t: number) => setTimeout(f, t) });
+    vi.stubGlobal('document', { hidden: false });
+    s = new Sound(); s.start(); vi.advanceTimersByTime(1000);
+  });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it('fades before it stops, and a quick return cancels the stop', () => {
+    s.suspend();
+    vi.advanceTimersByTime(100); expect(c.state).toBe('running');
+    s.start(); vi.advanceTimersByTime(1000); expect(c.state).toBe('running');
+    s.suspend(); vi.advanceTimersByTime(400); expect(c.state).toBe('suspended');
+    s.start(); expect(c.state).toBe('running');
+  });
+  it('mute rests the hardware through taps and pauses until it is lifted', () => {
+    s.muted = true; vi.advanceTimersByTime(400); expect(c.state).toBe('suspended');
+    s.start(); expect(c.state).toBe('suspended');
+    s.suspend(); s.muted = false; expect(c.state).toBe('suspended'); // still paused
+    s.start(); expect(c.state).toBe('running');
+  });
+  it('comes back after a call and after the page was away, but not into a pause', () => {
+    c.go('interrupted'); expect(c.state).toBe('running');
+    s.suspend(); vi.advanceTimersByTime(400); c.go('interrupted'); expect(c.state).toBe('interrupted');
+    s.again(); expect(c.state).toBe('running');
+    const never = new Sound(), was = c; never.again(); expect(c).toBe(was); // no sound before the first tap
+  });
+  it('restarts a clock that stands still', () => {
+    c.asked = [];
+    for (let i = 0; i < 60; i++) { c.currentTime += 1 / 60; s.update(1 / 60, silence()); }
+    expect(c.asked).toEqual([]);
+    for (let i = 0; i < 120; i++) s.update(1 / 60, silence());
+    expect(c.asked).toContain('suspended');
+  });
+  it('makes no nodes while nothing happens, whatever the wind does', () => {
+    const fly = { ...silence(), flying: true, vario: 2, rough: 1 }, was = c.made;
+    for (let i = 0; i < 6000; i++) { c.currentTime += 1 / 60; fly.airspeed = 11 + 8 * Math.sin(i / 90); fly.vario = 5 * Math.sin(i / 200); s.update(1 / 60, fly); }
+    expect(c.made).toBe(was);
   });
 });

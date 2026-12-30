@@ -4,6 +4,7 @@
  * viewer has moved on or something was built, and costs almost nothing in between.
  */
 import * as THREE from 'three';
+import { smoothstep } from '../core/math';
 import { shared, sharedMaterial } from './shared';
 
 const CAST = /* glsl */ `
@@ -163,8 +164,10 @@ export class SunShadows {
       if (!turned && c.valid && !moved && !(c.stale && c.age > 0.7)) return;
       if (drawn && c.valid && !turned) return; // one map per picture
       drawn = true;
-      const step = (c.half * 2) / c.target.width * 8;
-      c.at.set(Math.round(ground.x / step) * step, ground.y, Math.round(ground.z / step) * step);
+      // Whole texels as the sun sees them, or every shadow would shift a little each time the map is drawn again.
+      const texel = (c.half * 2) / c.target.width, right = shared.uSunRight.value, up = shared.uSunUp.value;
+      const u = Math.round(ground.dot(right) / texel) * texel, v = Math.round(ground.dot(up) / texel) * texel, w = ground.dot(s);
+      c.at.set(right.x * u + up.x * v + s.x * w, right.y * u + up.y * v + s.y * w, right.z * u + up.z * v + s.z * w);
       this.uAt.value.copy(c.at);
       this.uSize.value.set(1 / c.half, 1 / c.range, this.reversed ? 1 : 0, 0);
       const old = r.getRenderTarget(), auto = r.autoClear;
@@ -181,7 +184,7 @@ export class SunShadows {
     const [a, b] = this.cascades.length > 1 ? this.cascades : [this.cascades[0], this.cascades[0]];
     shared.uShadowA.value.set(cam.x - a.at.x, cam.y - a.at.y, cam.z - a.at.z, a.valid && a !== b ? 1 / a.half : 0);
     shared.uShadowB.value.set(cam.x - b.at.x, cam.y - b.at.y, cam.z - b.at.z, b.valid ? 1 / b.half : 0);
-    shared.uShadowR.value.set(1 / a.range, 1 / b.range, 1, this.reversed ? 1 : 0);
+    shared.uShadowR.value.set(1 / a.range, 1 / b.range, 2 - smoothstep(1.2, 1.55, above / a.half), this.reversed ? 1 : 0);
     shared.uShadowT.value.set((2 * a.half) / a.target.width, (2 * b.half) / b.target.width, 1 / a.target.width, 1 / b.target.width);
     shared.uShadow0.value = a.made ? a.target.depthTexture! : noShadow;
     shared.uShadow1.value = b.made ? b.target.depthTexture! : noShadow;

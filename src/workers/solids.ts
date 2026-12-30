@@ -276,10 +276,9 @@ export function rebuild(parts: Part[], ground: number[], under: (x: number, z: n
         if (cover < A * 0.6) { let s = 0; for (let i = 0; i < t.length; i += 3) s += tri3(t, i) * f.n[1]; for (const p of t) put(p, f.n, p[0], p[2], 10, 10, KIND.flat); spots.push({ a: s, x: t[0][0], z: t[0][2] }); }
         continue;
       }
-      const { e, u0, u1, y1, left, right } = fronts.get(f)!, L = u1 - u0;
+      const { e, u0, u1, y1, cut } = fronts.get(f)!, L = u1 - u0;
       if (y1 < g - 0.3 || L < 0.05) continue; // in the ground
-      // windows go up to the eaves; above them is the gable
-      const cut = Math.min(left, right), whole = cut > y1 - 0.2;
+      const whole = cut > y1 - 0.2; // windows go up to the eaves; above them is the gable
       if (L > 4) eave = Math.min(eave, cut);
       for (let i = 0; i < t.length; i += 3) {
         const one = [t[i], t[i + 1], t[i + 2]];
@@ -330,8 +329,8 @@ function tri3(t: V3[], i: number) {
   return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
 }
 
-interface Front { e: V3; u0: number; u1: number; y1: number; left: number; right: number }
-/** Pieces of wall that make one front share its windows: how far it reaches, how high, and how high at both ends. */
+interface Front { e: V3; /** The part that carries the windows, from where to where. */ u0: number; u1: number; y1: number; /** Up to here the wall keeps its width; above is a gable. */ cut: number }
+/** Pieces of wall that make one front share its windows. */
 function facades(walls: Face[], o: V3): Map<Face, Front> {
   const out = new Map<Face, Front>(), all: { f: Face[]; n: V3; d: number; e: V3; u0: number; u1: number }[] = [];
   for (const f of walls) {
@@ -349,11 +348,31 @@ function facades(walls: Face[], o: V3): Map<Face, Front> {
     all.push(one);
   }
   for (const q of all) {
-    const from = dot(o, q.e), r: Front = { e: q.e, u0: q.u0 + from, u1: q.u1 + from, y1: -Infinity, left: -Infinity, right: -Infinity };
-    for (const f of q.f) for (const p of f.tris!) { const u = dot(p, q.e); r.y1 = Math.max(r.y1, p[1]); if (u < r.u0 + 0.25) r.left = Math.max(r.left, p[1]); if (u > r.u1 - 0.25) r.right = Math.max(r.right, p[1]); }
+    const t = q.f.flatMap((f) => f.tris!);
+    let y0 = Infinity, y1 = -Infinity;
+    for (const p of t) { y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
+    // from the top down until the wall no longer gets wider: there the gable ends
+    let cut = y1, was = across(t, q.e, y1 - 0.12), even = 0;
+    for (let y = y1 - 0.37; y > y0 && even < 3; y -= 0.25) {
+      const now = across(t, q.e, y);
+      if (now[1] - now[0] > was[1] - was[0] + 0.08) { cut = y; even = 0; was = now; } else even++;
+    }
+    const r: Front = { e: q.e, u0: was[0], u1: was[1], y1, cut };
     for (const f of q.f) out.set(f, r);
   }
   return out;
+}
+
+/** From where to where triangles reach at a height. */
+function across(t: V3[], e: V3, y: number): [number, number] {
+  let a = Infinity, b = -Infinity;
+  for (let i = 0; i < t.length; i += 3) for (let k = 0; k < 3; k++) {
+    const p = t[i + k], q = t[i + ((k + 1) % 3)];
+    if (p[1] > y === q[1] > y) continue;
+    const s = (y - p[1]) / (q[1] - p[1]), u = dot(p, e) * (1 - s) + dot(q, e) * s;
+    a = Math.min(a, u); b = Math.max(b, u);
+  }
+  return a < b ? [a, b] : [0, 0];
 }
 
 /** The part of a polygon above or below a height. */
