@@ -11,6 +11,7 @@ import { Curtain } from '../ui/curtain';
 import { duration, h } from '../ui/dom';
 import { Hud } from '../ui/hud';
 import { Labels } from '../ui/labels';
+import { Phone } from '../ui/phone';
 import { Picker } from '../ui/picker';
 import { Menu, creditsPanel, pausePanel, reportPanel, resultText, settingsPanel } from '../ui/panels';
 import { logbook } from '../ui/logbook';
@@ -52,6 +53,8 @@ export class App {
   readonly menu: Menu;
   readonly labels: Labels;
   readonly curtain: Curtain;
+  private readonly phone: Phone;
+  private picker: Picker | null = null;
   private readonly white: HTMLElement;
   private readonly counter = h('p', { class: 'counter' });
   private counterTimer = 0;
@@ -119,14 +122,15 @@ export class App {
     this.menu = new Menu(ui, this.store, this.units, {
       select: (site) => { this.recall(); this.seeking = this.eager = null; this.failure = false; this.open(site); },
       weather: (c) => { this.recall(); void this.world.setConditions(c).then(() => this.demo()); },
-      own: () => { const L = this.world.site.launch; new Picker(ui, this.units, L, (s) => this.menu.addOwn(s)); },
+      own: () => { this.picker = new Picker(ui, this.units, this.world.site.launch, (s) => this.menu.addOwn(s)); },
       glider: () => { this.recall(); this.demo(); },
       fly: (mode) => this.fly(mode === 'lesson', mode === 'race', mode === 'rings', mode === 'climb'),
       settings: () => this.settings(),
       credits: () => creditsPanel(ui),
       book: () => logbook(ui, this.store, this.units),
     });
-    addEventListener('pointermove', () => this.replay?.stir(), { passive: true });
+    this.phone = new Phone(() => this.back(), () => this.mode !== 'menu' || this.menu.over || !!this.picker?.root.isConnected || !!ui.querySelector('.veil'), () => this.pause());
+    for (const e of ['pointermove', 'pointerdown']) addEventListener(e, () => this.replay?.stir(), { passive: true });
     addEventListener('hashchange', () => location.reload()); // another friend's link in the same tab
     this.input.onLook = (x, y) => this.rig.look(x, y);
     this.input.onZoom = (d) => this.rig.scroll(d);
@@ -140,7 +144,7 @@ export class App {
     this.input.assist = s.relaxed;
     this.labels.enabled = s.labels;
     for (const e of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(e, () => { if (this.mode !== 'paused') this.sound.start(); }, { passive: true });
-    document.addEventListener('visibilitychange', () => { if (document.hidden) { this.sound.suspend(); if (this.mode === 'flying' && this.session?.phase === 'fly') this.pause(); } });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) return; this.sound.suspend(); if (this.mode === 'flying' && this.session?.phase === 'fly') this.pause(); else this.input.release(); });
 
     const q = new URLSearchParams(location.search), today = q.has('day') ? dailyFor(new Date()) : null, site = today?.site ?? this.store.site(q.get('site') ?? s.site);
     if (today) this.menu.pickDay(false); else this.menu.pick(site, false);
@@ -277,12 +281,13 @@ export class App {
     s.onEvent = (e) => {
       if (this.mode === 'menu') return;
       if (e === 'inflate') this.sound.event('inflate');
+      else if (e === 'takeoff') navigator.vibrate?.(12);
       else if (e === 'touchdown') { this.sound.event('touchdown'); navigator.vibrate?.(35); }
       else if (e === 'landed') { const w = this.world, n = w.crowd.near(s.g.pos[0], s.g.pos[2], 120); if (n && s.stats.toTarget < 15) { w.crowd.cheer(); this.sound.applause(n); } }
       else if (e === 'crash') { this.sound.event(s.phase === 'water' ? 'water' : 'crash'); navigator.vibrate?.([90, 40, 140]); }
       else if (e === 'collapse') { this.sound.event('collapse'); navigator.vibrate?.([40, 30, 40]); this.hud.say('Collapse! Hands up, keep your course, let it reopen', 3.5); }
       else if (e === 'reopen') this.sound.event('reopen');
-      else if (e === 'stall') this.hud.say('Stalled. Raise both hands and wait for the wing to surge', 3.5);
+      else if (e === 'stall') { navigator.vibrate?.([60, 30, 60]); this.hud.say('Stalled. Raise both hands and wait for the wing to surge', 3.5); }
     };
     return s;
   }
@@ -353,7 +358,8 @@ export class App {
     this.stage.warmUp();
     this.rig.zoom = 1;
     this.input.release();
-    if (this.input.touchMode) void document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
+    if (this.input.touchMode) this.phone.fill();
+    if (this.store.settings.tilt && !this.input.tiltOn) void this.applySetting('tilt'); // iPhones want to be asked after a tap, every time
   }
 
   private laid = 0;
@@ -455,6 +461,7 @@ export class App {
   }
 
   private resume() {
+    if (this.input.touchMode) this.phone.fill();
     this.dialog = null;
     this.mode = 'flying';
     this.input.enabled = true;
@@ -693,13 +700,26 @@ export class App {
     else if (k === 'tilt') { if (!(await this.input.enableTilt(s.tilt))) { s.tilt = false; this.store.save(); this.hud.say('The phone did not allow motion access', 3); } }
   }
 
+  /** Closes what lies on top of the rest. */
+  private uncovered() {
+    const top = [...this.ui.querySelectorAll<HTMLElement>('.veil')].pop();
+    if (!top?.querySelector('.settings, .credits, .logbook')) return false;
+    top.remove();
+    return true;
+  }
+
+  /** The back button of a phone. */
+  private back() {
+    if (this.uncovered()) return;
+    if (this.picker?.root.isConnected) this.picker.close();
+    else if (this.mode === 'menu') this.menu.root.classList.remove('open');
+    else if (this.mode === 'report') { this.dialog?.close(); this.dialog = null; this.leave(); }
+    else this.act('pause');
+  }
+
   private act(a: Action) {
     const s = this.store.settings;
-    if (a === 'pause') {
-      // Escape first closes what lies on top
-      const top = [...this.ui.querySelectorAll<HTMLElement>('.veil')].pop();
-      if (top?.querySelector('.settings, .credits, .logbook')) { top.remove(); return; }
-    }
+    if (a === 'pause' && this.uncovered()) return; // Escape first closes what lies on top
     if (a === 'mute') { this.sound.muted = !this.sound.muted; this.hud.setMuted(this.sound.muted); return; }
     if (a === 'labels') { s.labels = !s.labels; this.labels.enabled = s.labels && !this.curtain.up; this.store.save(); return; }
     if (this.mode === 'photo') { if (a === 'photo' || a === 'pause') this.endPhoto(); return; }
@@ -731,6 +751,7 @@ export class App {
     if (this.mode !== 'photo') this.time += dt;
     const t0 = performance.now();
     this.stage.begin();
+    this.phone.update(this.mode === 'flying' || this.mode === 'loading' || this.mode === 'replay');
     this.tick(dt);
     if (this.mode !== 'paused') { this.stage.adapt(ms, performance.now() - t0); this.mind(dt); }
     if (this.store.settings.counter && (this.counterTimer -= dt) <= 0) {
