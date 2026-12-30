@@ -408,7 +408,7 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
 .picker .info h2 { font-size: 24px; line-height: 1.1; }
 .picker .info .note { font-size: 14px; color: var(--quiet); }
 .picker .info .go { margin-top: 5px; }
-.picker .src { position: absolute; left: calc(18px + var(--safe-l)); bottom: calc(10px + var(--safe-b)); font-size: 11.5px; color: #fff; text-shadow: 0 0 3px #000; }
+.picker .src { position: absolute; left: calc(18px + var(--safe-l)); bottom: calc(10px + var(--safe-b)); font-size: 11.5px; color: #111; background: rgba(255,255,255,.82); padding: 1px 6px; margin: 0; }
 @media (max-width: 760px) { .picker .zoom { top: calc(74px + var(--safe-t)); } }
 
 /* ---------------------------------------------------------------- small screens, once more */

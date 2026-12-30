@@ -54,6 +54,16 @@ export const IMAGERY = {
 
 export type ImageryId = keyof typeof IMAGERY;
 
+/** The survey offices' own topographic maps; where there is none, the game draws one. */
+export const MAPS: Record<ImageryId, { url: string; maxZoom: number } | null> = {
+  swisstopo: { url: 'https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.pixelkarte-farbe/default/current/3857/{z}/{x}/{y}.jpeg', maxZoom: 16 },
+  ign: { url: 'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&FORMAT=image/png&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', maxZoom: 16 },
+  pnoa: { url: 'https://www.ign.es/wmts/mapa-raster?layer=MTN&style=default&tilematrixset=GoogleMapsCompatible&Service=WMTS&Request=GetTile&Version=1.0.0&Format=image/jpeg&TileMatrix={z}&TileCol={x}&TileRow={y}', maxZoom: 16 },
+  gsi: { url: 'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', maxZoom: 16 },
+  usgs: { url: 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}', maxZoom: 16 },
+  sentinel: null,
+};
+
 export const ELEVATION = {
   url: 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp',
   credit: '© Mapterhorn (swissALTI3D, IGN, Copernicus DEM and others)',

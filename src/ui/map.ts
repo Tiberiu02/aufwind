@@ -1,9 +1,11 @@
-/** Moving map. In Switzerland it is the national map; elsewhere the aerial photo. */
+/** Moving map: the national topographic map, or one drawn here where there is none. */
 import { clamp } from '../core/math';
 import type { TrackPoint } from '../game/session';
 import type { Site } from '../game/sites';
 import type { GeoFrame } from '../world/geo';
-import { IMAGERY, fill } from '../world/sources';
+import { names, type Name } from '../game/anywhere';
+import { MAPS, fill } from '../world/sources';
+import { drawn, topo } from './topo';
 
 export interface MapMarks {
   x: number;
@@ -18,25 +20,20 @@ export interface MapMarks {
   line?: { x: number; z: number }[];
 }
 
+const ORDER: Record<string, number> = { city: 0, town: 1, village: 3, suburb: 4, hamlet: 5 };
+const rank = (n: Name) => (n.kind === 'peak' ? 3.4 - n.ele / 2500 : (ORDER[n.cls] ?? 9) + n.rank / 30);
+
 export class MapView {
   private readonly cache = new Map<string, HTMLImageElement>();
-  private readonly url: string;
-  private readonly maxZ: number;
-  /** A drawn map, not a photo. */
-  private readonly drawn: boolean;
+  private readonly url: string | null;
+  private readonly labels = new Map<string, Name[] | null>();
 
   constructor(site: Site, private readonly geo: GeoFrame) {
-    this.drawn = site.swiss;
-    if (site.swiss) {
-      this.url = 'https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.pixelkarte-farbe/default/current/3857/{z}/{x}/{y}.jpeg';
-      this.maxZ = 16;
-    } else {
-      this.url = IMAGERY[site.imagery].url;
-      this.maxZ = Math.min(16, IMAGERY[site.imagery].maxZoom);
-    }
+    this.url = MAPS[site.imagery]?.url ?? null;
   }
 
-  private tile(z: number, x: number, y: number) {
+  private tile(z: number, x: number, y: number): CanvasImageSource | null {
+    if (!this.url) return topo(z, x, y);
     const k = `${z}/${x}/${y}`;
     let i = this.cache.get(k);
     if (!i) {
@@ -52,8 +49,7 @@ export class MapView {
   /** @param mpp metres per canvas pixel */
   draw(g: CanvasRenderingContext2D, w: number, hgt: number, cx: number, cz: number, mpp: number, m: MapMarks, scale = 1) {
     const { geo } = this;
-    let z = Math.round(Math.log2(geo.tileSize(0) / 256 / mpp) - 0.25);
-    z = clamp(z, 6, this.maxZ);
+    const z = clamp(Math.round(Math.log2(geo.tileSize(0) / (this.url ? 256 : 512) / mpp) - (this.url ? 0.25 : 0)), 6, 16);
     const size = geo.tileSize(z), px = size / mpp;
     g.fillStyle = '#d9ddd4';
     g.fillRect(0, 0, w, hgt);
@@ -61,11 +57,15 @@ export class MapView {
     g.imageSmoothingEnabled = true;
     for (let y = Math.floor(a.y); y <= Math.floor(b.y); y++) for (let x = Math.floor(a.x); x <= Math.floor(b.x); x++) {
       const o = geo.tileOrigin(z, x, y), i = this.tile(z, x, y);
-      if (i) g.drawImage(i, (o.x - cx) / mpp + w / 2, (o.z - cz) / mpp + hgt / 2, px + 0.6, px + 0.6);
+      if (i) { g.drawImage(i, (o.x - cx) / mpp + w / 2, (o.z - cz) / mpp + hgt / 2, px + 0.6, px + 0.6); continue; }
+      if (!this.url) for (let up = 1; up < 5; up++) {
+        const q = drawn(z - up, x >> up, y >> up), f = 512 / 2 ** up;
+        if (q) { g.drawImage(q, (x & (2 ** up - 1)) * f, (y & (2 ** up - 1)) * f, f, f, (o.x - cx) / mpp + w / 2, (o.z - cz) / mpp + hgt / 2, px + 0.6, px + 0.6); break; }
+      }
     }
-    if (!this.drawn) { g.globalCompositeOperation = 'screen'; g.fillStyle = 'rgb(58,60,50)'; g.fillRect(0, 0, w, hgt); g.globalCompositeOperation = 'source-over'; } // photos are dark next to a drawn map
     const X = (x: number) => (x - cx) / mpp + w / 2, Y = (zz: number) => (zz - cz) / mpp + hgt / 2;
     g.lineJoin = g.lineCap = 'round';
+    if (!this.url) this.write(g, w, hgt, cx, cz, mpp, X, Y, scale);
 
     for (const c of m.circles ?? []) {
       g.beginPath();
@@ -113,6 +113,27 @@ export class MapView {
     g.fillStyle = '#f5c400'; g.strokeStyle = '#000'; g.lineWidth = 1.6; g.fill(); g.stroke();
     g.beginPath(); g.moveTo(0, -6); g.lineTo(0, -15); g.stroke();
     g.restore();
+  }
+
+  /** Names of peaks and places, on maps drawn here. */
+  private write(g: CanvasRenderingContext2D, w: number, hgt: number, cx: number, cz: number, mpp: number, X: (x: number) => number, Y: (z: number) => number, s: number) {
+    const { geo } = this, z = clamp(Math.floor(Math.log2(geo.tileSize(0) / 512 / mpp)), 7, 12), a = geo.tileAt(z, cx - (w / 2) * mpp, cz - (hgt / 2) * mpp), b = geo.tileAt(z, cx + (w / 2) * mpp, cz + (hgt / 2) * mpp), all: Name[] = [];
+    for (let y = Math.floor(a.y); y <= Math.floor(b.y); y++) for (let x = Math.floor(a.x); x <= Math.floor(b.x); x++) {
+      const k = `${z}/${x}/${y}`, have = this.labels.get(k);
+      if (have) all.push(...have);
+      else if (have === undefined) { this.labels.set(k, null); names(z, x, y).then((l) => this.labels.set(k, l.sort((p, q) => rank(p) - rank(q))), () => this.labels.delete(k)); }
+    }
+    const boxes: number[][] = [];
+    for (const n of all.sort((p, q) => rank(p) - rank(q))) {
+      const p = geo.toLocal(n), x = X(p.x), y = Y(p.z), peak = n.kind === 'peak', t = peak && n.ele ? `${n.name} ${Math.round(n.ele)}` : n.name, half = t.length * 3.4 * s;
+      if (x < half || y < 12 * s || x > w - half || y > hgt - 12 * s || (!peak && !/city|town|village|hamlet|suburb/.test(n.cls))) continue;
+      const q = [x - half - 6, y - 15 * s, x + half + 6, y + 9 * s];
+      if (boxes.some((o) => q[0] < o[2] && q[2] > o[0] && q[1] < o[3] && q[3] > o[1])) continue;
+      boxes.push(q);
+      if (boxes.length > 26) break;
+      if (peak) { g.beginPath(); g.moveTo(x, y - 12 * s); g.lineTo(x + 4 * s, y - 5.5 * s); g.lineTo(x - 4 * s, y - 5.5 * s); g.closePath(); g.fillStyle = '#5b3a1c'; g.fill(); }
+      this.text(g, t, x, y + (peak ? 2 * s : 0), s * (peak || n.cls === 'hamlet' ? 0.85 : 1), 'center');
+    }
   }
 
   private dot(g: CanvasRenderingContext2D, x: number, y: number, r: number, f: string, s: string) {

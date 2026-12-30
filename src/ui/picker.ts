@@ -4,12 +4,15 @@ import { metres, names, scout, type Name, type Scout } from '../game/anywhere';
 import { SITES, type Site } from '../game/sites';
 import type { Units } from '../game/store';
 import { EARTH, mercX, mercY, type LatLon } from '../world/geo';
-import { IMAGERY, fill } from '../world/sources';
+import { IMAGERY, MAPS, fill } from '../world/sources';
+import { drawn, quit, topo } from './topo';
 import { ICON, compass, h, svg } from './dom';
 
-const SWISS = 'https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.pixelkarte-farbe/default/current/3857/{z}/{x}/{y}.jpeg';
+const SWISS = MAPS.swisstopo!.url;
 /** Around Switzerland, in Mercator metres: there the national map lies on top. */
 const CH = [mercX(5.95), mercY(47.82), mercX(10.5), mercY(45.8)];
+/** Well inside Switzerland, where the national map covers what is below. */
+const inSwiss = (x: number, y: number) => x > mercX(6.9) && x < mercX(9.2) && y > mercY(47.45) && y < mercY(46.35);
 const latOf = (my: number) => (Math.atan(Math.sinh(2 * Math.PI * (0.5 - my / EARTH))) * 180) / Math.PI;
 const lonOf = (mx: number) => (mx / EARTH - 0.5) * 360;
 
@@ -45,7 +48,7 @@ export class Picker {
     this.root = h('div', { class: 'picker', role: 'dialog', 'aria-label': 'Choose your own launch' }, this.cv,
       h('div', { class: 'bar' }, h('button', { class: 'tool', 'aria-label': 'Back', onclick: () => this.close() }, svg(ICON.back)), form),
       h('div', { class: 'zoom' }, h('button', { class: 'tool', 'aria-label': 'Closer', onclick: zoom(0.5) }, '+'), h('button', { class: 'tool', 'aria-label': 'Further away', onclick: zoom(2) }, '−')),
-      this.info, h('p', { class: 'src' }, 'Map: EOX Sentinel-2 cloudless, swisstopo, OpenStreetMap contributors'));
+      this.info, h('p', { class: 'src' }, 'Map: EOX Sentinel-2 cloudless, swisstopo, Mapterhorn, OpenStreetMap contributors'));
     this.tell();
     parent.append(this.root);
     this.wire();
@@ -72,6 +75,7 @@ export class Picker {
     cancelAnimationFrame(this.raf);
     removeEventListener('resize', this.touch);
     removeEventListener('keydown', this.key, true);
+    quit(this.touch);
     this.asked++;
     this.root.remove();
   }
@@ -208,13 +212,31 @@ export class Picker {
     }
   }
 
+  /** The map drawn here, over the satellite picture. */
+  private contours(g: CanvasRenderingContext2D) {
+    const W = innerWidth, H = innerHeight, z = clamp(Math.round(Math.log2(EARTH / 512 / this.m) + 0.2), 10, 15), s = EARTH / 2 ** z, n = 2 ** z, x0 = this.x - (W / 2) * this.m, y0 = this.y - (H / 2) * this.m;
+    for (let y = Math.floor(y0 / s); y * s < y0 + H * this.m; y++) for (let x = Math.floor(x0 / s); x * s < x0 + W * this.m; x++) {
+      if (y < 0 || y >= n) continue;
+      const wx = ((x % n) + n) % n, px = (x * s - x0) / this.m, py = (y * s - y0) / this.m, w = s / this.m;
+      if (wx * s > CH[0] && (wx + 1) * s < CH[2] && y * s > CH[1] && (y + 1) * s < CH[3] && inSwiss(wx * s + s / 2, y * s + s / 2)) continue;
+      const i = topo(z, wx, y, this.touch);
+      if (i) { g.drawImage(i, px, py, w + 0.6, w + 0.6); continue; }
+      for (let up = 1; up < 5; up++) { const q = drawn(z - up, wx >> up, y >> up), f = 512 / 2 ** up; if (q) { g.drawImage(q, (wx & (2 ** up - 1)) * f, (y & (2 ** up - 1)) * f, f, f, px, py, w + 0.6, w + 0.6); break; } }
+    }
+  }
+
+  /** Dark letters on a light map. */
+  private light = false;
+
   private draw() {
     const c = this.cv, W = innerWidth, H = innerHeight, pr = Math.min(2, devicePixelRatio || 1);
     if (c.width !== Math.round(W * pr) || c.height !== Math.round(H * pr)) { c.width = Math.round(W * pr); c.height = Math.round(H * pr); }
     const g = c.getContext('2d')!;
     g.setTransform(pr, 0, 0, pr, 0, 0);
     g.fillStyle = '#0d1f33'; g.fillRect(0, 0, W, H);
+    const map = this.light = this.m < 75; // close enough for contour lines
     this.layer(g, IMAGERY.sentinel.url, 13, 0);
+    if (map) this.contours(g);
     if (this.m < 700) this.layer(g, SWISS, 16, 8, CH);
     const X = (lon: number) => (mercX(lon) - this.x) / this.m + W / 2, Y = (lat: number) => (mercY(lat) - this.y) / this.m + H / 2;
     const mid = this.x > CH[0] && this.x < CH[2] && this.y > CH[1] && this.y < CH[3] && this.m < 700;
@@ -254,7 +276,7 @@ export class Picker {
       if (boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) continue;
       boxes.push(b);
       left--;
-      if (q.kind === 'peak') { g.beginPath(); g.moveTo(x, y - 13); g.lineTo(x + 4.5, y - 6); g.lineTo(x - 4.5, y - 6); g.closePath(); g.fillStyle = '#fff'; g.fill(); }
+      if (q.kind === 'peak') { g.beginPath(); g.moveTo(x, y - 13); g.lineTo(x + 4.5, y - 6); g.lineTo(x - 4.5, y - 6); g.closePath(); g.fillStyle = this.light ? '#5b3a1c' : '#fff'; g.fill(); }
       this.text(g, t, x, y + (q.kind === 'peak' ? 3 : 0), size, 'center');
     }
   }
@@ -262,8 +284,8 @@ export class Picker {
   private text(g: CanvasRenderingContext2D, t: string, x: number, y: number, size: number, al: CanvasTextAlign) {
     g.font = `700 ${size}px "Istok Web", sans-serif`;
     g.textAlign = al; g.textBaseline = 'middle'; g.lineJoin = 'round';
-    g.lineWidth = 3; g.strokeStyle = 'rgba(6,18,32,.72)'; g.strokeText(t, x, y);
-    g.fillStyle = '#fff'; g.fillText(t, x, y);
+    g.lineWidth = 3; g.strokeStyle = this.light ? 'rgba(255,255,255,.85)' : 'rgba(6,18,32,.72)'; g.strokeText(t, x, y);
+    g.fillStyle = this.light ? '#111' : '#fff'; g.fillText(t, x, y);
   }
 
   /** For tests: where things stand. */

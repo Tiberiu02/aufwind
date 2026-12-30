@@ -37,12 +37,12 @@ function trace(f: VectorTileFeature, p: Path2D, close: boolean) {
   }
 }
 
-export function shapes(x: number, y: number): Promise<Shapes | null> {
-  const key = `${x}/${y}`;
+export function shapes(x: number, y: number, z = LEVEL): Promise<Shapes | null> {
+  const key = `${z}/${x}/${y}`;
   let s = cache.get(key);
   if (s) return s;
   url ??= fetch(VECTOR.tilejson, { credentials: 'omit' }).then((r) => r.json()).then((j: { tiles: string[] }) => j.tiles[0]);
-  s = url.then((u) => fetch(fill(u, LEVEL, x, y), { credentials: 'omit' })).then(async (r) => {
+  s = url.then((u) => fetch(fill(u, z, x, y), { credentials: 'omit' })).then(async (r) => {
     if (!r.ok) return null;
     const vt = new VectorTile(new PbfReader(new Uint8Array(await r.arrayBuffer())));
     const P = () => new Path2D();

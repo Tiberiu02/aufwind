@@ -22,7 +22,7 @@ A paragliding simulator that runs in the browser, over real terrain. *Aufwind* i
 
 Launches and landing fields are where they are in reality, mostly as mapped in OpenStreetMap.
 
-**Anywhere:** pick a mountainside on the map of the world. The game looks through the elevation data for a slope to run down and a flat field in gliding distance, sets wind and hour to suit, and gives the launch a link you can share. National aerial photos exist for Switzerland, France, Spain, Japan and the United States; elsewhere the ground comes from satellite pictures and looks coarse from close by.
+**Anywhere:** pick a mountainside on the map of the world. The game looks through the elevation data for a slope to run down and a flat field in gliding distance, sets wind and hour to suit, and gives the launch a link you can share. National aerial photos exist for Switzerland, France, Spain, Japan and the United States; elsewhere the ground comes from satellite pictures and looks coarse from close by. The map on board is the national topographic one in those countries; everywhere else the game draws its own, with contour lines and shading.
 
 ## What to do there
 
@@ -87,10 +87,10 @@ The code is under the [MIT licence](LICENSE). The map data belongs to others and
 | Data | Source |
 | --- | --- |
 | Aerial photos and national map, Switzerland | © [swisstopo](https://www.swisstopo.admin.ch) |
-| Aerial photos, France | © [IGN](https://geoservices.ign.fr/bdortho), BD ORTHO |
-| Aerial photos, Spain | [PNOA](https://pnoa.ign.es) © Instituto Geográfico Nacional, CC BY 4.0 |
-| Aerial photos, Japan | [GSI](https://maps.gsi.go.jp/development/ichiran.html) tiles |
-| Aerial photos, United States | [USGS](https://basemap.nationalmap.gov) The National Map |
+| Aerial photos and map, France | © [IGN](https://geoservices.ign.fr/bdortho), BD ORTHO |
+| Aerial photos and map, Spain | [PNOA](https://pnoa.ign.es) © Instituto Geográfico Nacional, CC BY 4.0 |
+| Aerial photos and map, Japan | [GSI](https://maps.gsi.go.jp/development/ichiran.html) tiles |
+| Aerial photos and map, United States | [USGS](https://basemap.nationalmap.gov) The National Map |
 | Satellite images elsewhere | [Sentinel-2 cloudless 2020](https://s2maps.eu) by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2020), CC BY-NC-SA 4.0 |
 | Trees in Switzerland: laser-measured heights and forest mix | © BAFU, [Swiss National Forest Inventory](https://opendata.swiss/en/dataset/vegetationshohenmodell-lidar-lfi1) |
 | Elevation | © [Mapterhorn](https://mapterhorn.com/attribution) and its sources |
