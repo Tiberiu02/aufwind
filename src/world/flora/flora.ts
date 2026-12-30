@@ -83,12 +83,13 @@ void main() {
   vUv = uv;
   vLook = vec3(look.x * mix(1.0, mix(0.35, 1.0, smoothstep(0.15, 0.75, position.y)), iMore.y), look.y, 0.0);
   vTint = iTint.rgb * iTint.rgb * 4.0;
-  vSun = terrainShade(world.xz) * cloudShade(world.xz);
+  vSun = sunAt(world);
   vChange = autumnOf(uFalls, iTint.a);
   vSnow = snowOn(root + uCam, vec3(0.0, 1.0, 0.0)) * (0.45 + 0.55 * fract(iTint.a * 7.7)) * (uFalls > 0.0 ? 0.55 : 1.0);
   gl_Position = project(rel);
   vRel = rel;
   aerial(rel, vExt, vIns);
+  if (vExt.g < 0.03 && uFog.z > 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }
 `;
 const NEAR_FRAG = /* glsl */ `
@@ -244,7 +245,7 @@ void main() {
   vTurn = vec3(cos(eff), sin(eff), iMore.y);
   vUp = clamp(0.5 + (up.y * corner.y * hy) / H, 0.0, 1.0);
   vec3 world = centre + uCam;
-  vSun = terrainShade(world.xz) * cloudShade(world.xz);
+  vSun = sunAt(world);
   vChange = uFall.x + uFall.y > 0.0 ? autumnOf(uFalls[sp], rnd) : vec4(0.0);
   vSnow = uSnow.y > 0.0 ? snowOn(root + uCam, vec3(0.0, 1.0, 0.0)) * (0.45 + 0.55 * fract(rnd * 7.7)) * (uFalls[sp] > 0.0 ? 0.55 : 1.0) : 0.0;
   vRel = rel;
@@ -254,6 +255,7 @@ void main() {
   vec4 q = project(near); // in front of the slope it stands on
   gl_Position.z = q.z / q.w * gl_Position.w;
   aerial(rel, vExt, vIns);
+  if (vExt.g < 0.05 && uFog.z > 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // deep in the fog
 }
 `;
 const FAR_FRAG = /* glsl */ `

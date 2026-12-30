@@ -88,7 +88,7 @@ void main() {
   }
 #endif
   vec3 world = vRel + uCam;
-  float sun = terrainShade(world.xz) * cloudShade(world.xz) * uLit * sunShadow(vRel, n);
+  float sun = sunAt(world) * uLit * sunShadow(vRel, n);
   float nl = dot(n, uSunDir);
   vec3 light = uSunLight * max(nl, 0.0) * sun + uAmbient * (0.75 + 0.45 * n.y) + uSunLight * uSunDir.y * vec3(0.075, 0.08, 0.055) * (0.7 - 0.5 * n.y) + uGlow * (0.55 + 0.45 * n.y);
 #ifdef INSTANCED

@@ -57,6 +57,8 @@ export const shared = {
   uShadow1: { value: noDepth() as THREE.Texture },
   /** Snow line, m; how much of the snow is shown; which slopes are the shady ones, 1 or -1. */
   uSnow: { value: new THREE.Vector4(9999, 0, 1, 0) },
+  /** Sea of fog: its top and bottom, m; how much a metre of it takes away, 0 for none; how far the camera is under it, 0..1. */
+  uFog: { value: new THREE.Vector4(0, 0, 0, 0) },
   /** Autumn colours, and bare trees. */
   uFall: { value: new THREE.Vector2() },
   /** Landing target painted on the grass: x, z, radius, on. */
@@ -76,6 +78,7 @@ uniform float uTime;
 uniform vec3 uSunDir;
 uniform vec3 uSunLight;
 uniform vec3 uAmbient;
+uniform vec4 uFog;
 uniform sampler2D uSky;
 uniform float uSkyScale;
 uniform float uExposure;
@@ -104,7 +107,8 @@ vec3 skyRadiance(vec3 d) {
   vec2 uv = vec2(sqrt(az), 0.5 + 0.5 * sign(el) * sqrt(abs(el)));
   uv.x = uv.x * ${((SKY_W - 1) / SKY_W).toFixed(6)} + ${(0.5 / SKY_W).toFixed(6)};
   uv.y = clamp(uv.y, ${(0.5 / SKY_H).toFixed(6)}, ${((SKY_H - 0.5) / SKY_H).toFixed(6)});
-  return textureLod(uSky, uv, 0.0).rgb * uSkyScale;
+  vec3 sky = textureLod(uSky, uv, 0.0).rgb * uSkyScale;
+  return uFog.w > 0.0 ? mix(sky, uAmbient, uFog.w) : sky; // under the fog all is grey
 }
 
 float meanDensity(float h0, float h1, float k) {
@@ -114,8 +118,58 @@ float meanDensity(float h0, float h1, float k) {
 }
 
 float terrainShade(vec2 xz);
+/** Waves on the fog, from some hundred metres to a few kilometres long. */
+float fogTop(vec2 xz, float lod) {
+  vec2 q = xz + uTime * vec2(0.9, 0.35);
+  float h = uFog.x + 78.0 * (textureLod(uDetail, q / 6100.0, max(0.0, lod)).b - 0.5) + 46.0 * (textureLod(uDetail, q / 1700.0 + 0.3, max(0.0, lod + 1.84)).b - 0.5);
+  if (lod < 1.5) h += 19.0 * (textureLod(uDetail, vec2(q.x, q.y * 0.8) / 520.0 + 0.7, max(1.6, lod + 4.0)).b - 0.5);
+  if (lod < -1.0) h += 7.0 * (textureLod(uDetail, q / 190.0 + 0.1, max(1.6, lod + 5.4)).b - 0.5);
+  return h;
+}
+/** Sunlight left at a height in or under the fog. */
+float fogShade(float y) { return uFog.z <= 0.0 ? 1.0 : exp(-0.05 * max(0.0, uFog.x - max(y, uFog.y))); }
+vec3 gFogAt; // where the view meets the fog, and how much of the picture there is fog
+float gFogShare;
+/** The fog between the camera and a point, put on top of the clear air. */
+void fogged(vec3 rel, inout vec3 ext, inout vec3 ins) {
+  gFogShare = 0.0;
+  if (uFog.z <= 0.0) return;
+  float dist = max(length(rel), 1e-2), y0 = uCam.y, y1 = y0 + rel.y;
+  if (min(y0, y1) > uFog.x + 60.0 || max(y0, y1) < uFog.y) return;
+  vec3 d = rel / dist;
+  // rays bend away from the round earth
+  float bend = dot(d.xz, d.xz) * CURVE, dy = abs(d.y) < 1e-4 ? -1e-4 : d.y - bend * dist;
+  if (abs(dy) < 1e-4) dy = -1e-4;
+  float top = uFog.x, lod = 0.0, here = abs(y0 - uFog.x) < 90.0 ? fogTop(uCam.xz, -6.0) : uFog.x, t = clamp((min(uFog.x, y0 - 1.5) - y0) / dy, 0.0, dist);
+  bool over = y0 > here;
+  if (over) for (int i = 0; i < 2; i++) {
+    lod = clamp(log2(max(t, 1.0) * 0.00006 / max(-d.y, 0.02)), -6.0, 5.0);
+    top = fogTop(uCam.xz + d.xz * t, lod);
+    if (top < y0 - 1.0) t = clamp((top - y0 - bend * t * t) / dy, 0.0, dist); // else the crest of a wave, where the view runs into it
+  } else top = here;
+  float a, b;
+  if (over) { a = t; b = clamp((uFog.y - y0 - bend * t * t) / dy, 0.0, dist); if (y1 > top) b = a; }
+  else if (y0 > uFog.y) { a = 0.0; b = clamp(((dy > 0.0 ? top : uFog.y) - y0) / dy, 0.0, dist); }
+  else { a = clamp((uFog.y - y0) / dy, 0.0, dist); b = clamp((uFog.x - y0) / dy, 0.0, dist); }
+  float path = max(0.0, b - a), left = exp(-uFog.z * path * min(1.0, 0.25 + path * 0.02));
+  if (path <= 0.0) return;
+  vec3 at = uCam + d * a;
+  vec3 light;
+  if (over) {
+    float e = clamp(36.0 * exp2(lod), 3.0, 500.0);
+    vec3 n = normalize(vec3(top - fogTop(at.xz + vec2(e, 0.0), lod), e * 0.80, top - fogTop(at.xz + vec2(0.0, e), lod)));
+    // light wanders a long way in fog, so that shades stay soft
+    float nl = clamp((dot(n, uSunDir) + 0.75) / 1.75, 0.0, 1.0), toSun = max(dot(d, uSunDir), 0.0);
+    light = uSunLight * (0.04 + 1.02 * nl * nl + 0.28 * toSun * toSun * toSun) * mix(0.40, 1.0, terrainShade(at.xz)) * 0.80 + uAmbient * 0.95;
+  } else light = mix(vec3(dot(uSunLight, vec3(0.2, 0.7, 0.1))) * vec3(0.96, 1.0, 1.06), uSunLight, 0.15) * (0.22 + 0.72 * max(uSunDir.y, 0.0)) * (y0 < uFog.y ? 0.86 + 0.28 * textureLod(uDetail, at.xz / 900.0, 0.0).b : 1.0) * mix(0.30, 0.95, exp(-0.018 * max(0.0, uFog.x - max(y0, uFog.y))));
+  vec3 ext1 = pow(ext, vec3(a / dist)), ins1 = ins * (1.0 - ext1) / max(1.0 - ext, vec3(1e-4));
+  ins = ins1 + ext1 * light * (1.0 - left) + left * (ins - ins1);
+  ext *= left;
+  gFogAt = at; gFogShare = (1.0 - left) * ext1.g;
+}
+
 /** Light lost (ext) and gained (ins) between the camera and a point: aerial perspective. lit: share of the air in between that the sun reaches. */
-void aerialThrough(vec3 rel, float lit, out vec3 ext, out vec3 ins) {
+void aerialClear(vec3 rel, float lit, out vec3 ext, out vec3 ins) {
   float dist = length(rel);
   vec3 d = rel / max(dist, 1e-3);
   float h1 = uCam.y + rel.y;
@@ -130,6 +184,10 @@ void aerialThrough(vec3 rel, float lit, out vec3 ext, out vec3 ins) {
     glow = mix(min(glow, skyRadiance(vec3(away.x, d.y, away.y)) * 0.6), glow, lit);
   }
   ins = glow * (1.0 - ext);
+}
+void aerialThrough(vec3 rel, float lit, out vec3 ext, out vec3 ins) {
+  aerialClear(rel, lit, ext, ins);
+  fogged(rel, ext, ins);
 }
 /** For things that stand on the ground. */
 void aerial(vec3 rel, out vec3 ext, out vec3 ins) {
@@ -147,6 +205,9 @@ float terrainShade(vec2 xz) {
   vec2 m = step(vec2(0.0), uv) * step(uv, vec2(1.0));
   return mix(1.0, textureLod(uShadeMap, uv, 0.0).r, uShadeRect.w * m.x * m.y);
 }
+
+/** How much of the sun reaches a place past mountains, clouds and fog. */
+float sunAt(vec3 w) { return terrainShade(w.xz) * cloudShade(w.xz) * fogShade(w.y); }
 
 uniform vec4 uSnow;
 uniform vec2 uFall;

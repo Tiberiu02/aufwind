@@ -53,7 +53,7 @@ void main() {
   }
   if (a < 0.01) discard;
   vec3 world = vRel + uCam, v = normalize(vRel);
-  float sun = terrainShade(world.xz) * cloudShade(world.xz);
+  float sun = sunAt(world);
   vec3 l = uSunLight * sun * (0.62 + 0.5 * pow(max(dot(v, uSunDir), 0.0), 3.0)) + uAmbient * 1.05;
   c = vec4(finish(0.86 * l * vExt + vIns), a);
 }

@@ -64,7 +64,7 @@ uniform float uGliderLod;
 out vec4 fragColor;
 void main() {
   vec3 world = vRel + uCam;
-  float sun = terrainShade(world.xz) * cloudShade(world.xz) * sunShadow(vRel, vec3(0.0, 1.0, 0.0));
+  float sun = sunAt(world) * sunShadow(vRel, vec3(0.0, 1.0, 0.0));
   if (uGliderShade > 0.0) {
     vec4 q = uGliderMat * vec4(vRel, 1.0);
     vec2 e = step(vec2(0.0), q.xy) * step(q.xy, vec2(1.0));
@@ -159,7 +159,7 @@ void main() {
   float a = clamp((t.a - 0.5) / max(fwidth(t.a), 1e-3) + 0.5, 0.0, 1.0);
   if (a < 0.03) discard;
   vec3 world = vRel + uCam, v = normalize(vRel);
-  float sun = terrainShade(world.xz) * cloudShade(world.xz) * sunShadow(vRel, vec3(0.0, 1.0, 0.0));
+  float sun = sunAt(world) * sunShadow(vRel, vec3(0.0, 1.0, 0.0));
   float through = pow(max(dot(v, uSunDir), 0.0), 3.0) * 0.6;
   // the texture brings light and dark, the place brings the colour
   float l = dot(t.rgb, vec3(0.3, 0.6, 0.1)) * 9.0;

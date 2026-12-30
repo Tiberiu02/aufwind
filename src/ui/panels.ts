@@ -7,7 +7,7 @@ import type { Session } from '../game/session';
 import { SITES, type Site } from '../game/sites';
 import type { Best, Settings, Store, Units } from '../game/store';
 import type { World } from '../game/world';
-import { conditionsOn, defaultConditions } from '../game/conditions';
+import { canFog, conditionsOn, defaultConditions, fogDay } from '../game/conditions';
 import { dateText, hours, seasonAt } from '../world/season';
 import type { Conditions } from '../sim/weather';
 import { WINGS } from '../sim/wings';
@@ -138,7 +138,7 @@ export class Menu {
   private summary() {
     const c = this.cond, u = this.units;
     const s = this.site, w = seasonAt({ lat: s.launch.lat, snow: s.snow }, c.dayOfYear), snow = w.amount > 0.5 && w.line < s.launch.altitude + 900 ? `, snow from ${u.altText(Math.round(w.line / 50) * 50)}` : '';
-    if (this.sum) this.sum.textContent = `${dateText(c.dayOfYear)}, ${clock(c.time)}, wind ${compass(c.windDir)} ${u.speed(c.windSpeed / 3.6)} ${u.speedUnit}, ${thermalWord(c.thermals)}, cloud base ${u.altText(c.base)}${snow}`;
+    if (this.sum) this.sum.textContent = `${dateText(c.dayOfYear)}, ${clock(c.time)}, wind ${compass(c.windDir)} ${u.speed(c.windSpeed / 3.6)} ${u.speedUnit}, ${thermalWord(c.thermals)}, ${c.fog ? `fog up to ${u.altText(c.fog)}` : `cloud base ${u.altText(c.base)}`}${snow}`;
   }
 
   /** Sheet for the flight of the day: nothing to choose, just go. */
@@ -193,13 +193,15 @@ export class Menu {
         preset('Strong thermals', (d) => { d.thermals = 1.2; d.time = 14; d.base += 250; }),
         preset('Windy', (d) => { d.windSpeed = Math.max(22, d.windSpeed + 9); d.thermals *= 0.6; }),
         ...(s.snow && s.snow[0] < s.launch.altitude ? [preset('Autumn', (d) => Object.assign(d, conditionsOn(s, 291))), preset('Winter', (d) => Object.assign(d, conditionsOn(s, 32)))] : []),
+        ...(canFog(s) ? [preset('Sea of fog', (d) => Object.assign(d, fogDay(s)))] : []),
         preset('Evening light', (d) => { d.time = 19; d.thermals = 0.15; d.windSpeed = Math.min(d.windSpeed, s.coastal ? 18 : 6); })),
       slider('Time of year', 1, 365, 2, () => c.dayOfYear, (v) => { Object.assign(c, conditionsOn(s, v), { windDir: c.windDir, windSpeed: c.windSpeed }); }, dateText, true),
       slider('Time of day', ...hours(s.launch.lat, c.dayOfYear), 0.25, () => c.time, (v) => (c.time = v), clock),
       slider('Wind speed', 0, 40, 1, () => c.windSpeed, (v) => (c.windSpeed = v), (v) => `${u.speed(v / 3.6)} ${u.speedUnit}`),
       slider('Wind from', 0, 350, 10, () => c.windDir, (v) => (c.windDir = v), (v) => compass(v)),
       slider('Thermals', 0, 1.5, 0.05, () => c.thermals, (v) => (c.thermals = v), thermalWord),
-      slider('Cloud base', Math.ceil((s.launch.altitude + 150) / 50) * 50, 4800, 50, () => c.base, (v) => (c.base = v), (v) => u.altText(v)));
+      slider('Cloud base', Math.ceil((s.launch.altitude + 150) / 50) * 50, 4800, 50, () => c.base, (v) => (c.base = v), (v) => u.altText(v)),
+      canFog(s) ? slider('Sea of fog', Math.ceil((s.landing.altitude + 50) / 25) * 25, Math.floor((s.launch.altitude - 150) / 25) * 25, 25, () => c.fog ?? 0, (v) => { const none = v <= Math.ceil((s.landing.altitude + 50) / 25) * 25; c.fog = none ? undefined : v; c.clouds = none; }, (v) => (v <= Math.ceil((s.landing.altitude + 50) / 25) * 25 ? 'none' : `up to ${u.altText(v)}`)) : null);
     const wingSum = h('p', { class: 'sum' });
     const wingText = () => { const w = WINGS.find((x) => x.id === set.wing)!; wingSum.textContent = `${w.name}, ${w.cls.replace(' · ', ', ')}`; };
     wingText();

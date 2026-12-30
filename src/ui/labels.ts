@@ -135,6 +135,9 @@ export class Labels {
 
   /** March from the camera to the label and see whether the ground is in between. */
   private visible(i: Item, p: THREE.Vector3, d: number, world: World) {
+    const fog = world.cond.fog;
+    if (fog && (i.peak ? i.y : i.y - 25) < fog && p.y > fog - 60) return false;
+    if (fog && i.y > fog && p.y < fog - 30) return false;
     const y1 = (i.peak ? Math.min(i.y, world.heightAt(i.x, i.z) + 60) : i.y) + 25;
     for (let k = 1; k < 26; k++) {
       const t = (k / 26) ** 1.4;

@@ -180,7 +180,7 @@ void main() {
   n = normalize(n + t * cos(PI * f) * -0.42 * seen * (1.0 - smoothstep(0.7, 1.0, c)));
   vec3 v = normalize(vRel);
   vec3 world = vRel + uCam;
-  float sun = cloudShade(world.xz) * terrainShade(world.xz);
+  float sun = sunAt(world);
   float nl = dot(n, uSunDir);
   // Nylon: soft gloss on the lit side, and plenty of light shining through from behind.
   vec3 lit = uSunLight * sun * max(nl, 0.0) * 0.92 + uAmbient * (0.8 + 0.4 * n.y);

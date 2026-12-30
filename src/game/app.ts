@@ -589,7 +589,7 @@ export class App {
       const here = { x: g.pos[0], y: g.pos[1], z: g.pos[2] };
       world.showLift = this.store.settings.lift && mode !== 'menu';
       world.update(still ? 0 : dt, here, here);
-      v.renderShadow(stage.renderer, stage.camera, world.heightAt(g.pos[0], g.pos[2]));
+      v.renderShadow(stage.renderer, stage.camera, Math.max(world.heightAt(g.pos[0], g.pos[2]), world.cond.fog && g.pos[1] > world.cond.fog ? world.cond.fog : -1e9));
       const inside = world.clouds?.inside ?? 0;
       this.white.style.opacity = mode === 'menu' || this.photo ? '0' : String((0.96 * inside).toFixed(3));
       if (!still) this.sound.update(dt, {

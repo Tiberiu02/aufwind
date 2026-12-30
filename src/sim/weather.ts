@@ -23,6 +23,8 @@ export interface Conditions {
   /** Extra roughness, 1 = normal. */
   turbulence: number;
   clouds: boolean;
+  /** Top of a sea of fog, metres above sea level. */
+  fog?: number;
 }
 
 export interface Thermal {

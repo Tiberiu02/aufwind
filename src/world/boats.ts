@@ -44,7 +44,7 @@ void main() {
   float arms = smoothstep(0.70, 0.88, e) * (1.0 - smoothstep(0.92, 1.0, e)) * exp(-vQ.y * 2.6), mid = (1.0 - smoothstep(0.08, 0.32, e)) * exp(-vQ.y * 3.4);
   float a = clamp((arms * 0.75 + mid * 1.1) * smoothstep(0.30, 0.62, n + 0.25 * (1.0 - vQ.y)), 0.0, 1.0) * vOn * (1.0 - smoothstep(0.75, 1.0, vQ.y));
   if (a < 0.01) discard;
-  vec3 world = vRel + uCam, l = uSunLight * max(uSunDir.y, 0.0) * terrainShade(world.xz) * cloudShade(world.xz) + uAmbient;
+  vec3 world = vRel + uCam, l = uSunLight * max(uSunDir.y, 0.0) * sunAt(world) + uAmbient;
   c = vec4(finish(0.72 * l * vExt + vIns), a * 0.85);
 }
 `;

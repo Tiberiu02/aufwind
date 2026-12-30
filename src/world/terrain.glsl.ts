@@ -17,7 +17,7 @@ void main() {
   vWater = aS.zw;
   vRel = rel;
   gl_Position = project(rel);
-  aerial(rel, vExt, vIns);
+  aerialClear(rel, 0.5 * uSunSeen + 0.5 * terrainShade(uCam.xz + rel.xz), vExt, vIns);
 }
 `;
 
@@ -250,7 +250,7 @@ void main() {
   }
 
   // ---- light
-  float nl = max(dot(n, uSunDir), 0.0), sunny = terrainShade(world.xz) * cloudShade(world.xz);
+  float nl = max(dot(n, uSunDir), 0.0), sunny = sunAt(world);
   if (sunny > 0.02 && nl > 0.0) sunny *= sunShadow(vRel, n);
   if (uGliderShade > 0.0) {
     vec4 q = uGliderMat * vec4(vRel, 1.0);
@@ -284,7 +284,22 @@ void main() {
   }
   if (wet > 0.0) c = mix(c, waterLight(vRel, mix(photo, albedo, sea), sunny, sea), wet);
 
-  c = c * vExt + vIns;
+  vec3 ext = vExt, ins = vIns;
+  fogged(vRel, ext, ins);
+  if (gFogShare > 0.02 && uCam.y > gFogAt.y + 1.0) {
+    // one's own shadow on the fog, with a small rainbow around its head
+    vec3 q = gFogAt - uCam;
+    float far = length(q), off = degrees(acos(clamp(dot(q / max(far, 1e-3), -uSunDir), -1.0, 1.0))), near = 1.0 - smoothstep(250.0, 1100.0, far);
+    if (uGliderShade > 0.0) {
+      vec4 g4 = uGliderMat * vec4(q, 1.0);
+      if (g4.x > 0.0 && g4.x < 1.0 && g4.y > 0.0 && g4.y < 1.0) ins *= 1.0 - 0.62 * uGliderShade * gFogShare * textureLod(uGliderMap, g4.xy, uGliderLod).r;
+    }
+    if (near > 0.0 && off < 12.0) {
+      vec3 r1 = (vec3(off) - vec3(4.3, 3.65, 3.05)) / 0.62, r2 = (vec3(off) - vec3(8.2, 7.1, 6.1)) / 0.9;
+      ins += uSunLight * (0.17 * exp(-r1 * r1) + 0.06 * exp(-r2 * r2) + 0.10 * exp(-off * off * 0.5)) * near * gFogShare;
+    }
+  }
+  c = c * ext + ins;
   fragColor = vec4(finish(c), 1.0);
 }
 `;

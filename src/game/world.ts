@@ -24,6 +24,9 @@ import type { Ground } from './session';
 import type { Site } from './sites';
 import { Traffic } from './traffic';
 
+/** How thick the sea of fog is, m. */
+export const FOG_DEPTH = 95;
+
 export class World implements Ground {
   readonly geo: GeoFrame;
   readonly terrain: Terrain;
@@ -215,6 +218,9 @@ export class World implements Ground {
   update(dt: number, focus: { x: number; y: number; z: number }, player: { x: number; y: number; z: number } | null = null) {
     const { stage } = this;
     stage.sky.update(stage.camera.position.y);
+    const top = this.cond.fog ?? 0, deep = top ? 1 - smoothstep(top - 75, top + 5, stage.camera.position.y) : 0;
+    shared.uFog.value.set(top, top - FOG_DEPTH, top ? 0.03 : 0, deep);
+    stage.sky.under = deep;
     this.terrain.update(stage.camera, stage.pixels, dt > 0.03 ? 1 : 2);
     this.scenery.update(dt, stage.camera.position, focus);
     const eye = stage.camera.position, under = this.terrain.heightAt(eye.x, eye.z), above = Math.max(0, eye.y - under);
@@ -225,11 +231,11 @@ export class World implements Ground {
     this.ground.set(eye.x + (this.ahead.x / flat) * lead, 0, eye.z + (this.ahead.z / flat) * lead);
     this.ground.y = this.terrain.heightAt(this.ground.x, this.ground.z);
     this.shadows.update(dt, eye, this.ground, above);
-    if ((this.sunTimer -= dt) <= 0) { this.sunTimer = 0.25; this.sunny = this.seesSun(eye) ? 1 : 0; }
+    if ((this.sunTimer -= dt) <= 0) { this.sunTimer = 0.25; this.sunny = deep < 0.3 && this.seesSun(eye) ? 1 : 0; }
     shared.uSunSeen.value = damp(shared.uSunSeen.value, this.sunny, 1.6, dt);
     if (this.clouds) this.clouds.mesh.visible = !stage.volume;
     this.clouds?.update(dt, stage.camera.position);
-    stage.glare.clear = this.clouds ? this.clouds.sunThrough(eye) : 1;
+    stage.glare.clear = (this.clouds ? this.clouds.sunThrough(eye) : 1) * (1 - deep);
     stage.glare.update(dt, stage.camera);
     stage.volume?.render(this.clouds, stage.camera, { x: this.breeze[0], z: this.breeze[2] }, dt, stage.renderer.domElement.width, stage.pixels, stage.pace.target < 11);
     if (this.terrain.rootsReady) this.props.update(dt, stage.camera.position);
@@ -308,6 +314,8 @@ export class World implements Ground {
     this.mirror?.dispose();
     shared.uShadeRect.value.w = 0;
     shared.uCloudRect.value.w = 0;
+    shared.uFog.value.z = 0;
+    this.stage.sky.under = 0;
     shared.uGliderShade.value = 0;
   }
 }

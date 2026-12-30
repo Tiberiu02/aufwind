@@ -36,6 +36,12 @@ void main() {
   vec3 sun = uSunLight / max(max(uSunLight.r, uSunLight.g), max(uSunLight.b, 0.05));
   float up = smoothstep(-0.012, 0.004, d.y);
   c += sun * up * (disc * 40.0 + 0.55 * pow(max(cs, 0.0), 1800.0) + 0.05 * pow(max(cs, 0.0), 90.0)) / max(uExposure, 0.2);
+  if (uFog.z > 0.0) {
+    vec3 ext = vec3(1.0), ins = vec3(0.0);
+    fogged(d * 90000.0, ext, ins);
+    float far = exp(-length(gFogAt - uCam) * 2.5e-5);
+    if (gFogShare > 0.0) c = mix(c, c * ext + ins, d.y < 0.0 && uCam.y > uFog.x ? far : 1.0);
+  }
   // ordered noise hides banding in the smooth gradient
   float dn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
   fragColor = vec4(finish(c) + dn / 255.0, 1.0);
@@ -120,7 +126,8 @@ export class Sky {
     shared.uSunLight.value.set(r.sun[0] / REF, r.sun[1] / REF, r.sun[2] / REF);
     // Eyes and cameras adapt to the blue of the shade; so does this, a little.
     const al = 0.2126 * r.ambient[0] + 0.7152 * r.ambient[1] + 0.0722 * r.ambient[2], soft = (v: number) => (v + (al - v) * 0.28) / REF;
-    shared.uAmbient.value.set(soft(r.ambient[0]), soft(r.ambient[1]), soft(r.ambient[2]));
+    this.clearAir.set(soft(r.ambient[0]), soft(r.ambient[1]), soft(r.ambient[2]));
+    this.overcast();
     this.horizon.set(r.horizon[0], r.horizon[1], r.horizon[2]);
     // Like an eye or a camera: open up as the light goes, but let evenings stay darker than noon.
     const e = 0.2126 * (r.sun[0] * y + r.ambient[0]) + 0.7152 * (r.sun[1] * y + r.ambient[1]) + 0.0722 * (r.sun[2] * y + r.ambient[2]);
@@ -136,6 +143,19 @@ export class Sky {
     this.more = v;
     this.expose();
   }
+  private readonly clearAir = new THREE.Vector3(0.1, 0.12, 0.18);
+  private deep = 0;
+  /** How far the camera is under the fog: from there the sky is an even grey, and the eye opens up. */
+  set under(v: number) {
+    if (Math.abs(v - this.deep) < 1e-3) return;
+    this.deep = v;
+    this.overcast();
+    this.expose();
+  }
+  private overcast() {
+    const a = this.clearAir, s = shared.uSunLight.value, g = (0.2 * s.x + 0.7 * s.y + 0.1 * s.z) * Math.max(0.05, shared.uSunDir.value.y) * 0.34, k = this.deep;
+    shared.uAmbient.value.set(lerp(a.x, g * 0.98, k), lerp(a.y, g, k), lerp(a.z, g * 1.05, k));
+  }
   private white = 0;
   /** Share of the view that is snow: a camera closes a little. */
   set snow(v: number) {
@@ -143,7 +163,7 @@ export class Sky {
     this.expose();
   }
   private expose() {
-    shared.uExposure.value = this.base * this.more * (1 - 0.17 * this.white);
+    shared.uExposure.value = this.base * this.more * (1 - 0.17 * this.white) * lerp(1, 2.1, this.deep);
   }
 
   dispose() {

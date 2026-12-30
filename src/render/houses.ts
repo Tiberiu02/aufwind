@@ -125,7 +125,7 @@ void main() {
     n = normalize(mix(n, normalize(vN), white));
     gloss *= 1.0 - white;
   }
-  float sun = terrainShade(world.xz) * cloudShade(world.xz) * sunShadow(vRel, n), nl = max(dot(n, uSunDir), 0.0);
+  float sun = sunAt(world) * sunShadow(vRel, n), nl = max(dot(n, uSunDir), 0.0);
   vec3 light = uSunLight * nl * sun + uAmbient * (0.72 + 0.38 * n.y) * ao + uSunLight * uSunDir.y * vec3(0.075, 0.08, 0.05) * (0.6 - 0.5 * n.y) * ao;
   vec3 c = base * light;
   if (gloss > 0.01) {

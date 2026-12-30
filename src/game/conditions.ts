@@ -22,3 +22,12 @@ export function conditionsOn(site: Site, day: number): Conditions {
   c.time = clamp(Math.round(4 * Math.min(c.time, 12.5 + 4 * sun(day))) / 4, a, b);
   return c;
 }
+
+/** A sea of fog fills the valleys, as on quiet days between October and February: sun above, grey below. */
+export function fogDay(site: Site, day = 325): Conditions {
+  const c = conditionsOn(site, day), top = clamp(1050, site.landing.altitude + 170, site.launch.altitude - 330);
+  return { ...c, fog: Math.round(top / 25) * 25, thermals: 0.1, windSpeed: Math.min(5, c.windSpeed), clouds: false };
+}
+
+/** Is there room for a sea of fog between landing and launch? */
+export const canFog = (site: Site) => !!site.snow && !site.coastal && site.snow[0] < 1000 && site.launch.altitude - site.landing.altitude > 600;
