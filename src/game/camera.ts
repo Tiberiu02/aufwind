@@ -93,7 +93,7 @@ export class Room {
     for (const k of [1, 0.72, 0.48, 0.28]) {
       const p = this.spot(this.a, c, yaw, el, dist, e, k), h = p.y - this.heightAt(p.x, p.z);
       if (h < 0.2 + 1.2 * k) return false;
-      if (k > 0.5 && h < 45 && this.solid(p.x, p.y, p.z)) return false;
+      if (k > 0.5 && h < 130 && this.solid(p.x, p.y, p.z)) return false;
     }
     return true;
   }

@@ -142,6 +142,11 @@ export class Crowd {
     return top;
   }
 
+  /** Would somebody stand right in front of a camera at this place? */
+  before(p: { x: number; y: number; z: number }, r: number) {
+    return this.spots.some((s) => Math.hypot(s.x - p.x, s.z - p.z) < r && p.y < this.world.heightAt(s.x, s.z) + 4);
+  }
+
   /** Does a wing lie here? Nothing grows through it. */
   covers(x: number, z: number) {
     // where the player's own lies at first

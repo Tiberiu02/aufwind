@@ -4,10 +4,12 @@
  */
 import { clamp } from '../core/math';
 
-/** Down to this share of the resolution, speed comes first. */
-const SHARP = 0.7;
-/** Below it only what keeps the game above about 70 pictures a second counts, down to this. */
-const LEAST = 0.5, STEADY = 14.2;
+/** Down to this share of the resolution the time for a picture may be so many ms, or one refresh of the screen if that is longer. */
+export type Step = [share: number, ms: number];
+/** Speed comes first; below 0.7 only what keeps the game above about 70 pictures a second counts. */
+const DESK: Step[] = [[0.7, 0], [0.5, 14.2]];
+/** @param full physical pixels per page pixel. The small screen is close to the eye: there a sharp picture is worth more than the last pictures a second. */
+export const hand = (full: number): Step[] => [[0.85, 0], [Math.min(0.85, Math.max(0.6, 1.5 / full)), 15.5], [Math.min(0.8, Math.max(0.45, 1.1 / full)), 25]];
 /** Share of the graphics time that does not depend on the resolution, roughly. */
 const FIXED = 0.35;
 
@@ -50,9 +52,27 @@ export class Pace {
   private rest = 0;
   private pause = 40000;
 
+  steps = DESK;
+  /** On a screen with 120 refreshes: an even 60 sharp pictures rather than 90 blurred ones. */
+  halves = false;
+  private halved = false;
+  private again = 0;
+  private patience = 60000;
+
   /** Every so many refreshes a picture is due. */
   private get every() {
-    return this.saver ? Math.max(1, Math.floor(17.4 / this.refresh)) : 1;
+    return this.saver ? Math.max(1, Math.floor(17.4 / this.refresh)) : this.halved ? 2 : 1;
+  }
+
+  private step_(s: number) {
+    return this.steps.find(([to]) => s > to + 0.001) ?? this.steps[this.steps.length - 1];
+  }
+  /** Nothing more to be had from a smaller picture. */
+  get lowest() {
+    return this.scale <= this.least + 0.02;
+  }
+  private get least() {
+    return this.steps[this.steps.length - 1][0];
   }
 
   /** Time for one picture, ms. */
@@ -110,6 +130,7 @@ export class Pace {
   reset(scale = this.scale) {
     this.scale = scale;
     this.even = 0;
+    this.halved = false; this.again = 0; this.patience = 60000;
     this.ceiling = 9; this.wait = 8000; this.retry = 0; this.before = 0; this.futile = 0; this.rest = 0; this.pause = 40000; this.calm = 0;
     this.time = this.count = this.late = this.cpuSum = 0;
   }
@@ -132,10 +153,28 @@ export class Pace {
     this.time = this.count = this.late = this.cpuSum = 0;
     this.idle = gpu > 0 ? gpu < mean * 0.5 && own < mean * 0.5 : own < mean * 0.25;
     if (!this.auto) return false;
-    const old = this.scale, limit = old > SHARP + 0.001 ? target : Math.max(target, STEADY);
+    const old = this.scale, limit = Math.max(target, this.step_(old)[1]);
     if (this.rest > this.clock) return false;
+    if (this.halves && this.share(gpu, mean, late)) return this.scale !== old;
     if (gpu > 0) this.byCard(gpu / limit, late, limit === target); else this.byPace(mean / limit, late);
     return this.scale !== old;
+  }
+
+  /** Every refresh, or every second one? @returns whether that has changed */
+  private share(gpu: number, mean: number, late: number) {
+    if (this.saver || this.refresh > 9.5) return false;
+    const load = gpu > 0 ? gpu / this.refresh : mean / this.refresh;
+    if (!this.halved) {
+      if (load < (gpu > 0 ? 0.97 : 1.12) || (this.scale > 0.9 && load < 1.2)) return false;
+      this.halved = true;
+      this.again = this.clock + this.patience;
+      this.patience = Math.min(600000, this.patience * 2);
+      this.ceiling = 9;
+      this.set(1);
+    } else if (gpu > 0 && load < 0.72 && late < 0.05 && this.scale > 0.97 && this.clock > this.again) this.halved = false;
+    else return false;
+    this.calm = 0;
+    return true;
   }
 
   /** The graphics card says how long it works. */
@@ -172,8 +211,8 @@ export class Pace {
   }
 
   private lower(load: number, aim: number) {
-    const s = this.scale, floor = s > SHARP + 0.001 ? SHARP : LEAST;
-    if (s <= LEAST) return;
+    const s = this.scale, floor = this.step_(s)[0];
+    if (s <= this.least) return;
     // solve the rough cost model for the wanted load, but go in moderate steps
     const want = Math.sqrt(Math.max(0, (cost(s) * aim) / load - FIXED) / (1 - FIXED));
     this.ceiling = s;
@@ -193,7 +232,7 @@ export class Pace {
   }
 
   private set(s: number) {
-    s = Math.round(clamp(s, LEAST, 1) * 100) / 100;
+    s = Math.round(clamp(s, this.least, 1) * 100) / 100;
     if (Math.abs(s - this.scale) >= 0.015) this.scale = s;
   }
 }
