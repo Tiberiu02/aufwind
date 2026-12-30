@@ -139,7 +139,7 @@ export class Labels {
     img.width = Math.ceil(w * scale); img.height = Math.ceil(h * scale);
     g.scale(scale, scale);
     g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
-    g.lineWidth = 3; g.strokeStyle = 'rgba(8,20,34,.55)'; g.fillStyle = '#fff';
+    g.lineWidth = 3; g.strokeStyle = 'rgba(8,20,34,.68)'; g.fillStyle = '#fff';
     const base = h - 6, up = sub ? base - size * 1.05 : base;
     g.font = bold; g.strokeText(i.name, w / 2, up); g.fillText(i.name, w / 2, up);
     if (i.mine) { // a small flag beside the name

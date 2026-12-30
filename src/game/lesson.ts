@@ -10,8 +10,9 @@ export class Lesson {
   private flared = false;
   private slow = 0;
 
-  /** @param fresh whether this player has never landed yet */
-  constructor(private readonly full: boolean, private readonly fresh: boolean, private readonly coastal: boolean, private readonly touch: () => boolean, private readonly kmh: (ms: number) => string) {}
+  /** @param fresh whether this player has never landed yet
+   *  @param next what the arrow in the instrument points to */
+  constructor(private readonly full: boolean, private readonly fresh: boolean, private readonly coastal: boolean, private readonly touch: () => boolean, private readonly kmh: (ms: number) => string, private readonly next = 'landing field') {}
 
   /** Returns the line to show right now. */
   update(dt: number, s: Session): string {
@@ -38,7 +39,12 @@ export class Lesson {
       }
       if (this.full && down) return s.assist ? 'Pull both brakes fully when you are about as high as a room' : 'Pull both brakes fully when your feet are as high as a table';
     }
-    if (!this.full) return this.fresh && s.flightTime > 1.5 && s.flightTime < 10 ? (T ? 'Pull one side of the screen down to turn, both sides to slow down' : 'A and D turn, S slows down, W speeds up, C changes the camera') : '';
+    if (!this.full) {
+      const t = s.flightTime;
+      if (!this.fresh || t < 1.5 || t > 21) return '';
+      if (t < 10) return T ? 'Pull one side of the screen down to turn, both sides to slow down' : 'A and D turn, S slows down, W speeds up, C changes the camera';
+      return t < 13 ? '' : `The arrow in the instrument points to the ${this.next}. ${this.coastal ? 'To stay up, fly along the slope' : 'To stay up, circle where the vario beeps'}`;
+    }
 
     const next = () => { this.step++; this.t = 0; this.turned = 0; this.last = g.heading; };
     this.turned += wrapPi(g.heading - this.last);

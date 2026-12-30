@@ -48,10 +48,11 @@ export class MapView {
     return i.complete && i.naturalWidth ? i : null;
   }
 
-  /** @param mpp metres per canvas pixel */
-  draw(g: CanvasRenderingContext2D, w: number, hgt: number, cx: number, cz: number, mpp: number, m: MapMarks, scale = 1) {
+  /** @param mpp metres per canvas pixel
+   *  @param fine zoom levels finer than the size of the picture asks for */
+  draw(g: CanvasRenderingContext2D, w: number, hgt: number, cx: number, cz: number, mpp: number, m: MapMarks, scale = 1, fine = 0) {
     const { geo } = this;
-    const z = clamp(Math.round(Math.log2(geo.tileSize(0) / (this.url ? 256 : 512) / mpp) - (this.url ? 0.25 : 0)), 6, 16);
+    const z = clamp(Math.round(Math.log2(geo.tileSize(0) / (this.url ? 256 : 512) / mpp) - (this.url ? 0.25 - fine : 0)), 6, 16);
     const size = geo.tileSize(z), px = size / mpp;
     g.fillStyle = '#d9ddd4';
     g.fillRect(0, 0, w, hgt);
