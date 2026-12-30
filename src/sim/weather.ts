@@ -143,6 +143,33 @@ function depthMap(h: Float32Array, n: number, k: number): Float32Array {
   return out;
 }
 
+/** Keeps the highest cell of a map at hand while parts of it are lowered; the first one in reading order when several are equal. */
+class Peaks {
+  private readonly m: number;
+  private readonly at: Int32Array;
+  private readonly top: Float64Array;
+  constructor(private readonly n: number, private readonly value: (o: number) => number) {
+    this.m = Math.ceil(n / 16);
+    this.at = new Int32Array(this.m * this.m);
+    this.top = new Float64Array(this.m * this.m);
+    this.update(0, 0, n - 1, n - 1);
+  }
+  update(i0: number, j0: number, i1: number, j1: number) {
+    const { n, m, value } = this;
+    for (let bj = j0 >> 4; bj <= j1 >> 4; bj++) for (let bi = i0 >> 4; bi <= i1 >> 4; bi++) {
+      let w = 0, at = -1;
+      for (let j = bj * 16; j < Math.min(n, bj * 16 + 16); j++) for (let o = j * n + bi * 16, e = Math.min(j * n + n, o + 16); o < e; o++) { const v = value(o); if (v > w) { w = v; at = o; } }
+      this.top[bj * m + bi] = w; this.at[bj * m + bi] = at;
+    }
+  }
+  /** Index of the highest cell, -1 if nothing is above 0. */
+  best() {
+    let w = 0, at = -1;
+    for (let b = 0; b < this.at.length; b++) if (this.top[b] > w || (this.top[b] === w && w > 0 && this.at[b] < at)) { w = this.top[b]; at = this.at[b]; }
+    return at;
+  }
+}
+
 export class Weather {
   readonly cond: Conditions;
   t = 0;
@@ -301,12 +328,14 @@ export class Weather {
       if (h[o] > this.cond.base - 250) cover *= 0.15;
       pot[o] = Math.pow(sun, 1.3) * cover * (0.55 + 0.75 * tpi + 0.35 * Math.min(1, Math.hypot(gx, gz)));
     }
+    let peaks: Peaks[] = [];
     const suppress = (x: number, z: number, metres: number) => {
-      const r = metres / cell, ci = (x - c.ox) / cell, cj = (z - c.oz) / cell;
-      for (let j = Math.max(0, Math.floor(cj - r)); j < Math.min(n, cj + r); j++) for (let i = Math.max(0, Math.floor(ci - r)); i < Math.min(n, ci + r); i++) {
+      const r = metres / cell, ci = (x - c.ox) / cell, cj = (z - c.oz) / cell, i0 = Math.max(0, Math.floor(ci - r)), j0 = Math.max(0, Math.floor(cj - r)), i1 = Math.min(n - 1, Math.floor(ci + r)), j1 = Math.min(n - 1, Math.floor(cj + r));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
         const d = Math.hypot(i - ci, j - cj) / r;
         if (d < 1) pot[j * n + i] *= d * d * d * 0.6;
       }
+      for (const p of peaks) p.update(i0, j0, i1, j1);
     };
     let first = 0;
     if (keep.length) for (const v of pot) first = Math.max(first, v);
@@ -348,10 +377,9 @@ export class Weather {
     // Summits and ridges have the best triggers, but the lower slopes work too: every third one
     // is looked for there, so that a pilot who has sunk below the ridges finds a way up again.
     const deep = depthMap(h, n, Math.max(1, Math.round(900 / cell)));
+    peaks = [new Peaks(n, (o) => pot[o]), new Peaks(n, (o) => pot[o] * deep[o])];
     for (let q = this.thermals.length; q < 112; q++) {
-      const low = q % 3 === 2;
-      let best = -1, v = 0, w = 0;
-      for (let o = 0; o < pot.length; o++) { const p = low ? pot[o] * deep[o] : pot[o]; if (p > w) { w = p; v = pot[o]; best = o; } }
+      const low = q % 3 === 2, best = peaks[low ? 1 : 0].best(), v = best < 0 ? 0 : pot[best];
       if (low && (best < 0 || v < first * 0.16)) continue;
       if (best < 0) break;
       if (!first) first = v;
