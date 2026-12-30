@@ -23,8 +23,11 @@ self.addEventListener('activate', (e) => e.waitUntil((async () => {
 self.addEventListener('fetch', (e) => {
   const q = e.request, u = q.url.split(/[?#]/)[0];
   if (q.method !== 'GET' || !u.startsWith(HOME)) return;
-  if (u.startsWith(HOME + 'assets/')) e.respondWith(part(q, u));
-  else if (q.mode === 'navigate' && (u === HOME || u === HOME + 'index.html')) e.respondWith(page(e));
+  if (u.startsWith(HOME + 'assets/')) { e.respondWith(part(q, u)); return; }
+  if (q.mode !== 'navigate' || (u !== HOME && u !== HOME + 'index.html')) return;
+  const fresh = fetch(q);
+  e.waitUntil(fresh.then(async (r) => { if (r.ok) { const copy = r.clone(); await (await caches.open(STORE)).put(HOME, copy); } }).catch(() => {}));
+  e.respondWith(page(fresh));
 });
 
 async function part(q, u) {
@@ -32,10 +35,8 @@ async function part(q, u) {
   return (await box.match(u)) ?? fetch(q);
 }
 
-async function page(e) {
-  const box = await caches.open(STORE);
-  const fresh = fetch(e.request).then((r) => { if (r.ok) e.waitUntil(box.put(HOME, r.clone())); return r; });
+async function page(fresh) {
   // no line, or one that hardly answers
   const quick = await Promise.race([fresh.catch(() => null), new Promise((r) => setTimeout(r, 3000, null))]);
-  return quick ?? (await box.match(HOME)) ?? fresh;
+  return quick ?? (await (await caches.open(STORE)).match(HOME)) ?? fresh;
 }
