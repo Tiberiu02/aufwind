@@ -25,7 +25,7 @@ vec3 cirrus(vec3 d, vec3 c) {
   float patches = smoothstep(0.50, 0.86, texture(uDetail, p * vec2(0.42, 0.36) + 0.2).b * 0.75 + texture(uDetail, q * vec2(1.3, 0.9)).b * 0.25);
   if (patches <= 0.0) return c;
   float fibre = texture(uDetail, q * vec2(1.3, 5.5)).b * 0.5 + texture(uDetail, q * vec2(3.1, 14.0) + 0.4).b * 0.3 + texture(uDetail, q * vec2(7.0, 26.0) + 0.7).b * 0.2;
-  vec3 light = mix(uSunLight, vec3(dot(uSunLight, vec3(0.25, 0.65, 0.10))), 0.45); // less air above it than above us
+  vec3 light = mix(uSunLight, vec3(dot(uSunLight, vec3(0.25, 0.65, 0.10))), 0.75); // less air above it than above us
   float a = patches * mix(0.20, 1.0, smoothstep(0.34, 0.72, fibre)) * uCirrus * smoothstep(0.03, 0.40, d.y), toSun = max(dot(d, uSunDir), 0.0);
   return c * (1.0 - 0.15 * a) + (light * (0.30 + 0.10 * toSun * toSun + 0.55 * pow(toSun, 14.0)) + uAmbient * 0.15) * a;
 }
@@ -111,6 +111,8 @@ export class Sky {
       this.fade = Math.min(1, this.fade + dt / 1.6);
       if ((this.fadeTimer -= dt) <= 0 || this.fade === 1) { this.fadeTimer = 0.1; this.show(); }
     }
+    // somebody turns the clock: keep up with it
+    if (this.fade < 1 && Math.abs(this.last!.sunY - this.sunDir.y) > 0.012) { this.fade = 1; this.show(); this.rush = true; }
     if (this.busy || this.fade < 1) return;
     const req: SkyRequest = { sunY: this.sunDir.y, altitude: clamp(altitude, 50, 9000), haze: this.haze };
     const l = this.last;
@@ -132,6 +134,7 @@ export class Sky {
   private to: Light | null = null;
   private fade = 1;
   private fadeTimer = 0;
+  private rush = false;
 
   private apply(r: SkyResult) {
     const y = Math.max(0, r.req.sunY), old = this.to;
@@ -147,7 +150,8 @@ export class Sky {
         Math.pow(clamp((sl * y + al) / 0.8, 0.002, 1.2), -0.57) * lerp(1.1, 1.06, smoothstep(0, 0.5, y)),
       ],
     };
-    this.from = old && this.fade === 1 && Math.abs(old.sunY - r.req.sunY) < 0.03 ? old : this.to;
+    this.from = old && !this.rush && Math.abs(old.sunY - r.req.sunY) < 0.03 ? old : this.to;
+    this.rush = false;
     this.fade = this.from === this.to ? 1 : 0;
     if (this.fade === 1) this.show();
     this.ready = true;

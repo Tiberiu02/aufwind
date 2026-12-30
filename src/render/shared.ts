@@ -284,7 +284,7 @@ vec3 finish(vec3 c) {
   c = max(mat3(1.05, -0.015, 0.0, -0.015, 0.985, -0.015, -0.035, 0.03, 1.015) * c, vec3(0.0)) * uExposure * 1.14;
   c *= (c + 0.020) / (c + 0.030);
   float m = max(max(c.r, c.g), max(c.b, 1e-4));
-  c = mix(shoulder(c), c * (shoulder(vec3(m)).r / m), 0.45);
+  c = mix(shoulder(c), c * (shoulder(vec3(m)).r / m), 0.45 / (1.0 + 0.12 * m)); // the sun itself is white
   return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
 }
 `;

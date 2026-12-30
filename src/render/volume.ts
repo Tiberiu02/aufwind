@@ -247,7 +247,7 @@ void main() {
   vec3 ray = vec3((vNdc + uTan.zw) * uTan.xy, -1.0), dir = ray * mat3(viewMatrix);
   vec4 q = uSeen * vec4(dir, 1.0);
   vec2 uv = q.xy / q.w * 0.5 + 0.5;
-  if (textureLod(uImage, uv, 0.0).a < 0.001) discard;
+  if (max(abs(uv.x - 0.5), abs(uv.y - 0.5)) > 0.54 || textureLod(uImage, uv, 0.0).a < 0.001) discard; // seen only now: rather nothing than the edge drawn out
   vec4 c = enlarge(uImage, uv);
   if (c.a < 0.004) discard;
   float t = min(texture(uDepthImage, uv).r, 60000.0);
@@ -286,6 +286,8 @@ export class VolumeClouds {
   private fresh = true;
   private readonly at = new THREE.Vector3(1e9, 0, 0);
   private readonly lastCam = new THREE.Vector3();
+  private readonly lastSun = new THREE.Vector3();
+  private readonly lastLight = new THREE.Vector3();
   private readonly lastView = new THREE.Matrix4();
   private readonly noise: { value: THREE.Data3DTexture };
   private readonly alt = { value: new THREE.Vector3(0, 1, 1) };
@@ -382,17 +384,23 @@ export class VolumeClouds {
       this.aim(camera);
       return;
     }
+    const cam = camera.position;
     this.rested = false;
     this.mesh.visible = false;
     dt = this.frameTime;
     this.frameTime = 0;
+    // A cut to another place, other weather or another time of day: nothing of the last picture is of use.
+    const sun = shared.uSunDir.value, light = shared.uSunLight.value;
+    if (field !== this.field || this.lastCam.distanceTo(cam) > 300 || this.lastSun.distanceTo(sun) > 0.012 || this.lastLight.distanceTo(light) > 0.05 * light.length()) { this.fresh = true; if (field !== this.field) this.version = -1; }
+    this.field = field;
+    this.lastSun.copy(sun);
+    this.lastLight.copy(light);
     const old = r.getRenderTarget(), auto = r.autoClear, clear = r.getClearColor(this.tone), alpha = r.getClearAlpha();
     r.autoClear = false;
-    const cam = camera.position;
     // The billows drift with the wind and keep rising, so clouds are never still.
     this.drift.value.x += wind.x * dt * 0.35; this.drift.value.z += wind.z * dt * 0.35; this.drift.value.y += dt * 1.1;
     if (field.version !== this.version || this.at.distanceTo(cam) > 900) {
-      if (field.version !== this.version && this.frame % 3 === 0) { this.version = field.version; this.gather(field); }
+      if (field.version !== this.version && (this.fresh || this.frame % 3 === 0)) { this.version = field.version; this.gather(field); }
       this.at.copy(cam);
       r.setClearColor(0x000000, 0);
       [22000, 122000].forEach((wide, k) => {
@@ -416,32 +424,33 @@ export class VolumeClouds {
       this.hist = next;
     }
     if (this.count) {
-      this.frame++;
-      const u = this.march.uniforms, s = shared;
-      this.aim(camera);
-      u.uFrame.value = this.frame % 64;
+      const u = this.march.uniforms, b = this.blend.uniforms, s = shared, g = s.uSunLight.value;
       const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
-      u.uShift.value.set((halton((this.frame % 16) + 1, 2) * 2 - 1) / w, (halton((this.frame % 16) + 1, 3) * 2 - 1) / h);
-      const g = s.uSunLight.value, up = s.uSunDir.value.y;
-      u.uGroundLight.value.set(g.x * 0.075, g.y * 0.085, g.z * 0.06).multiplyScalar(Math.max(0, up));
       // full-screen passes need the real camera's view for their rays
       const pass = (m: THREE.RawShaderMaterial, t: THREE.WebGLRenderTarget) => { this.quad.material = m; r.setRenderTarget(t); r.render(this.scene, camera); };
-      pass(this.march, this.now);
-      const [from, to] = this.frame % 2 ? this.hist : [this.hist[1], this.hist[0]], b = this.blend.uniforms;
-      b.uNow.value = this.now.textures[0]; b.uNowDepth.value = this.now.textures[1]; b.uOld.value = (this.worn ?? from).textures[0];
-      b.uOldView.value.copy(this.lastView);
-      b.uMoved.value.set(cam.x - this.lastCam.x, cam.y - this.lastCam.y, cam.z - this.lastCam.z);
-      b.uKeep.value = this.fresh ? 0 : 0.88;
-      pass(this.blend, to);
-      this.worn?.dispose();
-      this.worn = null;
-      this.fresh = false;
-      this.lastCam.copy(cam);
-      this.lastView.copy(camera.matrixWorldInverse).setPosition(0, 0, 0).premultiply(camera.projectionMatrix);
-      this.show.uniforms.uImage.value = to.textures[0];
-      this.show.uniforms.uDepthImage.value = to.textures[1];
-      this.show.uniforms.uSeen.value.copy(this.lastView);
       this.aim(camera);
+      u.uGroundLight.value.set(g.x * 0.075, g.y * 0.085, g.z * 0.06).multiplyScalar(Math.max(0, s.uSunDir.value.y));
+      // Without a past the first picture is put together out of several, or it would be grainy.
+      for (let k = 0, n = this.fresh ? 6 : 1; k < n; k++) {
+        this.frame++;
+        u.uFrame.value = this.frame % 64;
+        u.uShift.value.set((halton((this.frame % 16) + 1, 2) * 2 - 1) / w, (halton((this.frame % 16) + 1, 3) * 2 - 1) / h);
+        pass(this.march, this.now);
+        const [from, to] = this.frame % 2 ? this.hist : [this.hist[1], this.hist[0]];
+        b.uNow.value = this.now.textures[0]; b.uNowDepth.value = this.now.textures[1]; b.uOld.value = (this.worn ?? from).textures[0];
+        b.uOldView.value.copy(this.lastView);
+        b.uMoved.value.copy(cam).sub(this.lastCam);
+        b.uKeep.value = this.fresh ? (k ? 1 - 1.2 / (k + 1) : 0) : 0.88;
+        pass(this.blend, to);
+        this.worn?.dispose();
+        this.worn = null;
+        this.lastCam.copy(cam);
+        this.lastView.copy(camera.matrixWorldInverse).setPosition(0, 0, 0).premultiply(camera.projectionMatrix);
+        this.show.uniforms.uImage.value = to.textures[0];
+        this.show.uniforms.uDepthImage.value = to.textures[1];
+      }
+      this.fresh = false;
+      this.show.uniforms.uSeen.value.copy(this.lastView);
       this.mesh.visible = true;
     }
     r.setRenderTarget(old);
@@ -455,6 +464,7 @@ export class VolumeClouds {
     this.show.uniforms.uTan.value.set(1 / e[0], 1 / e[5], e[8], e[9]); // the menu shifts the view to the side
   }
   private rested = false;
+  private field: Clouds | null = null;
   private frameTime = 0;
   private readonly tone = new THREE.Color();
 
