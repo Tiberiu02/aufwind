@@ -108,10 +108,10 @@ export class App {
     this.rig = new CameraRig(this.stage.camera, (x, z) => this.world.heightAt(x, z), (x, y, z) => this.world.obstacle(x, y, z, 0.6) === 'house');
     this.hud = new Hud(ui, this.input, this.rig, this.units, this.store, { ears: () => this.act('ears'), pause: () => this.pause(), camera: () => this.act('camera'), mute: () => this.act('mute'), marks: () => this.marks() });
     this.menu = new Menu(ui, this.store, this.units, {
-      select: (site) => { this.seeking = this.eager = null; this.failure = false; this.open(site); },
-      weather: (c) => void this.world.setConditions(c).then(() => this.demo()),
+      select: (site) => { this.recall(); this.seeking = this.eager = null; this.failure = false; this.open(site); },
+      weather: (c) => { this.recall(); void this.world.setConditions(c).then(() => this.demo()); },
       own: () => { const L = this.world.site.launch; new Picker(ui, this.units, L, (s) => this.menu.addOwn(s)); },
-      glider: () => this.demo(),
+      glider: () => { this.recall(); this.demo(); },
       fly: (mode) => this.fly(mode === 'lesson', mode === 'race', mode === 'rings', mode === 'climb'),
       settings: () => this.settings(),
       credits: () => creditsPanel(ui),
@@ -194,6 +194,14 @@ export class App {
   private get wing() {
     const s = this.store.settings;
     return painted(this.menu.day?.wing ?? wingById(this.menu.duel?.wing ?? s.wing), s.livery, this.store.points);
+  }
+
+  /** Something else was chosen while a flight was being laid out: back to the menu. */
+  private recall() {
+    if (this.mode !== 'loading') return;
+    this.mode = 'menu';
+    this.dropFlight();
+    this.menu.setStatus('');
   }
 
   private newFlight(airborne: boolean) {
