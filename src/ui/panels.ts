@@ -516,7 +516,7 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
   } else if (s.phase === 'water') { title = 'Into the water'; text = 'A paraglider and a pilot do not float well. Leave the lake while you still have a glide of eight to one to the shore.'; }
   else if (s.phase === 'tree') { title = 'Tree landing'; text = 'You are fine, but it will take a rope to get you down. Keep more height when you cross forest.'; }
   else if (s.phase === 'line') { title = 'You hit a cableway'; text = 'Cables are hard to see and very hard to hit twice. Look for the towers and cross them high.'; }
-  else { title = 'That hurt'; text = st.touchVs > 4 ? `You hit the ground sinking ${vs}. Near the ground fly straight, and pull both brakes fully when you are about as high as a room.` : `You hit something at ${kmh}. Land into the wind, away from walls and buildings.`; }
+  else { title = 'That hurt'; text = st.touchVs > 4 ? `You hit the ground sinking ${vs}. Near the ground fly straight, and pull both brakes fully when ${s.assist ? 'you are about as high as a room' : 'your feet are as high as a table: any higher, and the wing stalls and drops you'}.` : `You hit something at ${kmh}. Land into the wind, away from walls and buildings.`; }
 
   const row = (l: string, v: string, rec = false) => h('div', { class: rec ? 'rec' : '' }, h('dt', {}, l), h('dd', {}, v, rec ? h('em', {}, 'personal best') : null));
   const baro = h('canvas', { width: 860, height: 520, role: 'img', 'aria-label': 'Altitude over time' });

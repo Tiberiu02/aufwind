@@ -29,14 +29,14 @@ export class Lesson {
     const landing = this.coastal ? field < 170 : field < 900 || s.flightTime > 60; // not while still skimming the slope after take-off
     if (s.flightTime > 12 && s.agl < (landing ? 55 : 6) && s.phase === 'fly') {
       const down = s.vario < 0.6;
-      if (s.agl < (s.assist ? 5.5 : 2.4) && down) { this.flared = true; return T ? 'Now! Pull both sides all the way down' : 'Now! Hold S or ↓ to pull both brakes'; }
+      if (s.agl < (s.assist ? 5.5 : 1.7) && down) { this.flared = true; return T ? 'Now! Pull both sides all the way down' : 'Now! Hold S or ↓ to pull both brakes'; }
       if (s.agl < 16 && down) return 'Fly straight, hands up, legs down';
       const w = s.wind, ws = Math.hypot(w[0], w[2]);
       if (ws > 1.2 && down && (this.full || !this.flared)) {
         const off = Math.abs(wrapPi(g.heading - Math.atan2(-w[0], w[2])));
         if (off > 1.1) return 'Turn into the wind for the landing: the wind arrow should point down at you';
       }
-      if (this.full && down) return 'Pull both brakes fully when you are about as high as a room';
+      if (this.full && down) return s.assist ? 'Pull both brakes fully when you are about as high as a room' : 'Pull both brakes fully when your feet are as high as a table';
     }
     if (!this.full) return this.fresh && s.flightTime > 1.5 && s.flightTime < 10 ? (T ? 'Pull one side of the screen down to turn, both sides to slow down' : 'A and D turn, S slows down, W speeds up, C changes the camera') : '';
 
