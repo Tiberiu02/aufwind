@@ -357,7 +357,7 @@ export function dialog(parent: HTMLElement, cls: string, ...children: (Node | nu
   const veil = h('div', { class: 'veil' }, box);
   if (/settings|credits/.test(cls)) veil.addEventListener('pointerdown', (e) => { if (e.target === veil) veil.remove(); });
   parent.append(veil);
-  (box.querySelector('button.go, button') as HTMLElement | null)?.focus({ preventScroll: true });
+  ((box.querySelector('button.go') ?? box.querySelector('button')) as HTMLElement | null)?.focus({ preventScroll: true });
   return { close: () => veil.remove(), box, veil };
 }
 

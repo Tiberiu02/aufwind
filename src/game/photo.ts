@@ -1,6 +1,7 @@
 /** Photo mode: the flight stands still while the camera moves freely, with a lens, light and time of day to play with. */
 import * as THREE from 'three';
 import { DEG, clamp, damp } from '../core/math';
+import { hours } from '../world/season';
 import type { Stage } from '../render/stage';
 import { clock, h, svg } from '../ui/dom';
 import { attribution } from '../world/sources';
@@ -24,6 +25,8 @@ export class PhotoMode {
   private busy = false;
   private readonly time0: number;
   private readonly status: HTMLElement;
+  private readonly panel: HTMLElement;
+  private lift = 0;
 
   constructor(parent: HTMLElement, private readonly stage: Stage, private readonly world: World, private readonly subject: THREE.Vector3, private readonly frame: () => void, private readonly leave: () => void) {
     const cam = stage.camera, d = new THREE.Vector3().subVectors(cam.position, subject);
@@ -44,11 +47,11 @@ export class PhotoMode {
     this.status = h('p', { class: 'status', role: 'status' });
     const pad = h('div', { class: 'pad' });
     this.root = h('div', { class: 'photo' }, pad,
-      h('div', { class: 'panel' },
+      this.panel = h('div', { class: 'panel' },
         slider('Zoom', 8, 95, 1, Math.round(103 - this.fov), (v) => `${Math.round(18 / Math.tan(((103 - v) * DEG) / 2))} mm`, (v) => (this.want.fov = 103 - v)),
         slider('Tilt', -45, 45, 1, 0, (v) => `${v}°`, (v) => (this.roll = v * DEG)),
         slider('Brightness', 0.5, 1.8, 0.02, 1, (v) => `${Math.round(v * 100)} %`, (v) => (stage.sky.gain = v)),
-        slider('Time of day', 5.5, 21, 0.1, this.time0, clock, (v) => { clearTimeout(timer); timer = window.setTimeout(() => world.relight(v), 40); }),
+        slider('Time of day', ...hours(world.site.launch.lat, world.cond.dayOfYear), 0.1, this.time0, clock, (v) => { clearTimeout(timer); timer = window.setTimeout(() => world.relight(v), 40); }),
         h('div', { class: 'acts' }, h('button', { class: 'go', onclick: () => void this.save() }, 'Save picture'), h('button', { class: 'plain', onclick: () => this.root.classList.add('bare') }, 'Hide controls'), h('button', { class: 'plain', onclick: () => this.leave() }, 'Back to the flight')),
         this.status),
       h('button', { class: 'tool show', 'aria-label': 'Show the controls', onclick: () => this.root.classList.remove('bare') }, svg('<path d="M4 17h16M4 12h16M4 7h16"/>')),
@@ -111,6 +114,10 @@ export class PhotoMode {
     cam.lookAt(t);
     cam.rotateZ(this.roll);
     cam.fov = this.fov; cam.near = 0.2;
+    // the subject stays in the middle of what the controls leave free
+    const cover = this.busy || this.root.classList.contains('bare') ? 0 : this.panel.offsetHeight + 18;
+    this.lift = this.busy ? 0 : damp(this.lift, cover > innerHeight * 0.24 ? cover / 2 : 0, 8, dt);
+    if (this.lift > 0.5) cam.setViewOffset(innerWidth, innerHeight, 0, this.lift, innerWidth, innerHeight); else cam.clearViewOffset();
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
   }
@@ -136,10 +143,10 @@ export class PhotoMode {
       c.textAlign = 'right'; c.textBaseline = 'bottom';
       c.shadowColor = 'rgba(0,0,0,.8)'; c.shadowBlur = px / 2;
       c.fillStyle = 'rgba(255,255,255,.92)';
-      c.fillText(`${site.name}, ${site.place}. Aufwind. Map data ${attribution(site.imagery)}`, W - px, H - px * 0.7);
+      c.fillText(`${[site.name, site.place].filter(Boolean).join(', ')}. Aufwind. Map data ${attribution(site.imagery)}`, W - px, H - px * 0.7);
       const blob = await new Promise<Blob | null>((f) => cv.toBlob(f, 'image/jpeg', 0.94));
       if (!blob) throw new Error('no picture');
-      const name = `aufwind-${site.id}-${new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace(/[T:]/g, '-')}.jpg`, file = new File([blob], name, { type: 'image/jpeg' });
+      const name = `aufwind-${site.id.replace(/[^\w.-]+/g, '-')}-${new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace(/[T:]/g, '-')}.jpg`, file = new File([blob], name, { type: 'image/jpeg' });
       if (coarse && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }).catch(() => {}); this.status.textContent = 'Done'; }
       else {
         const a = h('a', { href: URL.createObjectURL(blob), download: name });
@@ -160,6 +167,7 @@ export class PhotoMode {
     removeEventListener('keydown', this.down);
     removeEventListener('keyup', this.up);
     this.root.remove();
+    this.stage.camera.clearViewOffset();
     this.stage.sky.gain = 1;
     if (Math.abs(this.world.lightTime - this.time0) > 0.01) this.world.relight(this.time0);
   }

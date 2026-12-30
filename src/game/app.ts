@@ -477,7 +477,7 @@ export class App {
 
   private saveIgc(s: Session) {
     const w = this.world, text = toIgc(w.site, w.geo, s.track, s.wing.name, w.cond.time);
-    const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'application/octet-stream' })), download: `aufwind-${w.site.id}-${new Date().toISOString().slice(0, 10)}.igc` });
+    const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'application/octet-stream' })), download: `aufwind-${w.site.id.replace(/[^\w.-]+/g, '-')}-${new Date().toISOString().slice(0, 10)}.igc` });
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
