@@ -488,12 +488,12 @@ export function pausePanel(parent: HTMLElement, touch: boolean, fast: boolean, s
   const key = (k: string, t: string) => [h('dt', {}, k), h('dd', {}, t)];
   const keys = touch
     ? h('dl', { class: 'keys' }, ...[['Left or right side, pull down', 'Brake that side to turn'], ['Both sides down', 'Slow down, and flare to land'], ['Slide a thumb sideways', 'Shift your weight'], ['Middle of the screen, drag', 'Look around'], ['Speed bar', 'Faster, half or full'], ['Big ears', 'Come down faster, steer by leaning']].flatMap(([a, b]) => key(a, b)))
-    : h('dl', { class: 'keys' }, ...[['A D or ← →', 'Turn'], ['Shift with a turn', 'Turn hard'], ['S or ↓', 'Both brakes: slow down, flare'], ['W or ↑', 'Speed bar'], ['Q E', 'Left or right brake alone'], ['B', 'Big ears: come down faster'], ['Space', 'Run'], ['C', 'Camera'], ['Drag, wheel', 'Look around, zoom'], ['F', 'Photo mode'], ['X', 'Smoke'], ['M', 'Map'], ['T', 'Time ×4'], ['L', 'Names'], ['N', 'Sound']].flatMap(([a, b]) => key(a, b)));
+    : h('dl', { class: 'keys' }, ...[['A D or ← →', 'Turn'], ['Shift with a turn', 'Turn hard'], ['S or ↓', 'Both brakes: slow down, flare'], ['W or ↑', 'Speed bar'], ['Q E', 'Left or right brake alone'], ['B', 'Big ears: come down faster'], ['Space', 'Run'], ['C', 'Camera'], ['Drag, wheel', 'Look around, zoom'], ['M', 'Map'], ['F', 'Photo'], ['X', 'Smoke'], ['T', 'Time four times faster'], ['L', 'Names of peaks and places'], ['N', 'Sound'], ['R', 'Back to launch']].flatMap(([a, b]) => key(a, b)));
   const d = dialog(parent, 'pause', h('h2', {}, 'Paused'),
     h('div', { class: 'acts' },
       h('button', { class: 'go', onclick: () => { d.close(); hooks.resume(); } }, 'Keep flying'),
       h('button', { class: 'plain', onclick: () => { d.close(); hooks.restart(); } }, 'Back to launch'),
-      h('button', { class: 'plain', onclick: () => { d.close(); hooks.fast(); hooks.resume(); } }, fast ? 'Back to normal time' : 'Speed up time four times'),
+      h('button', { class: 'plain', onclick: () => { d.close(); hooks.fast(); hooks.resume(); } }, fast ? 'Back to normal time' : 'Let time run four times faster'),
       h('button', { class: 'plain', onclick: () => { d.close(); hooks.photo(); } }, 'Take a photo'),
       h('button', { class: 'plain', onclick: () => { d.close(); hooks.smoke(); hooks.resume(); } }, smoke ? 'Smoke off' : 'Smoke on'),
       h('button', { class: 'plain', onclick: () => hooks.settings() }, 'Settings'),
