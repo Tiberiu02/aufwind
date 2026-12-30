@@ -11,8 +11,9 @@ in mat4 instanceMatrix;
 in vec4 aTint;
 #endif
 #ifdef GEAR
-in vec3 detail;
-out vec3 vDetail;
+in vec4 detail;
+uniform float uFold;
+out vec4 vDetail;
 out vec3 vLocal;
 #endif
 uniform mat4 modelMatrix;
@@ -29,6 +30,16 @@ void main() {
   vLocal = position;
 #endif
   vec3 n = normal;
+#ifdef GEAR
+  float ahead = 0.20 - position.z;
+  if (detail.z > 4.5 && uFold > 0.0 && ahead > 0.0) {
+    // the pilot stands: the seat and the empty leg cover hang down behind the legs
+    float a = uFold * 1.42 * smoothstep(0.0, 0.25, ahead), ca = cos(a), sa = sin(a);
+    vec2 q = vec2((position.y + 0.47) * mix(1.0, 0.65, uFold), -ahead * mix(1.0, detail.z > 5.5 ? 0.85 : 0.46, uFold));
+    p.yz = vec2(-0.47, 0.20 + 0.05 * uFold) + vec2(q.x * ca + q.y * sa, q.y * ca - q.x * sa);
+    n.yz = vec2(n.y * ca + n.z * sa, n.z * ca - n.y * sa);
+  }
+#endif
   vColor = color;
 #ifdef INSTANCED
   p = instanceMatrix * p;
@@ -54,8 +65,9 @@ uniform float uLit;
 uniform float uClip; // in the cockpit nothing closer than this is drawn
 uniform vec3 uGlow; // light that comes through the wing when it stands before the sun
 #ifdef GEAR
-in vec3 vDetail;
+in vec4 vDetail;
 in vec3 vLocal;
+uniform vec3 uTrim; // colour of the panels and stripes
 /** Tilts the normal as if the surface had the height h (metres). */
 vec3 bump(vec3 n, vec3 p, float h) {
   vec3 px = dFdx(p), py = dFdy(p), a = cross(py, n), b = cross(n, px);
@@ -70,7 +82,13 @@ void main() {
   if (!gl_FrontFacing) n = -n;
   vec3 base = vColor.rgb;
 #ifdef GEAR
-  if (vDetail.z > 0.5) {
+  if (vDetail.z > 2.5) {
+    float e = vDetail.z > 3.5 ? vDetail.y - abs(vDetail.x) : vDetail.x, w = fwidth(vDetail.x) * 0.6 + 1e-5, z = fwidth(vDetail.w) * 0.6 + 1e-5;
+    base = mix(base, uTrim, smoothstep(-w, w, e));
+    base *= 1.0 - 0.35 * smoothstep(w * 2.0 + 0.0015, w, abs(e)); // the seam
+    base = mix(vec3(0.013), base, smoothstep(0.0035 - z, 0.0035 + z, abs(vDetail.w)));
+  }
+  if (vDetail.z > 0.5 && vDetail.z < 2.5) {
     // webbing: ribs across, darker selvedge, two rows of stitches
     float u = abs(vDetail.x), along = vDetail.y, w = fwidth(along), near = 1.0 - smoothstep(0.0004, 0.0013, w), mid = 1.0 - smoothstep(0.0012, 0.004, w);
     base *= 1.0 + (vDetail.z > 1.5 ? 0.12 : 0.30) * near * sin(along * 3300.0 + u * 5.0);
@@ -79,9 +97,9 @@ void main() {
     base = mix(base, base * 0.4 + vec3(0.30), row * mix(0.45, dash, near) * mid * 0.75);
   } else if (vColor.a < 0.1) {
     // cloth: soft folds, and the fine squares of ripstop
-    float h = texture(uDetail, vLocal.xy * 1.7 + vLocal.z * vec2(1.1, 1.9)).b * 0.014 + texture(uDetail, vLocal.zy * 5.3 + vLocal.x * vec2(3.7, 2.9)).b * 0.0035;
+    float h = texture(uDetail, vLocal.xy * 1.7 + vLocal.z * vec2(1.1, 1.9)).b * 0.0075 + texture(uDetail, vLocal.zy * 5.3 + vLocal.x * vec2(3.7, 2.9)).b * 0.0022;
     float away = length(vRel);
-    n = bump(n, vRel, h * (1.0 - smoothstep(3.0, 9.0, away)));
+    n = bump(n, vRel, h * (1.0 - smoothstep(2.0, 7.0, away)));
     vec3 q = abs(fract(vLocal / 0.0048) - 0.5), fw = fwidth(vLocal) / 0.0048;
     float grid = max(max(smoothstep(0.40, 0.47, q.x) * (1.0 - smoothstep(0.1, 0.4, fw.x)), smoothstep(0.40, 0.47, q.y) * (1.0 - smoothstep(0.1, 0.4, fw.y))), smoothstep(0.40, 0.47, q.z) * (1.0 - smoothstep(0.1, 0.4, fw.z)));
     base *= 1.0 - 0.10 * grid;
@@ -114,6 +132,6 @@ export function solidMaterial(opts: { instanced?: boolean; gear?: boolean; side?
     vertexShader: d + VERT,
     fragmentShader: d + FRAG,
     side: opts.side ?? THREE.FrontSide,
-    uniforms: { uClip: { value: 0 }, uLit: { value: 1 }, uGlow: { value: new THREE.Vector3() } },
+    uniforms: { uClip: { value: 0 }, uLit: { value: 1 }, uGlow: { value: new THREE.Vector3() }, uTrim: { value: new THREE.Vector3() }, uFold: { value: 0 } },
   });
 }

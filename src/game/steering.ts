@@ -78,6 +78,12 @@ export class Steering {
     return o;
   }
 
+  /** The player turns with the brakes themselves. When they let go, `update` rolls out as after a key, or the wing would swing over to the other side and back. */
+  handed(dt: number) {
+    this.hold = 0;
+    this.exit = Math.min(5, this.exit + dt * 4);
+  }
+
   reset() {
     this.hold = this.exit = this.give = 0;
   }
@@ -91,7 +97,7 @@ export class Steering {
 export function easeHands(hands: { left: number; right: number; shift: number }, { bank, roll }: Feel, tighten = 0) {
   const diff = hands.right - hands.left, side = Math.sign(diff);
   if (!side) return;
-  const over = bank * side - (0.3 + 0.42 * Math.abs(diff) + tighten) + roll * side * 0.35;
+  const over = bank * side - (0.3 + 0.42 * Math.abs(diff) + tighten) + roll * side * 0.9; // in time, or the bank swings back and forth before it settles
   const f = clamp(1 - over / 0.22, 0.05, 1);
   if (side > 0) hands.right = hands.left + diff * f; else hands.left = hands.right - diff * f;
   if (hands.shift * bank > 0) hands.shift *= f;

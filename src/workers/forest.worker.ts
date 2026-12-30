@@ -224,11 +224,11 @@ async function plant(m: ForestRequest): Promise<ForestReply> {
       return true;
     });
   }
-  if (!m.lidar && m.roads.length) {
-    // nothing grows on the roads
+  if (m.roads.length) {
+    // nothing grows on the roads; where trees were measured, only trunks that would stand in the way are left out
     const g = new OffscreenCanvas(N, N).getContext('2d', { willReadFrequently: true })!, R = m.roads;
     g.lineCap = 'round';
-    for (let k = 0; k < R.length; k += 5) { g.lineWidth = (2 * (R[k + 4] + (dryLand(m) ? 0.8 : 2))) / mpp; g.beginPath(); g.moveTo(R[k] / mpp, R[k + 1] / mpp); g.lineTo(R[k + 2] / mpp, R[k + 3] / mpp); g.stroke(); }
+    for (let k = 0; k < R.length; k += 5) { g.lineWidth = (2 * (R[k + 4] + (laser ? 0.4 : dryLand(m) ? 0.8 : 2))) / mpp; g.beginPath(); g.moveTo(R[k] / mpp, R[k + 1] / mpp); g.lineTo(R[k + 2] / mpp, R[k + 3] / mpp); g.stroke(); }
     const on = g.getImageData(0, 0, N, N).data;
     trees = trees.filter((t) => on[(t.y * N + t.x) * 4 + 3] < 128);
   }

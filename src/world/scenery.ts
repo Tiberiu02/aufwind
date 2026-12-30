@@ -18,6 +18,7 @@ import type { Forest } from './forest';
 import type { Roads } from './roads';
 import { vectorUrl } from './sources';
 import type { Terrain } from './terrain';
+import { Surveyed, type Known } from './surveyed';
 import { chair, gondola, tram } from './vehicles';
 
 const Z = 14;
@@ -41,6 +42,10 @@ interface Tile {
   raised: number;
   look: number;
   used: number;
+  /** Where every house begins in the index, the index with all of them, and which make way for a surveyed one. */
+  from: Uint32Array | null;
+  whole: Uint32Array | null;
+  gone: Uint8Array | null;
 }
 
 interface Solid {
@@ -98,8 +103,9 @@ export class Scenery {
   forest: Forest | null = null;
   roads: Roads | null = null;
   falls: Falls | null = null;
+  private readonly real: Surveyed | null = null;
 
-  constructor(private readonly geo: GeoFrame, private readonly terrain: Terrain, private readonly q: Quality, private readonly alpineHouses: boolean, private readonly shadows: SunShadows, private readonly free: VectorRequest['free']) {
+  constructor(private readonly geo: GeoFrame, private readonly terrain: Terrain, private readonly q: Quality, private readonly alpineHouses: boolean, private readonly shadows: SunShadows, private readonly free: VectorRequest['free'], swiss = false) {
     this.worker = new Worker(new URL('../workers/vector.worker.ts', import.meta.url), { type: 'module' });
     this.worker.onmessage = (e: MessageEvent<VectorReply | RaiseReply>) => {
       const d = e.data;
@@ -108,6 +114,11 @@ export class Scenery {
       this.waits.delete(d.id);
       this.due = true;
     };
+    if (swiss && q.survey) {
+      this.real = new Surveyed(geo, terrain, q.survey, this.houseMat, shadows, free, (x, z) => this.houseAt(x, z));
+      this.real.onChange = (x0, z0, x1, z1) => { for (const t of this.tiles.values()) if (t.houses && t.ox < x1 && t.oz < z1 && t.ox + t.size > x0 && t.oz + t.size > z0) this.makeWay(t); this.nearX = 1e9; };
+      this.group.add(this.real.group);
+    }
     this.group.add(this.cableGroup);
     const ask = () => { if (!this.closed) vectorUrl().then((u) => { this.url = u; this.due = true; }, () => setTimeout(ask, 8000)); };
     ask();
@@ -163,19 +174,20 @@ export class Scenery {
       for (const [k, t] of this.tiles) if (t.state !== 'loading' && this.frame - t.used > 900) { this.dropTile(t); this.tiles.delete(k); }
       for (const t of this.tiles.values()) if (t.state === 'ready' && t.data) this.refreshHouses(t, cam);
     }
+    this.real?.update(dt, cam);
     this.moveCabins(cam);
   }
 
   /** Pieces that are still on their way. */
   get todo() {
-    let n = this.tiles.size ? 0 : 1;
+    let n = (this.tiles.size ? 0 : 1) + (this.real?.todo ?? 0);
     for (const t of this.tiles.values()) if (t.state === 'loading' || t.raising || (!t.ground && this.wanted(t))) n++;
     return n;
   }
 
   private loadTile(x: number, y: number) {
     const o = this.geo.tileOrigin(Z, x, y), key = `${x}/${y}`;
-    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size: this.geo.tileSize(Z), data: null, houses: null, caster: null, raising: false, ground: null, raised: 0, look: 0, used: this.frame };
+    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size: this.geo.tileSize(Z), data: null, houses: null, caster: null, raising: false, ground: null, raised: 0, look: 0, used: this.frame, from: null, whole: null, gone: null };
     this.tiles.set(key, t);
     void this.ask(Z, x, y, false).then((r) => {
       t.state = r.ok ? 'ready' : 'failed';
@@ -186,6 +198,11 @@ export class Scenery {
       for (const l of r.lines) this.addCable(l.kind, l.pts);
       this.roads?.add(key, r.roads);
       this.falls?.add(key, x, y, t.ox, t.oz, t.size, r.streams);
+      if (this.real) {
+        const n = r.outlineAt.length - 1, mid = new Float32Array(n * 2);
+        for (let i = 0; i < n; i++) { mid[i * 2] = t.ox + r.outline[r.outlineAt[i] * 2]; mid[i * 2 + 1] = t.oz + r.outline[r.outlineAt[i] * 2 + 1]; }
+        this.real.expect(mid);
+      }
     });
   }
 
@@ -241,6 +258,38 @@ export class Scenery {
   private readonly seat: [number, number] = [0, 0];
   private readonly mid: [number, number] = [0, 0];
 
+  /** Hides the houses in whose place a surveyed one stands, and brings back the others. */
+  private makeWay(t: Tile) {
+    const d = t.data, index = t.houses?.geometry.index;
+    if (!this.real || !d || !index || !t.from || !t.whole || !t.gone) return;
+    let changed = false;
+    for (let i = 0; i < t.gone.length; i++) {
+      const gone = this.real.covers(d.outline, d.outlineAt[i], d.outlineAt[i + 1], t.ox, t.oz) ? 1 : 0;
+      if (gone === t.gone[i]) continue;
+      t.gone[i] = gone;
+      changed = true;
+      const a = t.from[i], b = t.from[i + 1], to = index.array as Uint32Array;
+      if (gone) to.fill(0, a, b); else to.set(t.whole.subarray(a, b), a);
+      index.addUpdateRange(a, b - a);
+    }
+    if (changed) { index.needsUpdate = true; this.shadows.touch(); }
+  }
+
+  /** The house of the map in this place. */
+  private houseAt(x: number, z: number): Known | null {
+    for (const t of this.tiles.values()) {
+      if (!t.data || x < t.ox - 40 || z < t.oz - 40 || x > t.ox + t.size + 40 || z > t.oz + t.size + 40) continue;
+      const { outline: o, outlineAt: at, look } = t.data, px = x - t.ox, pz = z - t.oz;
+      for (let i = 0; i + 1 < at.length; i++) {
+        if (Math.abs(o[at[i] * 2] - px) > 150 || Math.abs(o[at[i] * 2 + 1] - pz) > 150) continue;
+        let inside = false;
+        for (let k = at[i], j = at[i + 1] - 1; k < at[i + 1]; j = k++) if (o[k * 2 + 1] > pz !== o[j * 2 + 1] > pz && px < ((o[j * 2] - o[k * 2]) * (pz - o[k * 2 + 1])) / (o[j * 2 + 1] - o[k * 2 + 1]) + o[k * 2]) inside = !inside;
+        if (inside) return { seed: look[i * 3], colour: look[i * 3 + 1] };
+      }
+    }
+    return null;
+  }
+
   private putHouses(t: Tile, r: RaiseReply) {
     this.takeHouses(t);
     const g = new THREE.BufferGeometry();
@@ -254,6 +303,7 @@ export class Scenery {
     m.position.set(t.ox, 0, t.oz);
     this.group.add(m);
     t.houses = m;
+    if (this.real) { t.from = r.from; t.whole = r.index.slice(); t.gone = new Uint8Array(r.from.length - 1); this.makeWay(t); }
     t.caster = new THREE.Mesh(g, this.shadows.solid);
     t.caster.position.copy(m.position);
     t.caster.frustumCulled = false;
@@ -450,6 +500,7 @@ export class Scenery {
         this.near.push({ x: H[i], z: H[i + 1], y0: y - 2, y1: y + Math.max(3, H[i + 5]), r: 0, tree: false, hl: H[i + 2], hw: H[i + 3], a: H[i + 4] });
       }
     }
+    this.real?.each(x, z, R, (cx, cz, hl, hw, a, y0, y1) => this.near.push({ x: cx, z: cz, y0: y0 - 2, y1, r: 0, tree: false, hl, hw, a }));
   }
 
   obstacle(x: number, y: number, z: number, r: number): 'tree' | 'house' | 'line' | null {
@@ -523,6 +574,7 @@ export class Scenery {
   dispose() {
     this.closed = true;
     this.worker.terminate();
+    this.real?.dispose();
     for (const t of this.tiles.values()) this.dropTile(t);
     this.cableGroup.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
     this.houseMat.dispose();

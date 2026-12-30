@@ -5,21 +5,15 @@
 import { approach, clamp, clamp01, damp } from '../core/math';
 import type { PilotInput } from './session';
 import { Centring, easeHands, LEVEL, Steering, type Feel } from './steering';
-
-export interface TouchZone {
-  id: number;
-  side: 0 | 1;
-  x0: number;
-  y0: number;
-  x: number;
-  y: number;
-}
+import { moveTo, pullOf, putDown, readHands, type Thumb } from './thumbs';
 
 export type Action = 'camera' | 'pause' | 'map' | 'restart' | 'recentre' | 'labels' | 'mute' | 'fast' | 'help' | 'ears' | 'photo' | 'smoke';
 
 const KEYMAP: Record<string, Action> = {
   KeyC: 'camera', KeyV: 'recentre', Escape: 'pause', KeyP: 'pause', KeyM: 'map', KeyR: 'restart', KeyL: 'labels', KeyN: 'mute', KeyT: 'fast', KeyH: 'help', KeyB: 'ears', KeyF: 'photo', KeyX: 'smoke',
 };
+
+const NONE = { left: 0, right: 0, shift: 0 };
 
 export class Input {
   readonly out: PilotInput = { brakeL: 0, brakeR: 0, shift: 0, bar: 0, launch: false };
@@ -30,7 +24,9 @@ export class Input {
   onAction: (a: Action) => void = () => {};
   onLook: (dx: number, dy: number) => void = () => {};
   onZoom: (d: number) => void = () => {};
-  readonly touches = new Map<number, TouchZone>();
+  readonly touches = new Map<number, Thumb>();
+  /** Nothing to steer yet: a drag anywhere looks around. */
+  free = false;
   /** True once the player has used a touch screen. */
   touchMode = matchMedia('(pointer: coarse)').matches;
   /** Set by the on-screen buttons. */
@@ -46,6 +42,10 @@ export class Input {
   private readonly steering = new Steering();
   private readonly centring = new Centring();
   private readonly hands = { left: 0, right: 0, shift: 0 };
+  /** Fingers put down on the small map or a button: a tap, or the start of a pull. */
+  private readonly maybe = new Map<number, { x: number; y: number }>();
+  private readonly full = [false, false];
+  private tremble = 0;
   private lookId = -1;
   private lx = 0;
   private ly = 0;
@@ -62,19 +62,28 @@ export class Input {
     addEventListener('keydown', this.down);
     addEventListener('keyup', this.up);
     addEventListener('blur', () => this.release());
-    el.addEventListener('pointerdown', this.pdown);
-    el.addEventListener('pointermove', this.pmove);
-    el.addEventListener('pointerup', this.pup);
-    el.addEventListener('pointercancel', this.pup);
+    addEventListener('pointerdown', this.pdown);
+    addEventListener('pointermove', this.pmove);
+    addEventListener('pointerup', this.pup);
+    addEventListener('pointercancel', this.pup);
     el.addEventListener('wheel', (e) => { if (this.enabled) { e.preventDefault(); this.onZoom(e.deltaY); } }, { passive: false });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
-    // iOS would otherwise zoom or scroll the page
-    el.addEventListener('touchmove', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+    // Otherwise iOS scrolls and zooms the page, shows its magnifying glass, and goes back a page when a thumb comes in over the edge.
+    for (const t of ['touchstart', 'touchmove'] as const) el.addEventListener(t, (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+    document.addEventListener('touchstart', () => {}, { passive: true }); // without it iOS does not show what is being pressed
+    let wide = innerWidth > innerHeight;
+    addEventListener('resize', () => { if (wide !== (wide = innerWidth > innerHeight)) { this.touches.clear(); this.recentreTilt(); } }); // the phone was turned: the thumbs are somewhere else now
+  }
+
+  /** Is a finger or the mouse holding the view? */
+  get looking() {
+    return this.lookId >= 0;
   }
 
   release() {
     this.keys.clear();
     this.touches.clear();
+    this.maybe.clear();
     this.launchButton = false;
     this.ears = false;
     this.lookId = this.pinchId = -1;
@@ -97,16 +106,14 @@ export class Input {
 
   private readonly pdown = (e: PointerEvent) => {
     if (!this.enabled) return;
-    if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+    const touch = e.pointerType !== 'mouse';
+    if (e.target !== this.el) {
+      if (touch && (e.target as Element).closest?.('.minimap, .tools')) this.maybe.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      return;
+    }
+    if (touch) {
       this.touchMode = true;
-      const u = e.clientX / innerWidth;
-      const side = u < 0.42 ? 0 : u > 0.58 ? 1 : -1;
-      const taken = [...this.touches.values()].some((t) => t.side === side);
-      if (side >= 0 && !taken) {
-        this.touches.set(e.pointerId, { id: e.pointerId, side: side as 0 | 1, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY });
-        this.capture(e);
-        return;
-      }
+      if (this.grab(e.pointerId, e.clientX, e.clientY)) { this.capture(e); return; }
     }
     if (this.lookId >= 0 && this.pinchId < 0) {
       // a second finger in the middle zooms
@@ -122,23 +129,49 @@ export class Input {
       this.capture(e);
     }
   };
+  /** Left and right belong to the brakes, the middle to the camera. True if the finger is taken care of. */
+  private grab(id: number, x: number, y: number) {
+    const u = x / innerWidth, side = u < 0.42 ? 0 : u > 0.58 ? 1 : -1;
+    if (side < 0 || this.free) return false;
+    for (const t of this.touches.values()) if (t.side === side) {
+      if (!t.until) return true; // the ball of the hand, or a finger too many
+      this.touches.delete(t.id);
+    }
+    this.touches.set(id, putDown(this.touches.values(), id, side as 0 | 1, x, y, innerHeight));
+    return true;
+  }
   private capture(e: PointerEvent) {
     try { this.el.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
   }
   private readonly pmove = (e: PointerEvent) => {
     const t = this.touches.get(e.pointerId);
-    if (t) { t.x = e.clientX; t.y = e.clientY; return; }
+    if (t) { moveTo(t, e.clientX, e.clientY); return; }
+    const m = this.maybe.get(e.pointerId);
+    if (m) {
+      if (Math.abs(e.clientY - m.y) < 14) return;
+      this.maybe.delete(e.pointerId);
+      if (this.enabled && this.grab(e.pointerId, m.x, m.y)) this.pmove(e);
+      return;
+    }
     if (this.pinchId >= 0 && (e.pointerId === this.lookId || e.pointerId === this.pinchId)) {
       if (e.pointerId === this.lookId) { this.lx = e.clientX; this.ly = e.clientY; } else { this.px = e.clientX; this.py = e.clientY; }
       this.setPinch(Math.hypot(this.lx - this.px, this.ly - this.py));
       return;
     }
-    if (e.pointerId !== this.lookId) return;
+    if (e.pointerId !== this.lookId) {
+      // a thumb that was already there when the flight began or went on
+      if (e.pointerType === 'touch' && e.target === this.el) this.pdown(e);
+      return;
+    }
     this.onLook(e.clientX - this.lx, e.clientY - this.ly);
     this.lx = e.clientX; this.ly = e.clientY;
   };
   private readonly pup = (e: PointerEvent) => {
-    this.touches.delete(e.pointerId);
+    this.maybe.delete(e.pointerId);
+    const t = this.touches.get(e.pointerId);
+    // Slipping off the lower edge in the middle of a flare is not letting go.
+    if (t && e.type === 'pointerup' && e.clientY > innerHeight - 10 && pullOf(t) > 0.7) t.until = performance.now() + 1500;
+    else this.touches.delete(e.pointerId);
     if (e.pointerId === this.lookId) this.lookId = -1;
     if (this.lookId < 0 || e.pointerId === this.pinchId) this.pinchId = -1;
   };
@@ -159,19 +192,15 @@ export class Input {
   }
   private readonly orient = (e: DeviceOrientationEvent) => {
     if (e.beta === null || e.gamma === null) return;
-    const a = screen.orientation?.angle ?? 0;
+    const a = screen.orientation?.angle ?? (window as unknown as { orientation?: number }).orientation ?? 0; // the second one before iOS 16.4
     // roll of the screen about the viewing direction
     const v = a === 90 ? e.beta : a === 270 || a === -90 ? -e.beta : a === 180 ? -e.gamma : e.gamma;
     if (this.tilt0 === null) this.tilt0 = clamp(v, -20, 20);
-    this.tilt = clamp((v - this.tilt0) / 24, -1, 1);
+    const d = v - this.tilt0;
+    this.tilt = clamp((Math.sign(d) * Math.max(0, Math.abs(d) - 2)) / 22, -1, 1); // nobody holds a phone perfectly still
   };
   recentreTilt() {
     this.tilt0 = null;
-  }
-
-  /** Travel in pixels for a full pull on the touch brakes. */
-  get touchTravel() {
-    return clamp(innerHeight * 0.3, 90, 190);
   }
 
   update(dt: number, feel: Feel = LEVEL) {
@@ -207,31 +236,23 @@ export class Input {
     }
     if (this.tiltOn) ask += this.tilt;
 
-    // ---- keys, stick and tilt ask for a turn; the steering works out the hands
-    const tighten = this.assist ? this.centring.update(dt, feel.climb) : 0;
-    const st = this.steering.update(dt, clamp(ask, -1, 1), has('ShiftLeft', 'ShiftRight') && dir !== 0, feel, tighten);
-    sh = st.shift;
-    bl = Math.max(bl, this.both, this.both * 0.75 + st.left);
-    br = Math.max(br, this.both, this.both * 0.75 + st.right);
+    // ---- touch: each thumb is a brake handle
+    const tighten = this.assist ? this.centring.update(dt, feel.climb) : 0, h = this.hands;
+    for (const t of this.touches.values()) if (t.until && performance.now() > t.until) this.touches.delete(t.id);
+    readHands(this.touches.values(), h);
+    this.feelHandles(dt, h, feel);
+    const turning = Math.abs(h.right - h.left) > 0.02 || Math.abs(h.shift) > 0.05;
+    if (this.assist) { easeHands(h, feel, tighten); if (turning) this.steering.handed(dt); }
+
+    // ---- keys, stick and tilt ask for a turn; the steering works out the hands, and levels the wing afterwards
+    ask = clamp(ask, -1, 1);
+    const st = turning && Math.abs(ask) < 0.02 ? NONE : this.steering.update(dt, ask, has('ShiftLeft', 'ShiftRight') && dir !== 0, feel, tighten);
+    const both = Math.max(this.both, Math.min(h.left, h.right));
+    sh = clamp(st.shift + h.shift, -1, 1);
+    bl = Math.max(bl, h.left, this.both, both * 0.75 + st.left);
+    br = Math.max(br, h.right, this.both, both * 0.75 + st.right);
     if (has('KeyQ')) bl = Math.max(bl, 0.75);
     if (has('KeyE')) br = Math.max(br, 0.75);
-
-    // ---- touch: each thumb is a brake handle
-    let tl = 0, tr = 0, tx = 0, n = 0;
-    for (const t of this.touches.values()) {
-      const pull = clamp01((t.y - t.y0) / this.touchTravel);
-      if (t.side === 0) tl = pull; else tr = pull;
-      tx += clamp((t.x - t.x0) / (this.touchTravel * 0.75), -1, 1);
-      n++;
-    }
-    if (n) {
-      const h = this.hands;
-      h.left = ease(tl); h.right = ease(tr);
-      h.shift = clamp((h.right - h.left) * 1.5 + (tx / n) * 0.9, -1, 1);
-      if (this.assist) easeHands(h, feel, tighten);
-      bl = Math.max(bl, h.left); br = Math.max(br, h.right);
-      sh = clamp(sh + h.shift, -1, 1);
-    }
     bar = Math.max(bar, this.barButton);
     go ||= this.launchButton;
 
@@ -250,10 +271,18 @@ export class Input {
     return o;
   }
 
+  /** What a hand would notice, on phones that can shake: the end of the travel, and a brake going soft before the stall. */
+  private feelHandles(dt: number, h: { left: number; right: number }, feel: Feel) {
+    for (const k of [0, 1]) {
+      const p = k ? h.right : h.left;
+      if (p > 0.985 && !this.full[k]) { this.full[k] = true; navigator.vibrate?.(9); } else if (p < 0.9) this.full[k] = false;
+    }
+    this.tremble -= dt;
+    if (this.tremble <= 0 && !this.assist && ((h.left > 0.3 && feel.soft(-1) > 0.25) || (h.right > 0.3 && feel.soft(1) > 0.25))) { this.tremble = 0.12; navigator.vibrate?.(14); }
+  }
+
   private setPinch(v: number) {
     if (this.pinch > 0 && v > 0) this.onZoom((this.pinch - v) * 3);
     this.pinch = v;
   }
 }
-
-const ease = (v: number) => (v < 0.06 ? 0 : (v - 0.06) / 0.94);

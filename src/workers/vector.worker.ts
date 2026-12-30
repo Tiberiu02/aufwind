@@ -8,7 +8,7 @@ import { VectorTile, type VectorTileFeature } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { fill } from '../world/sources';
 import { COVER, COVER_N } from './cover';
-import { plan, raise, type HouseMesh, type Plan, type Pt } from './houses';
+import { plan, raise, type Plan, type Pt, type Row } from './houses';
 import { noRoads, readRoads, readStreams, type Block, type RoadSet, type StreamSet } from './roads';
 
 export interface VectorRequest {
@@ -36,7 +36,7 @@ export interface RaiseRequest {
   roofs: Uint8Array;
   alpine: boolean;
 }
-export interface RaiseReply extends HouseMesh {
+export interface RaiseReply extends Row {
   id: number;
 }
 /** The tile is gone. */
@@ -63,6 +63,8 @@ export interface VectorReply {
   /** Outlines of the houses, x, z in metres from the tile corner; the first point of each, plus the total. */
   outline: Float32Array;
   outlineAt: Uint32Array;
+  /** Per house: its number, its colour on the map or -1, floor area. */
+  look: Float64Array;
   cover: Uint8Array;
   /** Cableways: kind and local x, z pairs. */
   lines: { kind: string; pts: number[] }[];
@@ -111,16 +113,16 @@ ctx.onmessage = async (e: MessageEvent<VectorRequest | RaiseRequest | ForgetRequ
   if ('forget' in m) { plans.delete(m.forget); return; }
   if ('raise' in m) {
     const r: RaiseReply = { id: m.id, ...raise(plans.get(m.key) ?? [], m.ground, m.roofs, m.alpine) };
-    ctx.postMessage(r, [r.position.buffer, r.normal.buffer, r.wall.buffer, r.color.buffer, r.index.buffer]);
+    ctx.postMessage(r, [r.position.buffer, r.normal.buffer, r.wall.buffer, r.color.buffer, r.index.buffer, r.from.buffer]);
     return;
   }
-  const out: VectorReply = { id: m.id, ok: false, houses: new Float32Array(0), outline: new Float32Array(0), outlineAt: new Uint32Array(1), cover: new Uint8Array(COVER_N * COVER_N), lines: [], roads: noRoads(), streams: { at: new Uint32Array(1), pts: new Float32Array(0), big: new Uint8Array(0) }, labels: [] };
+  const out: VectorReply = { id: m.id, ok: false, houses: new Float32Array(0), outline: new Float32Array(0), outlineAt: new Uint32Array(1), look: new Float64Array(0), cover: new Uint8Array(COVER_N * COVER_N), lines: [], roads: noRoads(), streams: { at: new Uint32Array(1), pts: new Float32Array(0), big: new Uint8Array(0) }, labels: [] };
   try {
     const b = await download(fill(m.url, m.z, m.x, m.y), (r) => r.arrayBuffer());
     out.ok = true;
     if (b) read(new VectorTile(new PbfReader(new Uint8Array(b))), m, out);
   } catch { /* reported through ok = false */ }
-  ctx.postMessage(out, [out.houses.buffer, out.outline.buffer, out.outlineAt.buffer, out.cover.buffer, out.roads.info.buffer, out.roads.at.buffer, out.roads.pts.buffer, out.roads.parked.buffer, out.streams.at.buffer, out.streams.pts.buffer, out.streams.big.buffer]);
+  ctx.postMessage(out, [out.houses.buffer, out.outline.buffer, out.outlineAt.buffer, out.look.buffer, out.cover.buffer, out.roads.info.buffer, out.roads.at.buffer, out.roads.pts.buffer, out.roads.parked.buffer, out.streams.at.buffer, out.streams.pts.buffer, out.streams.big.buffer]);
 };
 
 function read(vt: VectorTile, m: VectorRequest, out: VectorReply) {
@@ -175,6 +177,7 @@ function read(vt: VectorTile, m: VectorRequest, out: VectorReply) {
   out.houses = new Float32Array(houses);
   out.outline = new Float32Array(outline);
   out.outlineAt = new Uint32Array(at);
+  out.look = new Float64Array(list.flatMap((b) => [b.seed, b.colour, b.area]));
   const blocks: Block[] = [];
   for (let i = 0; i < houses.length; i += 6) blocks.push({ cx: houses[i], cz: houses[i + 1], hl: houses[i + 2], hw: houses[i + 3], a: houses[i + 4] });
   out.roads = readRoads(vt, m.ox, m.oz, S, blocks);

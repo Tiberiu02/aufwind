@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { defineConfig, type Plugin } from 'vite';
+import type { Plugin } from 'vite';
+import { defineConfig } from 'vitest/config';
 
 /** Writes the service worker, which has to know all parts of this edition of the program. */
 const keeper: Plugin = {
@@ -19,5 +20,6 @@ export default defineConfig({
     chunkSizeWarningLimit: 900,
   },
   worker: { format: 'es' },
+  test: { testTimeout: 40000 },
   server: { host: '127.0.0.1', port: 5173 },
 });

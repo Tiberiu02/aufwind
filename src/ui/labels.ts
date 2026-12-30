@@ -6,17 +6,21 @@ import type { World } from '../game/world';
 
 interface Item {
   name: string;
-  sub: string;
+  ele: number;
   x: number;
   y: number;
   z: number;
   weight: number;
   peak: boolean;
   alpha: number;
+  /** Not hidden by the terrain, and not in the way of a more important name. */
   seen: boolean;
+  on: boolean;
+  /** Pixels between its place and the name. */
+  lift: number;
   check: number;
   mine?: boolean;
-  text?: { key: number; img: HTMLCanvasElement; w: number; scale: number };
+  text?: { key: string; img: HTMLCanvasElement; w: number; scale: number };
 }
 
 export class Labels {
@@ -48,7 +52,7 @@ export class Labels {
 
   private add(name: string, ele: number, x: number, z: number, peak: boolean, weight: number) {
     if (this.items.some((i) => i.peak === peak && (i.name === name || Math.hypot(i.x - x, i.z - z) < (peak ? 700 : 400)))) return;
-    this.items.push({ name, sub: peak && ele ? this.units.altText(ele) : '', x, y: ele, z, weight, peak, alpha: 0, seen: false, check: Math.random() * 0.5 });
+    this.items.push({ name, ele: peak ? ele : 0, x, y: ele, z, weight, peak, alpha: 0, seen: false, on: false, lift: 0, check: Math.random() * 0.5 });
   }
 
   /**
@@ -78,18 +82,16 @@ export class Labels {
       const d = Math.hypot(i.x - p.x, i.z - p.z);
       const far = i.peak ? 60000 : 9000 * (0.6 + i.weight * 0.35);
       if (!i.peak && !i.y) { i.y = world.heightAt(i.x, i.z) + 25; if (i.y < 26) i.y = 0; }
-      const top = i.peak ? i.y : i.y;
-      const drop = (d * d) / 14866000;
-      this.v.set(i.x, top - drop, i.z);
+      this.v.set(i.x, i.y - (d * d) / 14866000, i.z);
       const depth = this.v.applyMatrix4(cam.matrixWorldInverse).z;
-      if (depth > -300 || d > far) { i.alpha = 0; continue; }
+      if (depth > -300 || d > far) { i.alpha = 0; i.on = false; continue; }
       this.v.applyMatrix4(cam.projectionMatrix);
       const sx = (this.v.x * 0.5 + 0.5) * W, sy = (-this.v.y * 0.5 + 0.5) * H;
-      if (sx < -40 || sx > W + 40 || sy < 30 || sy > H - 10) { i.alpha = 0; continue; }
+      if (sx < -40 || sx > W + 40 || sy < 30 || sy > H - 10) { i.alpha = 0; i.on = false; continue; }
       i.check -= dt;
       if (i.check <= 0) { if (i.peak && !i.mine && this.owned(i.name, i.x, i.z)) { i.mine = true; i.text = undefined; } i.check = 0.45; i.seen = this.visible(i, p, d, world); }
-      i.alpha = damp(i.alpha, i.seen ? 1 : 0, 5, dt);
-      if (i.alpha > 0.03) shown.push({ i, sx, sy, d, score: i.weight * 9000 + (i.peak ? i.y * 3 : 0) - d * 0.4 });
+      // what is on show has the first claim to its place, or two names would keep changing over
+      if (i.seen || i.alpha > 0.03) shown.push({ i, sx, sy, d, score: i.weight * 9000 + (i.peak ? i.y * 3 : 0) - d * 0.4 + (i.on ? 6000 : 0) });
     }
     shown.sort((a, b) => b.score - a.score);
     const boxes: [number, number, number, number][] = covered.slice();
@@ -104,44 +106,46 @@ export class Labels {
     }
     const small = W < 700 || H < 420, size = small ? 11 : 13, max = small ? 9 : 16;
     let n = 0;
-    for (const s of shown) {
-      if (n >= max) break;
-      const t = this.text(s.i, size), w = t.w, lift = s.i.peak ? 26 : 16, hh = s.i.sub ? size * 2.4 : size * 1.4;
-      let y = s.sy - lift;
+    for (const { i, sx, sy, d } of shown) {
+      const t = this.text(i, size), w = t.w, hh = i.ele ? size * 2.4 : size * 1.4, usual = i.peak ? 26 : 16;
+      let lift = usual;
       // Under the instrument at the top the name moves closer to its peak, if there is room.
-      for (const q of covered) if (q[1] < H * 0.3 && s.sx - w / 2 < q[2] && s.sx + w / 2 > q[0] && y - hh < q[3] + 2 && s.sy - 6 > q[3] + 2 + hh) y = Math.max(y, q[3] + 3 + hh);
-      const b: [number, number, number, number] = [s.sx - w / 2, y - hh, s.sx + w / 2, y + 4];
-      if (b[1] < 4 || (left && b[0] < left + 6) || (right && b[2] > W - right - 6) || boxes.some((q) => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1])) continue;
-      boxes.push(b);
-      n++;
-      g.globalAlpha = s.i.alpha * clamp01(1.25 - s.d / (s.i.peak ? 60000 : 16000));
+      for (const q of covered) if (q[1] < H * 0.3 && sx - w / 2 < q[2] && sx + w / 2 > q[0] && sy - lift - hh < q[3] + 2 && sy - 6 > q[3] + 2 + hh) lift = Math.min(lift, sy - q[3] - 3 - hh);
+      i.lift = i.alpha > 0.03 ? damp(i.lift, lift, 8, dt) : lift;
+      const y = sy - i.lift, gap = i.on ? 0 : 7; // a newcomer needs a little more room
+      const b: [number, number, number, number] = [sx - w / 2, y - hh, sx + w / 2, y + 4];
+      i.on = i.seen && n < max && b[1] >= 4 && !(left && b[0] < left + 6 + gap) && !(right && b[2] > W - right - 6 - gap) && !boxes.some((q) => b[0] - gap < q[2] && b[2] + gap > q[0] && b[1] - gap < q[3] && b[3] + gap > q[1]);
+      if (i.on) { boxes.push(b); n++; }
+      i.alpha = damp(i.alpha, i.on ? 1 : 0, i.on ? 5 : 10, dt);
+      if (i.alpha < 0.03) continue;
+      g.globalAlpha = i.alpha * clamp01(1.25 - d / (i.peak ? 60000 : 16000)) * clamp01((sy - 30) / 25);
       g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 1;
-      g.beginPath(); g.moveTo(s.sx, y + 4); g.lineTo(s.sx, s.sy - 2); g.stroke();
-      g.drawImage(t.img, s.sx - t.img.width / t.scale / 2, y + 6 - t.img.height / t.scale, t.img.width / t.scale, t.img.height / t.scale);
+      g.beginPath(); g.moveTo(sx, y + 4); g.lineTo(sx, sy - 2); g.stroke();
+      g.drawImage(t.img, sx - t.img.width / t.scale / 2, y + 6 - t.img.height / t.scale, t.img.width / t.scale, t.img.height / t.scale);
     }
     g.globalAlpha = 1;
   }
 
-  /** Name and height as a small picture, drawn once: writing text is slow, and it never changes. */
   /** 0.5 once the typeface is there; asking is slow. */
   private lettered = 0;
 
+  /** Name and height as a small picture, drawn once: writing text is slow. */
   private text(i: Item, size: number) {
-    const scale = Math.min(2, devicePixelRatio || 1), key = size * 10 + scale + (this.lettered ||= document.fonts?.check('700 13px "Istok Web"') ? 0.5 : 0);
+    const scale = Math.min(2, devicePixelRatio || 1), sub = i.ele ? this.units.altText(i.ele) : '', key = `${size} ${scale} ${this.lettered ||= document.fonts?.check('700 13px "Istok Web"') ? 0.5 : 0} ${sub}`;
     if (i.text?.key === key) return i.text;
     const img = document.createElement('canvas'), g = img.getContext('2d')!, bold = `700 ${size}px "Istok Web", sans-serif`, thin = `400 ${size - 1}px "Istok Web", sans-serif`;
     g.font = bold;
-    const w = Math.max(g.measureText(i.name).width, 30) + (i.mine ? size * 2 + 12 : 12), h = (i.sub ? size * 2.4 : size * 1.4) + 6;
+    const w = Math.max(g.measureText(i.name).width, 30) + (i.mine ? size * 2 + 12 : 12), h = (sub ? size * 2.4 : size * 1.4) + 6;
     img.width = Math.ceil(w * scale); img.height = Math.ceil(h * scale);
     g.scale(scale, scale);
     g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
     g.lineWidth = 3; g.strokeStyle = 'rgba(8,20,34,.55)'; g.fillStyle = '#fff';
-    const base = h - 6, up = i.sub ? base - size * 1.05 : base;
+    const base = h - 6, up = sub ? base - size * 1.05 : base;
     g.font = bold; g.strokeText(i.name, w / 2, up); g.fillText(i.name, w / 2, up);
     if (i.mine) { // a small flag beside the name
       const x = w / 2 - g.measureText(i.name).width / 2 - 5; g.beginPath(); g.moveTo(x, up); g.lineTo(x, up - size * 0.95); g.lineTo(x - size * 0.75, up - size * 0.65); g.lineTo(x, up - size * 0.35); g.stroke(); g.fillStyle = '#f5c400'; g.fill(); g.fillStyle = '#fff';
     }
-    if (i.sub) { g.font = thin; g.strokeText(i.sub, w / 2, base); g.fillText(i.sub, w / 2, base); }
+    if (sub) { g.font = thin; g.strokeText(sub, w / 2, base); g.fillText(sub, w / 2, base); }
     return (i.text = { key, img, w, scale });
   }
 
