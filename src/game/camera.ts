@@ -1,12 +1,117 @@
 /** Camera positions: behind the glider, in the pilot's head, free orbit and a spectator on the hill. */
 import * as THREE from 'three';
-import { DEG, clamp, damp, lerp, smoothstep, wrapPi } from '../core/math';
+import { DEG, TAU, clamp, clamp01, damp, lerp, noise3, smoothstep, wrapPi } from '../core/math';
+import { Spring, SpringTurn } from '../core/spring';
 import type { GliderView } from '../render/gliderView';
 import type { Session } from './session';
 
 export type CameraMode = 'chase' | 'pilot' | 'orbit' | 'spectator';
 export const CAMERA_MODES: CameraMode[] = ['chase', 'pilot', 'orbit', 'spectator'];
 export const CAMERA_NAMES: Record<CameraMode, string> = { chase: 'Follow', pilot: 'Pilot', orbit: 'Orbit', spectator: 'Spectator' };
+
+/** Vertical field of view: tall pictures need a wider one to keep the horizon useful, very wide ones a narrower one or their sides look stretched. */
+export const lens = (deg: number, aspect: number) => aspect >= 1 && aspect <= 1.8 ? deg : Math.min(92, (2 * Math.atan(Math.tan((deg * DEG) / 2) * (aspect < 1 ? Math.pow(aspect, -0.62) : Math.pow(1.8 / aspect, 0.45)))) / DEG);
+
+const lerpAngle = (a: number, b: number, t: number) => a + wrapPi(b - a) * t;
+
+/** The glider as somebody who films it follows it: a touch late when it speeds up or turns in, so that this can be seen, and blind to the small leaps between the phases of a flight. */
+export class Subject {
+  readonly at = new THREE.Vector3();
+  heading = 0;
+  /** 0 on foot, 1 in flight. */
+  air = 0;
+  private readonly axes = [new Spring(5.5, 1), new Spring(5.5, 1), new Spring(5.5, 1)];
+  private readonly last = [0, 0, 0];
+  private way = 0;
+  private readonly course = new Spring(3.4, 0.55);
+  private readonly lifted = new Spring(2.4);
+
+  /** @param dt time that has passed for the glider */
+  update(dt: number, s: Session, fresh: boolean) {
+    const g = s.g, p = g.pos, v = g.vel, { axes, last } = this, flying = s.phase === 'fly';
+    const off = [0, 1, 2].map((i) => p[i] - last[i] - v[i] * dt), leap = Math.hypot(off[0], off[1], off[2]);
+    if (leap > 1.5) fresh = true;
+    axes.forEach((a, i) => {
+      if (!fresh && leap > 0.015 + 15 * dt * dt) a.shift(off[i]);
+      if (fresh) a.set(p[i], v[i]); else a.to(p[i], dt);
+      last[i] = p[i];
+    });
+    this.at.set(axes[0].at, axes[1].at, axes[2].at);
+    this.air = fresh ? this.lifted.set(flying ? 1 : 0) : this.lifted.to(flying ? 1 : 0, dt);
+    const way = lerpAngle(g.heading, Math.atan2(v[0], -v[2]), 0.35 * smoothstep(2, 6, Math.hypot(v[0], v[2]))), c = lerpAngle(s.heading, way, clamp01(this.air)), turned = wrapPi(c - this.way);
+    if (Math.abs(turned) > 0.01 + 2.5 * dt) this.course.shift(turned);
+    this.way = c;
+    if (fresh) {
+      const [x, y, z, w] = g.q, [a, b, d] = g.w; // the upward part of the spin turns to the left
+      this.heading = this.course.set(c, flying ? -2 * (x * y + w * z) * a - (1 - 2 * (x * x + z * z)) * b - 2 * (y * z - w * x) * d : 0);
+    } else this.heading = this.course.turn(c, dt);
+    return fresh;
+  }
+
+  /** Where it will be in a moment. */
+  soon(sec: number, out: THREE.Vector3) {
+    const a = this.axes;
+    return out.set(a[0].speed * sec, a[1].speed * sec, a[2].speed * sec);
+  }
+}
+
+/** Keeps the camera out of the ground, the trees and the houses, and the view to the glider free: it climbs and comes closer. */
+export class Room {
+  /** 0 the place that was wanted, 1 high above and close. */
+  private readonly out = new Spring(5);
+  private goal = 0;
+  private hold = 0;
+  private yaw = 0;
+  private readonly a = new THREE.Vector3();
+  private readonly b = new THREE.Vector3();
+
+  constructor(private readonly heightAt: (x: number, z: number) => number, private readonly solid: (x: number, y: number, z: number) => boolean) {}
+
+  private spot(out: THREE.Vector3, c: THREE.Vector3, yaw: number, el: number, dist: number, e: number, k = 1) {
+    el = lerp(el, 1.35, e); dist *= (1 - 0.45 * e) * k;
+    const h = Math.cos(el) * dist;
+    return out.set(c.x - Math.sin(yaw) * h, c.y + Math.sin(el) * dist, c.z + Math.cos(yaw) * h);
+  }
+
+  private free(c: THREE.Vector3, yaw: number, el: number, dist: number, e: number) {
+    for (const k of [1, 0.72, 0.48, 0.28]) {
+      const p = this.spot(this.a, c, yaw, el, dist, e, k), h = p.y - this.heightAt(p.x, p.z);
+      if (h < 0.2 + 1.2 * k) return false;
+      if (k > 0.5 && h < 45 && this.solid(p.x, p.y, p.z)) return false;
+    }
+    return true;
+  }
+
+  /** How far it has to give way, 0..1. */
+  need(c: THREE.Vector3, yaw: number, el: number, dist: number) {
+    if (this.free(c, yaw, el, dist, 0)) return 0;
+    let a = 0, b = 0;
+    while (b < 1 && !this.free(c, yaw, el, dist, b)) { a = b; b += 0.09; }
+    for (let i = 0; i < 4; i++) { const m = (a + b) / 2; if (this.free(c, yaw, el, dist, m)) b = m; else a = m; }
+    return Math.min(1, b);
+  }
+
+  /**
+   * Puts the camera at a distance from `c`, seen from there against the direction `yaw` and `el` above it.
+   * @param ahead way that `c` makes in the next moment
+   */
+  place(cam: THREE.Vector3, c: THREE.Vector3, yaw: number, el: number, dist: number, ahead: THREE.Vector3, dt: number, fresh: boolean) {
+    const { out } = this, turn = fresh || dt <= 0 ? 0 : clamp((wrapPi(yaw - this.yaw) / dt) * 0.9, -1, 1);
+    let n = this.need(c, yaw, el, dist);
+    if (!fresh) for (const k of [0.45, 1]) n = Math.max(n, this.need(this.b.copy(c).addScaledVector(ahead, k), yaw + turn * k, el, dist));
+    this.yaw = yaw;
+    if (fresh) this.goal = out.set(n);
+    else {
+      // quickly out of the way, slowly back, and not at once: there may be another tree
+      this.hold = n >= this.goal - 0.01 ? 0.8 : this.hold - dt;
+      if (n > this.goal || this.hold <= 0) this.goal = n;
+      out.rate = this.goal > out.at ? 4.5 : 1.6;
+      out.to(this.goal, dt);
+    }
+    this.spot(cam, c, yaw, el, dist, clamp01(out.at));
+    cam.y = Math.max(cam.y, this.heightAt(cam.x, cam.z) + 0.6);
+  }
+}
 
 export class CameraRig {
   mode: CameraMode = 'chase';
@@ -15,26 +120,46 @@ export class CameraRig {
   yaw = 0;
   pitch = 0;
   private idle = 9;
-  private heading = 0;
-  private readonly pos = new THREE.Vector3();
-  private readonly target = new THREE.Vector3();
-  private readonly spot = new THREE.Vector3();
-  private readonly q = new THREE.Quaternion();
+  private home = false;
   private fresh = true;
-  private spotAge = 99;
-  private shake = 0;
-  private raise = 0;
+  private readonly subject = new Subject();
+  private readonly room: Room;
+  // the head or the camera follows the hand on the screen
+  private readonly side = new Spring(20);
+  private readonly nod = new Spring(20);
+  private readonly near = new Spring(9);
+  private readonly tilt = new Spring(5);
+  private readonly glance = new Spring(4);
+  private north = 0;
   private stroll = 0;
+  private round = 1;
+  // pilot
+  private readonly head = new SpringTurn(7);
+  private readonly neck = [new Spring(14, 1), new Spring(14, 1), new Spring(14, 1)];
+  private shake = 0;
+  private bob = 0;
+  private stride = 0;
+  // spectator
+  private readonly spot = new THREE.Vector3();
+  private spotAge = 0;
+  private lost = 0;
+
+  private readonly target = new THREE.Vector3();
+  private readonly v = new THREE.Vector3();
+  private readonly q = new THREE.Quaternion();
+  private readonly e = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  /** @param blocked whether a point lies inside a building */
-  constructor(readonly cam: THREE.PerspectiveCamera, private readonly heightAt: (x: number, z: number) => number, private readonly blocked: (x: number, y: number, z: number) => boolean = () => false) {}
+  /** @param solid whether a point lies inside a building or a tree */
+  constructor(readonly cam: THREE.PerspectiveCamera, private readonly heightAt: (x: number, z: number) => number, private readonly solid: (x: number, y: number, z: number) => boolean = () => false) {
+    this.room = new Room(heightAt, solid);
+  }
 
   set(mode: CameraMode) {
     this.mode = mode;
     this.fresh = true;
     this.yaw = this.pitch = 0;
-    this.spotAge = 99;
+    this.home = false;
   }
 
   next() {
@@ -48,110 +173,119 @@ export class CameraRig {
     this.yaw = this.mode === 'orbit' || this.mode === 'chase' ? wrapPi(this.yaw - dx * k) : clamp(this.yaw - dx * k, -2.6, 2.6);
     this.pitch = clamp(this.pitch - dy * k, this.mode === 'pilot' ? -1.35 : -1.45, 1.35);
     this.idle = 0;
+    this.home = false;
   }
 
   scroll(d: number) {
     this.zoom = clamp(this.zoom * Math.exp(d * 0.0012), 0.35, 4);
   }
 
+  /** Look ahead again. */
   reset() {
-    this.yaw = this.pitch = 0;
+    this.home = true;
   }
 
-  update(dt: number, s: Session, view: GliderView) {
-    const { cam } = this, g = s.g;
+  /**
+   * @param dt time since the last picture
+   * @param pace how fast time passes for the glider: more than 1 in fast motion, 0 while it stands still
+   */
+  update(dt: number, s: Session, view: GliderView, pace = 1) {
+    const { cam, mode, target, side, nod, near, tilt } = this, g = s.g, flow = dt * pace, flying = s.phase === 'fly';
     this.idle += dt;
-    if (this.mode !== 'orbit' && this.idle > 2.2) {
-      this.yaw = damp(this.yaw, 0, 1.6, dt);
-      this.pitch = damp(this.pitch, 0, 1.6, dt);
+    // Some time after the last look around the view swings back, without haste.
+    if (this.home || (mode !== 'orbit' && this.idle > 2.2)) {
+      const k = (this.home ? 3 : smoothstep(2.2, 3.4, this.idle)) * dt;
+      this.yaw -= clamp(this.yaw * 1.6, -1.1, 1.1) * k;
+      this.pitch -= clamp(this.pitch * 1.6, -1.1, 1.1) * k;
     }
-    // Portrait phones need a taller field of view to keep the horizon useful.
-    const base = this.mode === 'pilot' ? 70 : this.mode === 'spectator' ? 38 : 58;
-    const fov = cam.aspect >= 1 ? base : Math.min(92, (2 * Math.atan(Math.tan((base * DEG) / 2) / Math.pow(cam.aspect, 0.62))) / DEG);
-    const near = this.mode === 'pilot' ? 0.12 : 0.5;
-    if (Math.abs(cam.fov - fov) > 0.01 || cam.near !== near) {
-      cam.fov = fov;
-      cam.near = near;
-      cam.updateProjectionMatrix();
-    }
-    view.setFirstPerson(this.mode === 'pilot');
-    const p = new THREE.Vector3(g.pos[0], g.pos[1], g.pos[2]);
-    const flying = s.phase === 'fly';
-    const size = g.flatSpan / 11.8;
-
-    if (this.mode === 'pilot') {
-      const eye = new THREE.Vector3(0, 0.27, 0.27).applyQuaternion(view.quaternion);
-      view.hang(cam.position).add(eye);
-      // The head stays more level than the body.
-      const h = g.heading;
-      const level = new THREE.Quaternion().setFromEuler(new THREE.Euler(clamp(g.pitch * 0.25, -0.3, 0.3), -h, -g.bank * 0.35, 'YXZ'));
-      const want = view.quaternion.clone().slerp(level, 0.55);
-      if (this.fresh) this.q.copy(want); else this.q.slerp(want, 1 - Math.exp(-9 * dt));
-      this.shake = damp(this.shake, flying ? Math.min(1.5, s.rough) : 0, 2, dt);
-      const t = s.time;
-      const look = new THREE.Euler(this.pitch - 0.16 + this.shake * 0.006 * Math.sin(t * 13), this.yaw + this.shake * 0.004 * Math.sin(t * 9.1), 0, 'YXZ');
-      cam.quaternion.copy(this.q).multiply(new THREE.Quaternion().setFromEuler(look));
-      if (!flying && s.runSpeed > 0.5) cam.position.y += 0.035 * Math.sin(t * s.runSpeed * 3.4) * Math.min(1, s.runSpeed / 3);
-      view.pilot.look(this.yaw, this.pitch);
-      this.fresh = false;
-      return;
-    }
-    view.pilot.look(clamp(-g.w[1] * 0.9, -0.7, 0.7) + 0, 0);
-
-    if (this.mode === 'spectator') {
-      const d = cam.position.distanceTo(p);
-      this.spotAge += dt;
-      if (this.fresh || d > 420 || (this.spotAge > 14 && d > 120)) {
-        // Wait for the pilot somewhere ahead and to the side.
-        const c = flying ? Math.atan2(g.vel[0], -g.vel[2]) : s.heading;
-        const side = Math.sin(this.spotAge * 7.7 + g.pos[0]) > 0 ? 1 : -1;
-        const ahead = flying ? 120 : 16, off = flying ? 45 : 9;
-        this.spot.set(p.x + Math.sin(c) * ahead + Math.cos(c) * off * side, 0, p.z - Math.cos(c) * ahead + Math.sin(c) * off * side);
-        const gy = this.heightAt(this.spot.x, this.spot.z);
-        this.spot.y = Math.max(gy + 2.2, flying ? p.y - 18 : gy + 2.2);
-        this.spotAge = 0;
-      }
-      cam.position.copy(this.spot);
-      this.target.copy(p).add(new THREE.Vector3(0, 3, 0));
-      cam.up.set(0, 1, 0);
-      cam.lookAt(this.target);
-      const zoomIn = clamp(60 / Math.max(20, d), 0.28, 1) / this.zoom;
-      cam.fov = clamp(fov * zoomIn * 1.25, 7, 60);
-      cam.updateProjectionMatrix();
-      this.fresh = false;
-      return;
-    }
-
-    // ---- follow and orbit
-    const course = flying && Math.hypot(g.vel[0], g.vel[2]) > 3 ? lerpAngle(g.heading, Math.atan2(g.vel[0], -g.vel[2]), 0.35) : s.phase === 'fly' ? g.heading : s.heading;
-    if (this.fresh) this.heading = course;
-    this.heading += wrapPi(course - this.heading) * (1 - Math.exp(-(this.mode === 'orbit' ? 0 : 2.4) * dt));
-    const lift = flying ? 3.1 * size : lerp(1.2, 3, smoothstep(1.2, 0.1, s.canopyPitch));
-    this.target.set(p.x, p.y + lift, p.z);
-    // Once down, a slow walk round the pilot until the wing, the field and the mountains are in the picture.
-    this.stroll = s.phase === 'landed' && this.mode === 'chase' && !this.calm ? this.stroll + dt : 0;
-    const walk = smoothstep(0, 6.5, this.stroll);
-    if (walk) this.target.add(new THREE.Vector3(-Math.sin(s.heading) * 3 * walk, 0, Math.cos(s.heading) * 3 * walk));
-    const dist = (flying ? 15.5 : 12.5) * size * this.zoom * (cam.aspect < 1 ? 1.12 : 1) * (1 + 0.15 * walk);
-    const yaw = this.heading + (this.mode === 'orbit' ? Math.PI * 0.8 : 0) - this.yaw + 2.5 * walk;
-    const el = clamp(0.2 - this.pitch + 0.06 * walk, -1.4, 1.45);
-    const want = new THREE.Vector3(-Math.sin(yaw) * Math.cos(el), Math.sin(el), Math.cos(yaw) * Math.cos(el)).multiplyScalar(dist).add(this.target);
-    // Tight in rotation, a touch loose in distance, so accelerations are felt.
-    if (this.fresh) this.pos.copy(want).sub(p);
-    const rel = want.sub(p);
-    this.pos.lerp(rel, 1 - Math.exp(-7 * dt));
-    cam.position.copy(p).add(this.pos);
-    const floor = this.heightAt(cam.position.x, cam.position.z) + 1.1;
-    if (cam.position.y < floor) cam.position.y = floor;
-    let up = 0;
-    while (up < 24 && cam.position.y < floor + 45 && this.blocked(cam.position.x, cam.position.y + up, cam.position.z)) up += 2;
-    this.raise = damp(this.raise, up, up > this.raise ? 12 : 2.5, dt);
-    cam.position.y += this.raise;
-    cam.up.set(0, 1, 0);
-    cam.lookAt(this.target);
-    if (this.mode === 'chase' && flying) cam.rotateZ(-g.bank * 0.12);
+    side.rate = nod.rate = this.idle < 2.2 || mode === 'orbit' ? 20 : 7;
+    const fresh = this.subject.update(flow, s, this.fresh);
+    if (this.fresh) { side.set(this.yaw); nod.set(this.pitch); near.set(Math.log(this.zoom)); tilt.set(mode === 'chase' && flying ? g.bank : 0); this.head.cut(); this.shake = this.stride = 0; this.north = this.subject.heading; }
+    else { side.turn(this.yaw, dt); nod.to(this.pitch, dt); near.to(Math.log(this.zoom), dt); tilt.to(mode === 'chase' && flying ? g.bank : 0, flow); }
     this.fresh = false;
+    const { heading, air, at } = this.subject, zoom = Math.exp(near.at), size = g.flatSpan / 11.8;
+    let fov = lens(mode === 'pilot' ? 70 : mode === 'spectator' ? 38 : 58, cam.aspect);
+    view.setFirstPerson(mode === 'pilot');
+    cam.up.set(0, 1, 0);
+
+    if (mode === 'pilot') this.inside(dt, flow, s, view, fresh);
+    else {
+      view.pilot.look(this.glance.to(clamp(-g.w[1] * 0.9, -0.7, 0.7), flow), 0);
+      target.copy(at);
+      if (mode === 'spectator') {
+        target.y += 3;
+        this.watch(dt, s, fresh);
+        fov = clamp((fov * 1.25 * clamp(60 / Math.max(20, cam.position.distanceTo(target)), 0.28, 1)) / zoom, 7, 60);
+      } else {
+        // the whole glider from afar, the pilot from near
+        target.y += lerp(lerp(1.2, 3, smoothstep(1.2, 0.1, s.canopyPitch)), 3.1 * size, air) * smoothstep(0.1, 1, zoom);
+        // Once down, a slow walk round the pilot until the wing, the field and the mountains are in the picture.
+        this.stroll = s.phase === 'landed' && mode === 'chase' && !this.calm ? this.stroll + flow : 0;
+        const walk = smoothstep(0, 7.5, this.stroll), el = clamp(0.2 - nod.at + 0.06 * walk, -1.4, 1.35);
+        target.x -= Math.sin(s.heading) * 3 * walk;
+        target.z += Math.cos(s.heading) * 3 * walk;
+        const dist = lerp(12.5, 15.5, air) * size * zoom * (cam.aspect < 1 ? 1.12 : 1) * (1 + 0.15 * walk);
+        const yaw = (mode === 'orbit' ? this.north + Math.PI * 0.8 : heading) - side.at + 2.5 * this.round * walk;
+        if (this.stroll > 0 && this.stroll <= flow) {
+          // on the side where fewer trees and houses stand
+          const way = (k: number) => [0.6, 1.2, 1.8, 2.5].reduce((a, w) => a + this.room.need(target, yaw + w * k, el, dist), 0);
+          this.round = way(1) <= way(-1) + 0.1 ? 1 : -1;
+        }
+        this.room.place(cam.position, target, yaw, el, dist, this.subject.soon(0.9, this.v), Math.max(dt, flow), fresh);
+        cam.lookAt(target);
+        cam.rotateZ(-tilt.at * 0.12);
+      }
+      if (mode === 'spectator') cam.lookAt(target);
+    }
+    const close = mode === 'pilot' ? 0.12 : 0.5;
+    if (Math.abs(cam.fov - fov) > 0.002 || cam.near !== close) { cam.fov = fov; cam.near = close; cam.updateProjectionMatrix(); }
+  }
+
+  /** With the pilot's eyes. */
+  private inside(dt: number, flow: number, s: Session, view: GliderView, fresh: boolean) {
+    const { cam, v, q, e, neck, side, nod } = this, g = s.g, flying = s.phase === 'fly';
+    view.hang(v).add(new THREE.Vector3(0, 0.27, 0.27).applyQuaternion(view.quaternion));
+    // relative to the glider: only what the body does under it is softened, not the way it flies
+    [v.x, v.y, v.z].forEach((x, i) => { const n = neck[i]; if (fresh) n.set(x - g.pos[i]); else n.to(x - g.pos[i], flow); });
+    cam.position.set(g.pos[0] + neck[0].at, g.pos[1] + neck[1].at, g.pos[2] + neck[2].at);
+    // The head stays more level than the body.
+    q.setFromEuler(e.set(clamp(g.pitch * 0.25, -0.3, 0.3), -g.heading, -g.bank * 0.35));
+    cam.quaternion.copy(this.head.to(this.q.slerp(view.quaternion, 0.45), flow));
+    // steps while running, one for each foot
+    const run = flying ? 0 : s.runSpeed;
+    this.bob = (this.bob + run * flow * 1.65) % TAU;
+    this.stride = damp(this.stride, this.calm ? 0 : Math.min(1, run / 3), 5, flow);
+    cam.position.y += 0.035 * this.stride * Math.cos(2 * this.bob);
+    this.shake = damp(this.shake, flying && !this.calm ? Math.min(1.5, s.rough) : 0, 2, flow);
+    const t = s.time * 2.6, k = this.shake * 0.012;
+    cam.quaternion.multiply(q.setFromEuler(e.set(nod.at - 0.16 + k * noise3(t, 0.5, 7), side.at + k * 0.7 * noise3(t, 3.5, 2), 0.006 * this.stride * Math.sin(this.bob))));
+    view.pilot.look(wrapPi(side.at), nod.at);
+  }
+
+  /** Somebody on the hill who has picked a place where the glider will come past, and picks another one when it has gone. */
+  private watch(dt: number, s: Session, fresh: boolean) {
+    const { cam, target, spot } = this, d = spot.distanceTo(target), flying = s.phase === 'fly';
+    this.spotAge += dt;
+    this.lost = fresh || this.sees(spot, target) ? 0 : this.lost + dt;
+    if (fresh || d > 420 || (d > 120 && this.spotAge > 14) || (this.lost > 1.2 && this.spotAge > 4)) {
+      const c = this.subject.heading, best = this.v;
+      const first = Math.sin(target.x * 0.77 + target.z) > 0 ? 1 : -1;
+      let most = -1;
+      for (let i = 0; i < 8 && most < 1; i++) {
+        const wide = 1 + (i >> 1) * 0.35, ahead = (flying ? 120 : 16) * (i > 5 ? 0.4 : 1), off = (flying ? 45 : 9) * wide * (i % 2 ? -first : first);
+        best.set(target.x + Math.sin(c) * ahead + Math.cos(c) * off, 0, target.z - Math.cos(c) * ahead + Math.sin(c) * off);
+        const eye = this.heightAt(best.x, best.z) + 2.2;
+        best.y = Math.max(eye, flying ? target.y - 21 : eye);
+        const ok = this.solid(best.x, best.y, best.z) ? 0 : this.sees(best, target) ? 1 : 0.5;
+        if (ok > most) { most = ok; spot.copy(best); }
+      }
+      this.spotAge = this.lost = 0;
+    }
+    cam.position.copy(spot);
+  }
+
+  private sees(a: THREE.Vector3, b: THREE.Vector3) {
+    for (let k = 0.1; k < 0.95; k += 0.12) if (lerp(a.y, b.y, k) < this.heightAt(lerp(a.x, b.x, k), lerp(a.z, b.z, k)) + 0.5) return false;
+    return true;
   }
 }
-
-const lerpAngle = (a: number, b: number, t: number) => a + wrapPi(b - a) * t;
