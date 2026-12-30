@@ -206,12 +206,12 @@ export class Menu {
         h('p', { class: 'blurb' }, `Everyone gets the same site, weather, glider and task today. ${n > 1 ? `You have flown ${n} days in a row.` : n === 1 && !got ? 'You flew yesterday. Keep it going.' : 'Tomorrow brings another one.'}`),
         h('dl', { class: 'facts day' },
           h('div', {}, h('dt', {}, 'Site'), h('dd', {}, s.name, h('small', {}, `${s.place}, ${s.country}`))),
-          h('div', {}, h('dt', {}, 'Task'), h('dd', {}, c.name, h('small', {}, `${c.how}. ${goals}`))),
+          h('div', {}, h('dt', {}, 'Task'), h('dd', {}, c.name, h('small', {}, `${u.prose(c.how)}. ${goals}`))),
           h('div', {}, h('dt', {}, 'Weather'), h('dd', {}, d.weather[0].toUpperCase() + d.weather.slice(1), h('small', {}, this.sum))),
           h('div', {}, h('dt', {}, 'Glider'), h('dd', {}, d.wing.name, h('small', {}, d.wing.blurb))),
           got ? h('div', {}, h('dt', {}, 'Your best'), h('dd', {}, h('i', { class: `medal m${got.medal}` }), got.best < 1e8 ? resultText(c, got.best, u) : 'Not finished yet')) : null),
         h('figure', {}, this.profile, h('figcaption', {}, `Launch ${u.altText(s.launch.altitude)}, landing ${s.landing.name} ${u.altText(s.landing.altitude)}`)),
-        h('p', { class: 'tip' }, h('b', {}, 'Local knowledge '), s.tip)),
+        h('p', { class: 'tip' }, h('b', {}, 'Local knowledge '), u.prose(s.tip))),
       h('footer', {},
         h('button', { class: 'go', onclick: () => this.hooks.fly(c.course ? (c.id as 'rings' | 'race') : 'free') }, 'Fly'),
         h('button', { class: 'plain', onclick: () => this.pick(s) }, 'Choose weather and glider yourself'),
@@ -295,14 +295,14 @@ export class Menu {
     const records: string[] = [];
     if (b.flights) {
       records.push(`${b.flights} ${b.flights === 1 ? 'flight' : 'flights'}`, `longest ${duration(b.duration)}`, `best climb ${u.altText(b.gain)}`);
-      if (b.spot !== null) records.push(`closest landing ${u.dist(b.spot)}`);
+      if (b.spot !== null) records.push(`closest landing ${u.near(b.spot)}`);
       if (b.race !== null) records.push(`best race ${duration(b.race)}`);
     }
     const won = store.medals(s.id);
     const tasks = h('ul', { class: 'tasks' }, ...challengesFor(s).map((t) => {
       const w = won[t.id], next = (w?.medal ?? 0) as Medal, level = t.levels[Math.min(2, next)];
       const goal = next === 3 ? 'Gold won' : t.id === 'race' ? 'Three others fly at bronze, silver and gold pace' : `${MEDALS[next + 1]} ${t.less ? 'within' : 'from'} ${resultText(t, level, u)}`;
-      const inner = [h('i', { class: `medal m${next}`, title: next ? MEDALS[next] : 'No medal yet' }), h('b', {}, t.name), h('span', { class: 'best' }, w && (w.medal || !t.less) ? resultText(t, w.best, u) : ''), h('small', {}, `${t.how}. ${goal}.`)];
+      const inner = [h('i', { class: `medal m${next}`, title: next ? MEDALS[next] : 'No medal yet' }), h('b', {}, t.name), h('span', { class: 'best' }, w && (w.medal || !t.less) ? resultText(t, w.best, u) : ''), h('small', {}, `${u.prose(t.how)}. ${goal}.`)];
       return h('li', {}, t.course ? h('button', { onclick: () => this.hooks.fly(t.id as 'rings' | 'race') }, ...inner, h('em', {}, 'Start')) : t.id === 'climb' && !soaring(s) ? h('button', { onclick: () => this.hooks.fly('climb') }, ...inner, h('em', {}, 'Lesson')) : h('div', {}, ...inner));
     }));
     this.medals();
@@ -312,9 +312,9 @@ export class Menu {
       h('button', { class: 'tool back', 'aria-label': 'Back to the list', onclick: () => this.root.classList.remove('open') }, svg(ICON.back)),
       h('div', { class: 'body' },
         h('header', {}, h('h2', {}, s.name), h('p', {}, where(s) || 'Your own launch')),
-        h('p', { class: 'blurb' }, s.blurb),
+        h('p', { class: 'blurb' }, u.prose(s.blurb)),
         h('figure', {}, this.profile, h('figcaption', {}, `Launch ${u.altText(s.launch.altitude)}, landing ${s.landing.name} ${u.altText(s.landing.altitude)}, ${u.altText(drop)} of height to fly down`)),
-        h('p', { class: 'tip' }, h('b', {}, 'Local knowledge '), s.tip),
+        h('p', { class: 'tip' }, h('b', {}, 'Local knowledge '), u.prose(s.tip)),
         h('details', { class: 'fold', open: set.challengesOpen, ontoggle: (e: Event) => { set.challengesOpen = (e.target as HTMLDetailsElement).open; store.save(); } }, h('summary', {}, h('span', { class: 'lb' }, 'Medals'), h('p', { class: 'sum' }, got ? `${got} of ${challengesFor(s).length} challenges done here` : 'Rings, race, landings, climbs, distance, low passes, tricks')), tasks),
         weather, wings,
         h('label', { class: 'fold switch' }, h('span', { class: 'lb' }, 'Real air'), h('span', { class: 'sum' }, 'Collapses, stalls and full turbulence'), real),
@@ -476,7 +476,7 @@ export function creditsPanel(parent: HTMLElement) {
 
 /** A result in the unit of its challenge. */
 export function resultText(c: Challenge, v: number, u: Units) {
-  return c.unit === 'time' ? duration(v) : c.unit === 'rings' ? `${v} rings` : c.unit === 'height' ? u.altText(v) : c.unit === 'points' ? `${Math.round(v)} points` : c.unit === 'xc' ? `${Number.isInteger(v) ? v : v.toFixed(1)} points` : v < 100 && c.less ? `${Number.isInteger(v) ? v : v.toFixed(1)} m` : u.dist(v);
+  return c.unit === 'time' ? duration(v) : c.unit === 'rings' ? `${v} rings` : c.unit === 'height' ? u.altText(v) : c.unit === 'points' ? `${Math.round(v)} points` : c.unit === 'xc' ? `${Number.isInteger(v) ? v : v.toFixed(1)} points` : c.less ? u.near(v) : u.dist(v);
 }
 
 // ------------------------------------------------------------------------ flight report
@@ -502,16 +502,16 @@ export interface Report {
 export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks: { again(): void; watch: (() => void) | null; menu(): void; save(): void; relaunch: (() => void) | null }) {
   const { session: s, world } = r, st = s.stats, u = units;
   let title: string, text: string;
-  const spot = st.toTarget, kmh = `${u.speed(st.touchGs)} ${u.speedUnit}`, vs = `${st.touchVs.toFixed(1)} m/s`;
+  const spot = st.toTarget, kmh = `${u.speed(st.touchGs)} ${u.speedUnit}`, vs = u.rate(st.touchVs);
   if (s.phase === 'landed') {
     title = st.touchVs < 1.3 ? 'Feather-light landing' : st.touchVs < 2.6 ? 'Good landing' : 'Firm landing';
     text = `You touched down at ${kmh}, sinking ${vs}. `;
-    text += spot < 5 ? 'Right on the spot.' : spot < 40 ? `Only ${u.dist(spot)} from the middle of the target.` : spot < 400 ? `${u.dist(spot)} from the target.` : `An outlanding ${u.dist(spot)} from the field. Time to call for a lift.`;
+    text += spot < 5 ? 'Right on the spot.' : spot < 40 ? `Only ${u.near(spot)} from the middle of the target.` : spot < 400 ? `${u.dist(spot)} from the target.` : `An outlanding ${u.dist(spot)} from the field. Time to call for a lift.`;
     if (st.touchVs >= 2.6) text += ' Pull both brakes fully just before your feet touch to arrive softer.';
   } else if (s.phase === 'water') { title = 'Into the water'; text = 'A paraglider and a pilot do not float well. Leave the lake while you still have a glide of eight to one to the shore.'; }
   else if (s.phase === 'tree') { title = 'Tree landing'; text = 'You are fine, but it will take a rope to get you down. Keep more height when you cross forest.'; }
   else if (s.phase === 'line') { title = 'You hit a cableway'; text = 'Cables are hard to see and very hard to hit twice. Look for the towers and cross them high.'; }
-  else { title = 'That hurt'; text = st.touchVs > 4 ? `You hit the ground sinking ${vs}. Fly straight and level near the ground and pull both brakes at about five metres.` : `You hit something at ${kmh}. Land into the wind, away from walls and buildings.`; }
+  else { title = 'That hurt'; text = st.touchVs > 4 ? `You hit the ground sinking ${vs}. Near the ground fly straight, and pull both brakes fully when you are about as high as a room.` : `You hit something at ${kmh}. Land into the wind, away from walls and buildings.`; }
 
   const row = (l: string, v: string, rec = false) => h('div', { class: rec ? 'rec' : '' }, h('dt', {}, l), h('dd', {}, v, rec ? h('em', {}, 'personal best') : null));
   const baro = h('canvas', { width: 860, height: 520, role: 'img', 'aria-label': 'Altitude over time' });
@@ -538,9 +538,9 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
       row('Height gained', u.altText(st.gain), r.broke.includes('gain')),
       row('Furthest from launch', u.dist(st.distance), r.broke.includes('distance')),
       far ? row(`${XC_NAMES[far.kind][0].toUpperCase()}${XC_NAMES[far.kind].slice(1)}, ${u.dist(far.distance)}`, `${far.points.toFixed(1)} points`) : null,
-      row('Best climb', `${u.vario(Math.max(0, st.maxClimb))} ${u.varioUnit}`),
+      row('Best climb', u.rate(Math.max(0, st.maxClimb))),
       row('Top speed', `${u.speed(st.maxSpeed)} ${u.speedUnit}`),
-      s.phase === 'landed' ? row('To the target', u.dist(spot), r.broke.includes('spot')) : null,
+      s.phase === 'landed' ? row('To the target', spot < 100 ? u.near(spot) : u.dist(spot), r.broke.includes('spot')) : null,
       r.race !== null ? row('Race to goal', duration(r.race), r.broke.includes('race')) : null,
       r.rings ? row('Rings', `${r.rings[0]} of ${r.rings[1]}`) : null,
       r.low > 50 ? row('Flown low', u.dist(r.low)) : null,
