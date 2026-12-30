@@ -27,7 +27,7 @@ interface Gltf {
   materials?: { pbrMetallicRoughness?: { baseColorFactor?: number[] } }[];
   bufferViews: { byteOffset?: number; byteLength: number }[];
 }
-export interface SolidTile { parts: Part[]; /** Height of the ground at every building. */ ground: number[] }
+export interface SolidTile { parts: Part[]; /** Height of the ground at every building, NaN where the survey does not say. */ ground: number[] }
 
 const AXIS = 6378137, E2 = 0.0066943799901413165;
 
@@ -73,7 +73,7 @@ export function readTile(file: ArrayBuffer, draco: Draco, geo: GeoFrame, ox: num
     }
   }
   const low = (batch.GELAENDEPUNKT ?? []) as number[], ground: number[] = [];
-  for (let i = 0; i < feature.BATCH_LENGTH; i++) ground.push(Number(low[i]));
+  for (let i = 0; i < feature.BATCH_LENGTH; i++) ground.push(Number(low[i] ?? NaN));
   return { parts, ground };
 }
 
