@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Clouds } from '../src/render/clouds';
 import { shared } from '../src/render/shared';
+import { develop } from '../src/render/sky';
 import { computeSky, SKY_H, SKY_W, skyElevation } from '../src/world/atmosphere';
 import type { Weather } from '../src/sim/weather';
 
@@ -30,6 +31,15 @@ describe('sky', () => {
   it('has a golden sun in the evening', () => {
     const [r, g, b] = sky(4).sun;
     expect(r / g).toBeGreaterThan(1.3); expect(r / g).toBeLessThan(2); expect(g).toBeGreaterThan(b * 2);
+  });
+  it('gets steadily darker from noon to dusk, but never black', () => {
+    let last = 0;
+    for (const deg of [-6, -4, -2, 0, 2, 5, 12, 25, 45, 63]) {
+      const { more } = develop(sky(deg)), y = Math.max(0, Math.sin((deg * Math.PI) / 180)), level = (more[1] * y + more[4]) * more[7];
+      expect(level).toBeGreaterThan(last * 1.02);
+      last = level;
+      expect(level).toBeGreaterThan(0.03); expect(level).toBeLessThan(1.25);
+    }
   });
   it('is never negative or broken', () => {
     for (const deg of [-6, -2, 0, 1]) for (const v of sky(deg).lut) expect(v >= 0 && v < 1e4).toBe(true);

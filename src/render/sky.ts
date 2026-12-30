@@ -54,6 +54,23 @@ interface Light { lut: Float32Array; sunY: number; dim: number; more: number[] }
 
 const REF = 0.81; // sun + sky on level ground at clear noon, in table units
 
+/** What eyes and cameras make of a sky. */
+export function develop(r: SkyResult): Light {
+  const y = Math.max(0, r.req.sunY);
+  // They adapt to the blue of the shade and to the red of the evening sun; so does this, a little.
+  const lum = (c: number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], al = lum(r.ambient), sl = lum(r.sun), e = (sl * y + al) / 0.8;
+  const soft = (c: number[], l: number, k: number) => c.map((v) => lerp(v, l, k) / REF);
+  return {
+    lut: r.lut, sunY: r.req.sunY, dim: al, more: [
+      ...soft(r.sun, sl, 0.1), ...soft(r.ambient, al, 0.22).map((v) => v * 1.3), // the country around gives some light back
+      // When the sun is low the sky is far brighter than the country; cameras hold it back.
+      8 * lerp(0.56, 1, smoothstep(0, 0.3, y)),
+      // They open up as the light goes, but evenings stay darker than noon; after sunset ever more, up to the blue hour.
+      clamp(e, 0.01, 1.2) ** -0.57 * clamp(e / 0.01, 0.004, 1) ** -0.8 * lerp(1.1, 1.06, smoothstep(0, 0.5, y)),
+    ],
+  };
+}
+
 export class Sky {
   readonly mesh: THREE.Mesh;
   private readonly mat: THREE.RawShaderMaterial;
@@ -135,19 +152,8 @@ export class Sky {
   private rush = false;
 
   private apply(r: SkyResult) {
-    const y = Math.max(0, r.req.sunY), old = this.to;
-    // Eyes and cameras adapt to the blue of the shade and to the red of the evening sun; so does this, a little.
-    const lum = (c: number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], al = lum(r.ambient), sl = lum(r.sun), e = (sl * y + al) / 0.8;
-    const soft = (c: number[], l: number, k: number) => c.map((v) => lerp(v, l, k) / REF);
-    this.to = {
-      lut: r.lut, sunY: r.req.sunY, dim: al, more: [
-        ...soft(r.sun, sl, 0.1), ...soft(r.ambient, al, 0.22).map((v) => v * 1.3), // the country around gives some light back
-        // When the sun is low the sky is far brighter than the country; cameras hold it back.
-        8 * lerp(0.56, 1, smoothstep(0, 0.3, y)),
-        // Like an eye or a camera: open up as the light goes, but let evenings stay darker than noon; after sunset ever more, up to the blue hour.
-        clamp(e, 0.01, 1.2) ** -0.57 * clamp(e / 0.01, 0.004, 1) ** -0.8 * lerp(1.1, 1.06, smoothstep(0, 0.5, y)),
-      ],
-    };
+    const old = this.to;
+    this.to = develop(r);
     this.from = old && !this.rush && Math.abs(old.sunY - r.req.sunY) < 0.03 ? old : this.to;
     this.rush = false;
     this.fade = this.from === this.to ? 1 : 0;
