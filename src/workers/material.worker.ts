@@ -6,28 +6,25 @@
  * colour of the place.
  */
 import { clamp, hash2, lerp, rng, smoothstep } from '../core/math';
-import { DEPTH, LAYERS } from './layout';
+import { LAYERS } from './layout';
 
-export interface MaterialReply {
-  size: number;
-  /** Relief x, relief z, light and dark relative to the average (square root / 2), openness; layer after layer. */
-  data: Uint8Array;
-}
+/** One close-up surface, `size` pixels a side; or the noise of the clouds; or waves. */
+export type MaterialRequest = { size: number; layer: number } | { noise: number } | { waves: number };
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
-ctx.onmessage = (e: MessageEvent<{ size?: number; noise?: number; waves?: number }>) => {
-  if (e.data.waves) { const d = waves(e.data.waves); ctx.postMessage(d, [d.buffer]); return; }
-  if (e.data.noise) { const d = billows(e.data.noise); ctx.postMessage(d, [d.buffer]); return; }
-  const S = e.data.size!, n = S * S * 4;
-  const data = new Uint8Array(n * DEPTH);
-  LAYERS.forEach((name, i) => {
-    const { c, h, bump } = make(name, S);
-    bake(c, h, bump, S, data.subarray(i * n, (i + 1) * n));
-  });
-  hummocks(S, data.subarray(LAYERS.length * n));
-  ctx.postMessage({ size: S, data } satisfies MaterialReply, [data.buffer]);
+ctx.onmessage = (e: MessageEvent<MaterialRequest>) => {
+  const d = 'waves' in e.data ? waves(e.data.waves) : 'noise' in e.data ? billows(e.data.noise) : surface(e.data.size, e.data.layer);
+  ctx.postMessage(d, [d.buffer]);
 };
+
+/** Relief x, relief z, light and dark relative to the average (square root / 2), openness. */
+function surface(S: number, layer: number): Uint8Array {
+  const out = new Uint8Array(S * S * 4), name = LAYERS[layer];
+  if (!name) hummocks(S, out);
+  else { const { c, h, bump } = make(name, S); bake(c, h, bump, S, out); }
+  return out;
+}
 
 /** Tileable waves running along x: slope along and across, the squares of both, height. Mean slope 1. */
 function waves(N: number): Uint8Array {

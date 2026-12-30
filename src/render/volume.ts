@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { hash2 } from '../core/math';
 import type { Clouds } from './clouds';
+import { painted } from './paint';
 import { shared, sharedMaterial } from './shared';
 
 const MAP_VERT = /* glsl */ `
@@ -281,10 +282,9 @@ export class VolumeClouds {
   constructor(private readonly renderer: THREE.WebGLRenderer, private readonly q: VolumeQuality) {
     this.noise = { value: new THREE.Data3DTexture(new Uint8Array([128, 128, 128, 128]), 1, 1, 1) };
     this.noise.value.needsUpdate = true;
-    const w = new Worker(new URL('../workers/material.worker.ts', import.meta.url), { type: 'module' }), N = 64;
-    w.onmessage = (e: MessageEvent<Uint8Array<ArrayBuffer>>) => {
-      w.terminate();
-      const t = new THREE.Data3DTexture(e.data, N, N, N);
+    const N = 64;
+    void painted({ noise: N }).then((d) => {
+      const t = new THREE.Data3DTexture(d, N, N, N);
       t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
       t.minFilter = t.magFilter = THREE.LinearFilter;
       t.unpackAlignment = 1;
@@ -292,8 +292,7 @@ export class VolumeClouds {
       this.noise.value.dispose();
       this.noise.value = t;
       this.ready = this.fresh = true;
-    };
-    w.postMessage({ noise: N });
+    });
     this.maps = [0, 1].map(() => new THREE.WebGLRenderTarget(512, 512, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }));
     this.lobes.setAttribute('corner', new THREE.BufferAttribute(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), 2));
     this.lobes.setIndex([0, 1, 2, 2, 1, 3]);
