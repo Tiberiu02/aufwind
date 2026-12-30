@@ -275,6 +275,13 @@ export class VolumeClouds {
   private worn: THREE.WebGLRenderTarget | null = null;
   private count = 0;
 
+  /** One of each material, to build their shaders ahead of time. */
+  get shaders() {
+    const s = new THREE.Scene();
+    for (const m of [this.march, this.blend]) s.add(new THREE.Mesh(this.quad.geometry, m));
+    return s.add(new THREE.Mesh(this.lobes, this.mapMat));
+  }
+
   static supported(r: THREE.WebGLRenderer) {
     return r.extensions.has('EXT_color_buffer_float') || r.extensions.has('EXT_color_buffer_half_float');
   }

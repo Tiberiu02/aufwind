@@ -259,7 +259,7 @@ export class World implements Ground {
   /** Pieces of the country around the eye that are still on their way. At 0 nothing more will pop up. */
   get todo() {
     const v = this.stage.volume;
-    return (this.ready ? 0 : 8) + (this.dressed ? 0 : 1) + (this.grass?.todo ?? 0) + this.terrain.pending + this.scenery.todo + this.forest.todo(this.stage.camera.position) + (groundPainted() ? 0 : 3) + (v && !v.ready ? 1 : 0);
+    return (this.ready ? 0 : 8) + (this.dressed ? 0 : 1) + (this.stage.sky.ready ? 0 : 1) + (this.grass?.todo ?? 0) + this.terrain.pending + this.scenery.todo + this.forest.todo(this.stage.camera.position) + (groundPainted() ? 0 : 3) + (v && !v.ready ? 1 : 0);
   }
 
   /** @param player position of the player's glider, if there is one that others should avoid */
@@ -279,14 +279,14 @@ export class World implements Ground {
     const lead = Math.min(q0(above) * 0.55, above * 1.2), flat = Math.hypot(this.ahead.x, this.ahead.z) || 1;
     this.ground.set(eye.x + (this.ahead.x / flat) * lead, 0, eye.z + (this.ahead.z / flat) * lead);
     this.ground.y = this.terrain.heightAt(this.ground.x, this.ground.z);
-    this.shadows.update(dt, eye, this.ground, above, this.terrain.sent);
+    if (!stage.covered || !stage.building) this.shadows.update(dt, eye, this.ground, above, this.terrain.sent);
     if ((this.sunTimer -= dt) <= 0) { this.sunTimer = 0.25; this.sunny = deep < 0.3 && this.seesSun(eye) ? 1 : 0; }
     shared.uSunSeen.value = damp(shared.uSunSeen.value, this.sunny, 1.6, dt);
     if (this.clouds) this.clouds.mesh.visible = !stage.volume;
     this.clouds?.update(dt, stage.camera.position);
     stage.glare.clear = (this.clouds ? this.clouds.sunThrough(eye) : 1) * (1 - deep);
     stage.glare.update(dt, stage.camera);
-    if (!stage.covered || this.missing < 3) stage.volume?.render(this.clouds, stage.camera, { x: this.breeze[0], z: this.breeze[2] }, dt, stage.renderer.domElement.width, stage.pixels, stage.pace.target < 11);
+    if (!stage.covered || (this.missing < 3 && !stage.building)) stage.volume?.render(this.clouds, stage.camera, { x: this.breeze[0], z: this.breeze[2] }, dt, stage.renderer.domElement.width, stage.pixels, stage.pace.target < 11);
     if (this.terrain.rootsReady) { this.props.update(dt, stage.camera.position); this.crowd.update(dt, stage.camera.position, this.showTraffic, player ?? eye); }
     if (this.terrain.rootsReady && this.weather.ready) {
       this.weather.windAt(eye.x, eye.y, eye.z, this.breeze, false);
