@@ -171,7 +171,7 @@ export class Terrain {
     for (let i = 0; i < opt.workers; i++) {
       const w = new Worker(new URL('../workers/terrain.worker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
-      const init: ToWorker = { type: 'init', imageryUrl: imagery.url, imageryMax: imagery.maxZoom, paint, elevationUrl: ELEVATION.url, elevationMax: opt.elevationMax, cells, relief: opt.relief, lidar: opt.lidar, grade: imagery.grade, photoSun, tint: opt.tint };
+      const init: ToWorker = { type: 'init', imageryUrl: imagery.url, imageryMax: imagery.maxZoom, paint, elevationUrl: ELEVATION.url, elevationMax: opt.elevationMax, cells, relief: opt.relief, lidar: opt.lidar, grade: imagery.grade, photoSun, tint: opt.tint, veil: imagery.veil };
       w.postMessage(init);
       this.workers.push(w);
     }

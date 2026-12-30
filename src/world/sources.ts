@@ -10,6 +10,8 @@ export interface ImagerySource {
   link: string;
   /** Colour treatment so that different surveys sit together: [saturation, contrast, brightness]. */
   grade: [number, number, number];
+  /** Haze between the ground and the camera of the survey, sRGB 0..255: this is how dark black is in the photos. */
+  veil?: [number, number, number];
   /** Coarse pictures get roads, roofs and land cover painted on from map data. */
   paint?: boolean;
 }
@@ -25,13 +27,13 @@ export const IMAGERY = {
     id: 'ign',
     url: 'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&FORMAT=image/jpeg&TILEMATRIXSET=PM_0_19&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}',
     maxZoom: 19, credit: '© IGN France (BD ORTHO)', link: 'https://geoservices.ign.fr/bdortho',
-    grade: [1.12, 1.05, 1.02],
+    grade: [1.12, 1.05, 1.02], veil: [18, 17, 26],
   },
   pnoa: {
     id: 'pnoa',
     url: 'https://www.ign.es/wmts/pnoa-ma?service=WMTS&request=GetTile&version=1.0.0&layer=OI.OrthoimageCoverage&style=default&format=image/jpeg&tilematrixset=GoogleMapsCompatible&tilematrix={z}&tilerow={y}&tilecol={x}',
     maxZoom: 19, credit: 'PNOA © Instituto Geográfico Nacional de España (CC BY 4.0)', link: 'https://pnoa.ign.es',
-    grade: [1.12, 1.05, 1.02],
+    grade: [1.12, 1.05, 1.02], veil: [7, 8, 13],
   },
   gsi: {
     id: 'gsi',

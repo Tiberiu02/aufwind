@@ -7,6 +7,7 @@ import { blobOf, download } from '../core/net';
 import { fill } from '../world/sources';
 import { EXT, LEVEL, paintMap, shapes, type Shapes } from './mapPaint';
 import { vegetation } from './lidar';
+import { unveil } from './veil';
 import type { FromWorker, GridRequest, InitMsg, NodeRequest, ToWorker } from './protocol';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -265,6 +266,7 @@ async function buildImage(m: NodeRequest, signal: AbortSignal, again = 0): Promi
   }
   if (!any) return { canvas: null, colors: null };
   if (cfg.paint) await paintMap(g, m.z, m.x, m.y, IMG, m.size);
+  if (cfg.veil) unveil(g, IMG, cfg.veil);
   if (!thumb) {
     thumb = new OffscreenCanvas(64, 64).getContext('2d', { willReadFrequently: true })!;
     thumb.imageSmoothingQuality = 'medium';
@@ -274,6 +276,14 @@ async function buildImage(m: NodeRequest, signal: AbortSignal, again = 0): Promi
   for (const b of used) b.close(); // everything is drawn now
   if (again < 3 && heightsInstead(colors)) return buildImage(m, signal, again + 1);
   return { canvas: cv, colors };
+}
+
+let dot: OffscreenCanvasRenderingContext2D | null = null;
+/** Nothing but white? */
+function white(b: ImageBitmap) {
+  dot ??= new OffscreenCanvas(2, 2).getContext('2d', { willReadFrequently: true })!;
+  dot.drawImage(b, 0, 0, 2, 2);
+  return dot.getImageData(0, 0, 2, 2).data.every((v) => v > 250);
 }
 
 /** Draws a map tile; if it does not exist, the matching part of the closest coarser one. */
@@ -298,6 +308,7 @@ async function drawTile(g: OffscreenCanvasRenderingContext2D, z: number, x: numb
     const decode = (b: Blob) => createImageBitmap(b, { colorSpaceConversion: 'none' }).catch(() => null), bmp = await decode(blob);
     if (!bmp) continue;
     used.push(bmp);
+    if (up < 5 && blob.size < 2600 && white(bmp)) continue; // beyond the border of the country; coarser pictures often go on there
     const W = bmp.width, s = W / f, sx = (x % f) * s, sy = (y % f) * s;
     if (!near.size) g.drawImage(bmp, sx, sy, s, s, dx, dy, ds, ds);
     else {
@@ -308,7 +319,6 @@ async function drawTile(g: OffscreenCanvasRenderingContext2D, z: number, x: numb
         const n = await decode(b), [i, j] = k.split('/').map(Number);
         if (n) { used.push(n); q.drawImage(n, i * W - sx + M, j * W - sy + M); }
       }
-    if (up < 5 && blob.size < 2600 && white(bmp)) continue; // beyond the border of the country; coarser pictures often go on there
       g.drawImage(t, M, M, s, s, dx, dy, ds, ds);
     }
     return true;
