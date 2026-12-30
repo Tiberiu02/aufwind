@@ -518,7 +518,7 @@ export function creditsPanel(parent: HTMLElement) {
 
 /** A result in the unit of its challenge. */
 export function resultText(c: Challenge, v: number, u: Units) {
-  return c.unit === 'time' ? duration(v) : c.unit === 'rings' ? `${v} rings` : c.unit === 'height' ? u.altText(v) : c.unit === 'points' ? `${Math.round(v)} points` : c.unit === 'xc' ? `${Number.isInteger(v) ? v : v.toFixed(1)} points` : c.less ? u.near(v) : u.dist(v);
+  return c.unit === 'time' ? duration(v) : c.unit === 'rings' ? `${v} ${v === 1 ? 'ring' : 'rings'}` : c.unit === 'height' ? u.altText(v) : c.unit === 'points' ? `${Math.round(v)} points` : c.unit === 'xc' ? `${Number.isInteger(v) ? v : v.toFixed(1)} points` : c.less ? u.near(v) : u.dist(v);
 }
 
 // ------------------------------------------------------------------------ flight report
@@ -570,10 +570,11 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
 
   const d = dialog(parent, 'report',
     h('header', {}, h('h2', {}, title), h('p', {}, text)),
-    r.day ? h('p', { class: 'today-line' }, h('b', {}, 'Flight of the day '), r.day.line, r.day.streak > 1 ? ` ${r.day.streak} days in a row.` : '', ' ', h('button', { class: 'plain', onclick: (e: Event) => void share(r.day!.text, e.currentTarget as HTMLButtonElement) }, 'Share')) : null,
-    r.duel ? h('p', { class: 'today-line duel' }, r.duel.line ? h('b', {}, `${r.duel.line} `) : null, r.duel.text ? h('button', { class: 'plain', onclick: (e: Event) => void share(r.duel!.text!, e.currentTarget as HTMLButtonElement) }, r.duel.line ? 'Send yours back' : 'Challenge a friend with this flight') : null) : null,
     r.won.length ? h('ul', { class: 'wins' }, ...r.won.map((w) => h('li', {}, h('i', { class: `medal m${w.medal}` }), h('b', {}, w.challenge.name), h('span', {}, `${MEDALS[w.medal]}, ${resultText(w.challenge, w.value, u)}`), w.medal === 1 || w.medal === 2 ? h('small', {}, `${MEDALS[w.medal + 1].toLowerCase()} ${w.challenge.less ? 'within' : 'from'} ${resultText(w.challenge, w.challenge.levels[w.medal], u)}`) : null))) : null,
-    r.summits.length ? h('p', { class: 'today-line' }, h('i', { class: 'medal peak' }), h('b', {}, r.summits.length > 1 ? 'Summits ' : 'Summit '), r.summits.map((x) => `${x.name} ${u.altText(x.ele)}${x.fresh ? ' (new)' : ''}`).join(', ')) : null,
+    r.day || r.duel || r.summits.length ? h('div', { class: 'lines' },
+      r.day ? h('p', { class: 'today-line' }, h('b', {}, 'Flight of the day '), r.day.line, r.day.streak > 1 ? ` ${r.day.streak} days in a row.` : '', ' ', h('button', { class: 'plain', onclick: (e: Event) => void share(r.day!.text, e.currentTarget as HTMLButtonElement) }, 'Share')) : null,
+      r.duel ? h('p', { class: 'today-line duel' }, r.duel.line ? h('b', {}, `${r.duel.line} `) : null, r.duel.text ? h('button', { class: 'plain', onclick: (e: Event) => void share(r.duel!.text!, e.currentTarget as HTMLButtonElement) }, r.duel.line ? 'Send yours back' : 'Challenge a friend with this flight') : null) : null,
+      r.summits.length ? h('p', { class: 'today-line' }, h('i', { class: 'medal peak' }), h('b', {}, r.summits.length > 1 ? 'Summits ' : 'Summit '), r.summits.map((x) => `${x.name} ${u.altText(x.ele)}${x.fresh ? ' (new)' : ''}`).join(', ')) : null) : null,
     h('dl', { class: 'facts' },
       row('Airtime', duration(st.duration), r.broke.includes('duration')),
       row('Highest point', u.altText(st.maxAlt)),
@@ -602,7 +603,11 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
 async function share(text: string, b: HTMLButtonElement) {
   try {
     if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ text });
-    else { await navigator.clipboard.writeText(text); const was = b.textContent; b.textContent = 'Copied, now paste it to a friend'; setTimeout(() => (b.textContent = was), 2600); }
+    else {
+      const was = b.dataset.was ??= b.textContent ?? '', copied = await navigator.clipboard.writeText(text).then(() => true, () => false);
+      b.textContent = copied ? 'Copied, now paste it to a friend' : 'The browser did not allow copying';
+      setTimeout(() => (b.textContent = was), 2600);
+    }
   } catch { /* closed without sharing */ }
 }
 
