@@ -176,7 +176,7 @@ export class PilotView {
   /** Footfalls so far, for the ear. */
   steps = 0;
   /** Share of a stride, -1 while nobody walks. */
-  private stride = -1;
+  stride = -1;
   readonly feet = [new Foot(), new Foot()];
   private readonly here = new V(0, -1e9, 0);
   private readonly now = new V();
