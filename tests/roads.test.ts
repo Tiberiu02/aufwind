@@ -42,4 +42,25 @@ describe('cars on the roads', () => {
     expect(close / Math.max(1, n)).toBeLessThan(0.02);
     r.dispose();
   });
+
+  it('parked cars grow into view instead of popping up', () => {
+    const r = new Roads(terrain, { moving: 0, parked: 60, reach: 1500, leftHand: false, train: null, postbus: false }), cam = new THREE.Vector3(-500, 60, 0), parked: number[] = [];
+    for (let i = 0; i < 900; i++) parked.push(((i * 97) % 1400) - 700, ((i * 53) % 600) - 300, i);
+    r.add('a', { ...village(), parked: new Float32Array(parked) });
+    const still = (r as unknown as { still: THREE.InstancedMesh[] }).still, was = new Map<string, number>(), m = new THREE.Matrix4();
+    let jump = 0, most = 0;
+    for (let k = 0; k < 900; k++) {
+      cam.x += 0.5;
+      r.update(1 / 30, cam);
+      const now = new Map<string, number>();
+      for (const o of still) for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m); const e = m.elements; now.set(`${Math.round(e[12] + o.position.x)},${Math.round(e[14] + o.position.z)}`, Math.hypot(e[0], e[1], e[2])); }
+      if (k > 2) for (const q of new Set([...now.keys(), ...was.keys()])) jump = Math.max(jump, Math.abs((now.get(q) ?? 0) - (was.get(q) ?? 0)));
+      was.clear();
+      for (const [q, v] of now) was.set(q, v);
+      most = Math.max(most, [...now.values()].filter((v) => v > 0.99).length);
+    }
+    expect(most).toBeGreaterThan(20);
+    expect(jump).toBeLessThan(0.3);
+    r.dispose();
+  });
 });
