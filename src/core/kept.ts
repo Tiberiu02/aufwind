@@ -8,8 +8,8 @@ const soon = <T>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<unde
  * @param what what is asked of it
  */
 export async function kept(maker: string, what: string, make: () => Promise<Uint8Array<ArrayBuffer>>): Promise<Uint8Array<ArrayBuffer>> {
-  if (!import.meta.env.PROD || typeof caches === 'undefined') return make();
-  const key = `${new URL(maker, location.href)}?${what}`, box = await soon(caches.open(STORE), 500), had = await soon(Promise.resolve(box?.match(key)), 500);
+  if (!import.meta.env.PROD) return make();
+  const key = `${new URL(maker, location.href)}?${what}`, box = await soon((async () => caches.open(STORE))(), 500), had = await soon(Promise.resolve(box?.match(key)), 500);
   const old = had && await soon(had.arrayBuffer(), 2000);
   if (old?.byteLength) return new Uint8Array(old);
   const made = await make();
