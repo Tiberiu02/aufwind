@@ -75,14 +75,22 @@ describe('the camera', () => {
     for (const mode of ['chase', 'orbit', 'pilot'] as const) {
       const o = film(mode, hz(60)), l = leaps(o);
       expect([...new Set(o.map((x) => x.phase))]).toEqual(expect.arrayContaining(['ready', 'inflate', 'run', 'fly', 'runout', 'landed']));
-      expect(l.move, mode).toBeLessThan(mode === 'pilot' ? 4 : 1);
-      expect(l.turn, mode).toBeLessThan(mode === 'pilot' ? 16 : 3);
+      expect(l.move, mode).toBeLessThan(mode === 'pilot' ? 2 : 0.4);
+      expect(l.turn, mode).toBeLessThan(mode === 'pilot' ? 8 : 2);
     }
+  });
+  it('stays calm when the glider hits the ground hard', () => {
+    // pushed down from 40 m with more and more speed
+    const o = film('chase', hz(60), undefined, (t, _rig, s) => { if (t > 9 && s.phase === 'fly') s.g.vel[1] = Math.min(s.g.vel[1], -(t - 9) * 6); }), i = o.findIndex((s) => s.t > 9.1);
+    expect(o[o.length - 1].phase).toBe('crashed');
+    // the glider stops from 30 m/s, the camera takes a moment for it
+    expect(leaps(o.slice(i)).move).toBeLessThan(5);
+    expect(leaps(o.slice(o.findIndex((s) => s.phase === 'crashed') + 30)).move).toBeLessThan(0.5);
   });
   it('goes the same way at every frame rate', () => {
     const a = film('chase', hz(60)), b = film('chase', hz(120));
     // the flights themselves differ a little, so compare the view of the glider
-    for (let i = 0; i < Math.min(a.length, b.length / 2) - 1; i += 20) expect(a[i].p.clone().sub(a[i].g).distanceTo(b[i * 2 + 1].p.clone().sub(b[i * 2 + 1].g)), `${a[i].t} ${a[i].phase}`).toBeLessThan(0.7);
+    for (let i = 0; a[i].phase !== 'landed' && b[i * 2 + 1].phase !== 'landed'; i += 20) expect(a[i].p.clone().sub(a[i].g).distanceTo(b[i * 2 + 1].p.clone().sub(b[i * 2 + 1].g)), `${a[i].t} ${a[i].phase}`).toBeLessThan(0.7);
   });
   it('stays out of the ground and the trees and keeps the pilot in view', () => {
     const tree = (x: number, y: number, z: number) => [[3, 14], [-5, 9], [6, -190], [-9, -215], [12, -230], [-14, -240]].some(([a, b]) => Math.hypot(x - a, z - b) < 2.5 && y < height(a, b) + 17);

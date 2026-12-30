@@ -20,11 +20,15 @@ export class Subject {
   heading = 0;
   /** 0 on foot, 1 in flight. */
   air = 0;
+  /** 0 while the wing lies on the ground, 1 when it is overhead. */
+  tall = 0;
   private readonly axes = [new Spring(4.5, 1), new Spring(4.5, 1), new Spring(4.5, 1)];
   private readonly last = [0, 0, 0];
   private way = 0;
+  private flew = false;
   private readonly course = new Spring(3.4, 0.55);
   private readonly lifted = new Spring(2.4);
+  private readonly raised = new Spring(3);
   /** Direction from the pilot to the wing: in a turn the middle of the glider lies to the side. */
   readonly up = new THREE.Vector3();
   private readonly stem = [new Spring(3.5, 0.5), new Spring(3.5, 0.5), new Spring(3.5, 0.5)];
@@ -41,9 +45,12 @@ export class Subject {
     }
     this.at.set(axes[0].at, axes[1].at, axes[2].at);
     this.air = fresh ? this.lifted.set(flying ? 1 : 0) : this.lifted.to(flying ? 1 : 0, dt);
+    const wing = flying ? 1 : smoothstep(1.2, 0.1, s.canopyPitch);
+    this.tall = fresh ? this.raised.set(wing) : this.raised.to(wing, dt);
     const way = lerpAngle(g.heading, Math.atan2(v[0], -v[2]), 0.35 * smoothstep(2, 6, Math.hypot(v[0], v[2]))), c = lerpAngle(s.heading, way, clamp01(this.air)), turned = wrapPi(c - this.way);
-    if (Math.abs(turned) > 0.01 + 2.5 * dt) this.course.shift(turned);
+    if (flying !== this.flew || Math.abs(turned) > 0.01 + 2.5 * dt) this.course.shift(turned);
     this.way = c;
+    this.flew = flying;
     if (fresh) {
       const [x, y, z, w] = g.q, [a, b, d] = g.w; // the upward part of the spin turns to the left
       this.heading = this.course.set(c, flying ? -2 * (x * y + w * z) * a - (1 - 2 * (x * x + z * z)) * b - 2 * (y * z - w * x) * d : 0);
@@ -106,7 +113,11 @@ export class Room {
   place(cam: THREE.Vector3, c: THREE.Vector3, yaw: number, el: number, dist: number, ahead: THREE.Vector3, dt: number, fresh: boolean) {
     const { out } = this, turn = fresh || dt <= 0 ? 0 : clamp((wrapPi(yaw - this.yaw) / dt) * 0.9, -1, 1);
     let n = this.need(c, yaw, el, dist);
-    if (!fresh) for (const k of [0.45, 1]) n = Math.max(n, this.need(this.b.copy(c).addScaledVector(ahead, k), yaw + turn * k, el, dist));
+    if (!fresh) for (const k of [0.45, 1]) {
+      const b = this.b.copy(c).addScaledVector(ahead, k);
+      b.y = Math.max(b.y, Math.min(c.y, this.heightAt(b.x, b.z) + 2.5)); // it will not go into the ground
+      n = Math.max(n, this.need(b, yaw + turn * k, el, dist));
+    }
     this.yaw = yaw;
     if (fresh) this.goal = out.set(n);
     else {
@@ -216,7 +227,7 @@ export class CameraRig {
     if (this.fresh) { side.set(this.yaw); nod.set(this.pitch); near.set(Math.log(this.zoom)); tilt.set(mode === 'chase' && flying ? g.bank : 0); this.head.cut(); this.shake = this.stride = 0; this.north = this.subject.heading; }
     else { side.turn(this.yaw, dt); nod.to(this.pitch, dt); near.to(Math.log(this.zoom), dt); tilt.to(mode === 'chase' && flying ? g.bank : 0, flow); }
     this.fresh = false;
-    const { heading, air, at } = this.subject, zoom = Math.exp(near.at), size = g.flatSpan / 11.8;
+    const { heading, air, tall, at } = this.subject, zoom = Math.exp(near.at), size = g.flatSpan / 11.8;
     let fov = lens(mode === 'pilot' ? 70 : mode === 'spectator' ? 38 : 58, cam.aspect);
     view.setFirstPerson(mode === 'pilot');
     // the pilot looks to where the turn leads
@@ -233,7 +244,7 @@ export class CameraRig {
         fov = clamp(fov * 1.25 * clamp(60 / Math.max(20, cam.position.distanceTo(target)), 0.28, 1) * zoom, 5, 75);
       } else {
         // the whole glider from afar, the pilot from near
-        target.addScaledVector(this.subject.up, lerp(lerp(1.2, 3, smoothstep(1.2, 0.1, s.canopyPitch)), 3.1 * size, air) * smoothstep(0.1, 1, zoom));
+        target.addScaledVector(this.subject.up, lerp(1.2, 3.1 * size, tall) * smoothstep(0.1, 1, zoom));
         // Once down, a slow walk round the pilot until the wing, the field and the mountains are in the picture.
         this.stroll = s.phase === 'landed' && mode === 'chase' && !this.calm ? this.stroll + flow : 0;
         const walk = smoothstep(0, 7.5, this.stroll), el = clamp(0.2 - nod.at + 0.06 * walk, -1.4, 1.35);

@@ -214,11 +214,9 @@ export class Film {
       this.next = null;
       this.lost = 0;
     }
-    const leapt = subject.update(dt * pace, s, fresh), { heading: c, air } = subject, size = s.g.flatSpan / 11.8;
+    const leapt = subject.update(dt * pace, s, fresh), { heading: c, air, tall: up } = subject, size = s.g.flatSpan / 11.8;
     this.clock += dt * Math.min(1, pace);
     const drift = Math.sin(q.phase + this.clock * 0.25), fixed = q.kind === 'by' || q.kind === 'tele';
-    // on foot the wing lies on the ground or stands overhead
-    const up = Math.max(air, 0.8 * smoothstep(1.2, 0.2, s.canopyPitch));
     aim.copy(subject.at);
     aim.addScaledVector(subject.up, lerp(1.4, 3 * size, up));
     if (pace && !this.next && q.until - t < 1.8 * pace && q.until < this.rec.length) this.plan(q.until, pace, size, cam.aspect);
