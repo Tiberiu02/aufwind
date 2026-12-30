@@ -1,6 +1,7 @@
 /** Close-up surfaces of the ground as one stack of pictures, painted in a worker once per visit. */
 import * as THREE from 'three';
-import { DEPTH, type MaterialReply } from '../workers/material.worker';
+import { DEPTH } from '../workers/layout';
+import type { MaterialReply } from '../workers/material.worker';
 
 const blank = (() => {
   const t = new THREE.DataArrayTexture(new Uint8Array(DEPTH * 4).fill(128), 1, 1, DEPTH);

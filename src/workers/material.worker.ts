@@ -6,10 +6,8 @@
  * colour of the place.
  */
 import { clamp, hash2, lerp, rng, smoothstep } from '../core/math';
+import { DEPTH, LAYERS } from './layout';
 
-export const LAYERS = ['turf', 'meadow', 'litter', 'stones', 'rock', 'snow', 'sand', 'asphalt'] as const;
-/** One more than the surfaces: hummocks, laid under all of them. */
-export const DEPTH = LAYERS.length + 1;
 export interface MaterialReply {
   size: number;
   /** Relief x, relief z, light and dark relative to the average (square root / 2), openness; layer after layer. */
