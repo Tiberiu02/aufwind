@@ -187,10 +187,12 @@ async function plant(m: ForestRequest): Promise<ForestReply> {
     blur(mean, 24);
     const f = lum.slice();
     blur(f, 2);
-    const dry = m.flora === 'shrub';
+    const dry = m.flora === 'shrub', step = (0.6 * N) / m.coverN;
+    // the map's cells are some fifteen metres wide, and a satellite picture does not show the shore in between
+    const shore = (x: number, y: number) => m.coarse && (cover(Math.max(0, x - step), y) === WATER || cover(Math.min(N - 1, x + step), y) === WATER || cover(x, Math.max(0, y - step)) === WATER || cover(x, Math.min(N - 1, y + step)) === WATER);
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
       const o = y * N + x, cv = cover(x, y);
-      if (cv === WATER || cv === ICE || (cv === ROCK && !dry)) continue;
+      if (cv === WATER || cv === ICE || (cv === ROCK && !dry) || shore(x, y)) continue;
       const w = cv === WOOD;
       if (m.coarse || !photo) {
         if (w) { wood[o] = 1; rel[o] = 10 + hash2(x >> 2, y >> 2, seed) * 4; }
@@ -205,7 +207,7 @@ async function plant(m: ForestRequest): Promise<ForestReply> {
     for (let o = 0; o < rel.length; o++) if (rel[o]) rel[o] += hash2(o, seed) * 0.04;
     const alt = altitude(N / 2, N / 2), line = m.flora === 'alpine' ? smoothstep(2050, 1350, alt) : smoothstep(2300, 1500, alt);
     const tall = m.flora === 'tropical' ? 14 : dry ? 2 : m.flora === 'pine' ? 14 : lerp(7, 21, line);
-    trees = tops(rel, (o) => (wood[o] ? tall : dry ? 1.6 : tall * 0.62), (h) => (dry ? 1.9 : wood[0] ? 1 : 1) * (1.3 + 0.085 * h) / mpp, 1);
+    trees = tops(rel, (o) => (wood[o] ? tall : dry ? 1.6 : tall * 0.62), (h) => (dry ? 1.9 : 1) * (1.3 + 0.085 * h) / mpp, 1);
     trees = trees.filter((t) => {
       const w = !!wood[t.y * N + t.x], q = hash2(t.x, t.y, seed);
       if (dry && q > 0.75) return false;

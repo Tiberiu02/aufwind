@@ -95,7 +95,7 @@ export class Terrain {
   private readonly show: Node[] = [];
   /** Triangles drawn last, for statistics. */
   tris = 0;
-  private readonly material: THREE.RawShaderMaterial;
+  readonly material: THREE.RawShaderMaterial;
   private readonly frustum = new THREE.Frustum();
   private readonly box = new THREE.Box3();
   private readonly want: Node[] = [];
@@ -135,6 +135,7 @@ export class Terrain {
         uDepthOfMap: { value: 0 },
         uReliefN: { value: Math.log2(opt.relief) },
         uDune: { value: opt.dune ? 1 : 0 }, uSpace: { value: imagery.paint ? 1 : 0 },
+        uClear: { value: [new THREE.Vector4(1e6, 0, 1e6, 1), new THREE.Vector4(1e6, 0, 1e6, 1)] }, uClearR: { value: new THREE.Vector2(1, 1) },
         uTrees: { value: new THREE.Vector2(opt.trees * 0.55, opt.trees) },
         // Surveys are flown around noon, with the sun in the south, or in the north below the equator.
         uPhotoSun: { value: new THREE.Vector3(...photoSun) },

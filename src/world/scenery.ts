@@ -441,11 +441,16 @@ export class Scenery {
   private lastCover: Uint8Array | null = null;
   /** Open water according to the map; undefined where the map has not arrived. */
   waterAt(x: number, z: number): boolean | undefined {
+    const k = this.kindAt(x, z);
+    return k === undefined ? undefined : k === COVER.water;
+  }
+  /** Kind of land according to the map. */
+  kindAt(x: number, z: number): number | undefined {
     const c = this.geo.tileAt(Z, x, z), tx = Math.floor(c.x), ty = Math.floor(c.y);
     if (tx !== this.lastX || ty !== this.lastY || !this.lastCover) { this.lastX = tx; this.lastY = ty; this.lastCover = this.coverOf(tx, ty); }
     const g = this.lastCover;
     if (!g) return undefined;
-    return g[Math.floor((c.y - Math.floor(c.y)) * COVER_N) * COVER_N + Math.floor((c.x - Math.floor(c.x)) * COVER_N)] === COVER.water;
+    return g[Math.floor((c.y - Math.floor(c.y)) * COVER_N) * COVER_N + Math.floor((c.x - Math.floor(c.x)) * COVER_N)];
   }
   /** Land cover of a level 14 tile, once it has arrived. */
   coverOf(x: number, y: number): Uint8Array | null {

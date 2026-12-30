@@ -468,6 +468,8 @@ function strip(m: NodeRequest, image: OffscreenCanvas | null, geo: Uint8Array, c
   for (let y = 0; y < GROUND; y++) for (let x = 0; x < GROUND; x++) { const o = (((y * sn) / GROUND) | 0) * sn + (((x * sn) / GROUND) | 0); for (let k = 0; k < 3; k++) ground[(y * GROUND + x) * 4 + k] = src[o * 3 + k]; }
   const groundColors = new Uint8Array(64 * 64 * 4);
   for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) for (let k = 0; k < 4; k++) { const o = (y * 2 * GROUND + x * 2) * 4 + k; groundColors[(y * 64 + x) * 4 + k] = (ground[o] + ground[o + 4] + ground[o + GROUND * 4] + ground[o + GROUND * 4 + 4]) >> 2; }
+  // roads and yards are too narrow for a satellite picture; the map knows them, and no grass grows there
+  if (cfg.paint && cov && fine) for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) { const o = ((((y + 0.5) * n) / 64) | 0) * n + ((((x + 0.5) * n) / 64) | 0); if (cov.a[o * 4 + 1] > 90 || cov.a[o * 4 + 2] > 90 || cov.b[o * 4] > 90) groundColors.set([132, 127, 120], (y * 64 + x) * 4); }
   develop(ground, geo, n);
   return { mask, ground, groundColors };
 }

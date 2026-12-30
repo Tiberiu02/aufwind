@@ -317,7 +317,7 @@ export const SITES: Site[] = [
     id: 'rio', name: 'Pedra Bonita', place: 'Rio de Janeiro', country: 'Brazil', cc: 'BR', swiss: false,
     imagery: 'sentinel', elevationMax: 12,
     launch: { name: 'Pedra Bonita ramp', lat: -22.98842, lon: -43.27898, heading: 150, altitude: 513 },
-    landing: { name: 'Praia do Pepino', lat: -22.9991, lon: -43.2655, altitude: 4 },
+    landing: { name: 'Praia do Pepino', lat: -22.99995, lon: -43.2655, altitude: 4 },
     level: 1, kind: 'Big glide',
     blurb: 'Off the ramp above the rainforest, past the great face of Pedra da Gávea and down to the sand at São Conrado.',
     tip: 'A short flight unless you find lift along the rocks. Stay out over the water on final and let the sea breeze bring you in.',

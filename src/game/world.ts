@@ -1,5 +1,6 @@
 /** Everything that belongs to one site: terrain, sky, weather, and what stands on the ground. */
 import * as THREE from 'three';
+import { COVER } from '../workers/cover';
 import { DEG, clamp, damp, hashString, smoothstep } from '../core/math';
 import { Clouds } from '../render/clouds';
 import { shared } from '../render/shared';
@@ -81,6 +82,8 @@ export class World implements Ground {
       { ax: L.x - Math.sin(hd) * 8, az: L.z + Math.cos(hd) * 8, bx: L.x + Math.sin(hd) * 140, bz: L.z - Math.cos(hd) * 140, r: 24 },
       { ax: T.x, az: T.z, bx: T.x + Math.sin(a) * 60, bz: T.z + Math.cos(a) * 60, r: 32 },
     ];
+    const u = this.terrain.material.uniforms;
+    clear.forEach((c, i) => { u.uClear.value[i].set(c.ax, c.az, c.bx, c.bz); u.uClearR.value.setComponent(i, c.r); });
     this.forest = new Forest(stage.renderer, this.geo, this.terrain, q.forest, site.flora, IMAGERY[site.imagery], site.swiss, site.larch ?? 0.15, this.shadows, clear);
     this.scenery.forest = this.forest;
     stage.scene.add(this.forest.group);
@@ -95,8 +98,9 @@ export class World implements Ground {
     this.props = new Props(this);
     this.traffic = new Traffic(this, q.name === 'low' ? 6 : 10, q.name === 'low' ? 3 : 6);
     stage.scene.add(this.props.group, this.traffic.group);
-    // Satellite pictures are too coarse to tell where grass grows, and dunes have none.
-    this.grass = site.imagery === 'sentinel' || site.id === 'pilat' ? null : new Grass(this.terrain, IMAGERY[site.imagery].grade, q.name, this.landing, site.flora === 'alpine' || site.flora === 'mixed' ? 0.13 : 0.03, (x, z) => this.scenery.waterAt(x, z));
+    // Dunes have no grass. Satellite pictures do not show the clearing a launch in the woods lies in.
+    const space = site.imagery === 'sentinel';
+    this.grass = site.id === 'pilat' ? null : new Grass(this.terrain, IMAGERY[site.imagery].grade, q.name, this.landing, site.flora === 'alpine' || site.flora === 'mixed' ? 0.13 : 0.03, (x, z) => this.scenery.waterAt(x, z), space ? (x, z) => this.forest.cleared(x, z) && this.scenery.kindAt(x, z) === COVER.wood : undefined);
     if (this.grass) stage.scene.add(this.grass.group);
   }
 

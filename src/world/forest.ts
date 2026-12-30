@@ -234,7 +234,8 @@ export class Forest {
     this.workers[(x + y * 3) % this.workers.length].postMessage(m);
   }
 
-  private cleared(x: number, z: number) {
+  /** Kept free of trees, at launch and landing. */
+  cleared(x: number, z: number) {
     for (const c of this.clear) {
       const dx = c.bx - c.ax, dz = c.bz - c.az, t = clamp(((x - c.ax) * dx + (z - c.az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
       if (Math.hypot(x - c.ax - dx * t, z - c.az - dz * t) < c.r) return true;

@@ -50,6 +50,8 @@ uniform mat4 uGliderMat;
 uniform float uGliderShade;
 uniform float uGliderLod;
 uniform vec4 uPad;
+uniform vec4 uClear[2];  // strips without trees at launch and landing: both ends
+uniform vec2 uClearR;    // and how wide they are
 out vec4 fragColor;
 
 vec2 gDx, gDy; // how far the ground moves from pixel to pixel
@@ -118,6 +120,12 @@ void main() {
     bare = mix(bare, photo, m.r); // the bare ground of a lake is only guessed from its shores
     // under a closed canopy, not under single trees: the mean height over some fifteen metres
     wood = smoothstep(2.6, 7.5, textureLod(uGeo, vUv, clamp(3.9 - node + uReliefN, 0.0, 6.0)).a * 51.0) * trees;
+    if (wood > 0.0) {
+      float field = 0.0;
+      for (int i = 0; i < 2; i++) { vec2 ab = uClear[i].zw - uClear[i].xy, ap = world.xz - uClear[i].xy; field = max(field, 1.0 - smoothstep(0.75, 1.15, length(ap - ab * clamp(dot(ap, ab) / dot(ab, ab), 0.0, 1.0)) / uClearR[i])); }
+      bare = mix(bare, grade(vec3(0.122, 0.163, 0.045)), field * wood * uSpace); // from space the clearing itself cannot be seen
+      wood *= 1.0 - field;
+    }
   }
   float L = lumOf(bare);
   // Shadows in the photo are blue from the sky; the ground itself hardly ever is.

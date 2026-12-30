@@ -198,7 +198,7 @@ class Ring {
   private full = false;
   private readonly rgb: [number, number, number] = [0, 0, 0];
 
-  constructor(private readonly s: RingSpec, private readonly terrain: Terrain, private readonly mown: { x: number; z: number }, private readonly wet: (x: number, z: number) => boolean | undefined) {
+  constructor(private readonly s: RingSpec, private readonly terrain: Terrain, private readonly mown: { x: number; z: number }, private readonly wet: (x: number, z: number) => boolean | undefined, private readonly lawn?: (x: number, z: number) => boolean) {
     const n2 = s.n * s.n, g = s.geometry;
     this.aP = new Float32Array(n2 * 4);
     this.aT = new Uint8Array(n2 * 4);
@@ -219,6 +219,7 @@ class Ring {
     const x = (i + h1) * cell, z = (j + h2) * cell, o = k * 4;
     let size = 0;
     if (T.colorAt(x, z, rgb)) {
+      if (this.lawn?.(x, z)) { rgb[0] = 98; rgb[1] = 112; rgb[2] = 62; }
       const [r, g, bl] = rgb, l = 0.3 * r + 0.59 * g + 0.11 * bl;
       // Meadow is greener than it is blue; roads, rock, snow, water and sand are not.
       const green = smoothstep(1.04, 1.2, g / Math.max(1, bl)) * smoothstep(0.86, 0.97, g / Math.max(1, r)) * smoothstep(34, 52, l) * (1 - smoothstep(175, 205, l));
@@ -285,17 +286,17 @@ export class Grass {
   private readonly leaf: THREE.Texture | null = null;
   private turn = 0;
 
-  constructor(private readonly terrain: Terrain, grade: [number, number, number], quality: 'low' | 'medium' | 'high' | 'ultra', mown: { x: number; z: number }, flowers: number, wet: (x: number, z: number) => boolean | undefined) {
+  constructor(private readonly terrain: Terrain, grade: [number, number, number], quality: 'low' | 'medium' | 'high' | 'ultra', mown: { x: number; z: number }, flowers: number, wet: (x: number, z: number) => boolean | undefined, lawn?: (x: number, z: number) => boolean) {
     const [n, cell, blades] = quality === 'low' ? [46, 0.48, 8] : quality === 'medium' ? [70, 0.42, 10] : quality === 'high' ? [96, 0.38, 13] : [124, 0.36, 14];
     const uGrade = { value: new THREE.Vector3(...grade) }, reach = (n * cell) / 2;
     this.breeze.value.z = flowers;
-    this.rings.push(new Ring({ n, cell, ceiling: 26, height: (h) => h, geometry: tuft(blades), material: sharedMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, uniforms: { uReach: { value: reach }, uGrade, uBreeze: this.breeze } }) }, terrain, mown, wet));
+    this.rings.push(new Ring({ n, cell, ceiling: 26, height: (h) => h, geometry: tuft(blades), material: sharedMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, uniforms: { uReach: { value: reach }, uGrade, uBreeze: this.breeze } }) }, terrain, mown, wet, lawn));
     const outer: [number, number, number, number][] = quality === 'low' ? [] : quality === 'medium' ? [[92, 1.0, 40, 0.18]] : quality === 'high' ? [[150, 1.0, 60, 0.18], [120, 3.4, 110, 0.4]] : [[190, 1.0, 75, 0.18], [150, 3.4, 130, 0.4]];
     if (outer.length) this.leaf = leafTexture('grass');
     let from = reach * 0.6;
     for (const [on, oc, ceiling, extra] of outer) {
       const to = (on * oc) / 2, uSpan = { value: new THREE.Vector4(from * 0.8, from * 1.25, to * 0.72, to * 0.98) };
-      this.rings.push(new Ring({ n: on, cell: oc, ceiling, height: (h) => h * 0.75 + extra, geometry: cards(), material: sharedMaterial({ vertexShader: CARD_VERT, fragmentShader: CARD_FRAG, side: THREE.DoubleSide, alphaToCoverage: true, ...CUTOUT, uniforms: { uLeaf: { value: this.leaf }, uSpan, uGrade, uBreeze: this.breeze } }) }, terrain, mown, wet));
+      this.rings.push(new Ring({ n: on, cell: oc, ceiling, height: (h) => h * 0.75 + extra, geometry: cards(), material: sharedMaterial({ vertexShader: CARD_VERT, fragmentShader: CARD_FRAG, side: THREE.DoubleSide, alphaToCoverage: true, ...CUTOUT, uniforms: { uLeaf: { value: this.leaf }, uSpan, uGrade, uBreeze: this.breeze } }) }, terrain, mown, wet, lawn));
       from = to * 0.8;
     }
     for (const r of this.rings) this.group.add(r.mesh);
