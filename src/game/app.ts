@@ -141,7 +141,7 @@ export class App {
     this.sound.varioOn = s.vario;
     this.input.assist = s.relaxed;
     this.labels.enabled = s.labels;
-    for (const e of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(e, () => { if (this.mode !== 'paused') this.sound.start(); }, { passive: true });
+    for (const e of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(e, () => { if (this.mode !== 'paused' && this.mode !== 'photo') this.sound.start(); }, { passive: true });
     document.addEventListener('visibilitychange', () => { if (document.hidden) { this.sound.suspend(); if (this.mode === 'flying' && this.session?.phase === 'fly') this.pause(); } else if (this.mode !== 'paused' && this.mode !== 'photo') this.sound.again(); });
 
     const q = new URLSearchParams(location.search), today = q.has('day') ? dailyFor(new Date()) : null, site = today?.site ?? this.store.site(q.get('site') ?? s.site);
