@@ -96,7 +96,8 @@ export class GliderView {
     if (lies) {
       this.canopy.group.updateMatrix();
       this.canopy.drape(this.place.multiplyMatrices(this.group.matrix, this.canopy.group.matrix), ground);
-    }
+      this.canopy.lain(this.place, clamp01(lies * 3 - 2));
+    } else shared.uLainGeo.value.w = 0;
     this.canopy.update(g, time, s.rough, inflation, this.turn.multiplyQuaternions(this.bodyQ, this.canopy.group.quaternion), lies);
     this.shadePilot(clamp01(1.2 - 3 * Math.abs(canopyPitch)) * inflation, dt);
   }

@@ -434,6 +434,27 @@ export class Weather {
     this.rotor = damp(this.rotor, this.lee.rotor, 2, dt);
   }
 
+  /** Friends fly in the same air: its clock follows theirs, unnoticed if it is only a little off. */
+  follow(t: number, dt: number) {
+    const d = t - this.t;
+    if (Math.abs(d) < 0.7) { this.t += clamp(d, -0.04 * dt, 0.04 * dt); return; }
+    // the eddies have been carried along as well, all the way from the beginning
+    let u = d > 0 ? this.t : 0;
+    if (!u) this.drift.x = this.drift.z = 0;
+    for (const step = 0.5; u < t; u += step) { const h = Math.min(step, t - u); this.gust(u + h / 2); this.drift.x += this.ux * 0.8 * h; this.drift.z += this.uz * 0.8 * h; }
+    this.t = t;
+    this.gust(t);
+    this.tickThermals(0);
+    this.nearTimer = 0;
+  }
+
+  /** Takes over thermals that somebody else has worked out. */
+  adopt(list: Thermal[]) {
+    this.thermals = list;
+    this.tickThermals(0);
+    this.nearTimer = 0;
+  }
+
   private ground(x: number, z: number) {
     const f = this.fine?.height(x, z);
     if (f !== undefined && f === f) return f;

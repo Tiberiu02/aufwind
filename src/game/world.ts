@@ -7,7 +7,7 @@ import { Clouds } from '../render/clouds';
 import { shared } from '../render/shared';
 import { SunShadows } from '../render/shadows';
 import type { Stage } from '../render/stage';
-import { Weather, groundHeat, type Conditions } from '../sim/weather';
+import { Weather, groundHeat, type Conditions, type Thermal } from '../sim/weather';
 import { sunDirection } from '../world/atmosphere';
 import { GeoFrame } from '../world/geo';
 import { IMAGERY } from '../world/sources';
@@ -216,12 +216,7 @@ export class World implements Ground {
   private async dress(centre: { x: number; z: number }) {
     if (this.disposed) return;
     const w = this.weather, f = w.coarseField!;
-    this.clouds?.dispose();
-    this.clouds = null;
-    if (this.cond.clouds) {
-      this.clouds = new Clouds(w, centre, this.cond.base, this.stage.quality.clouds, hashString(this.site.id), (x, z) => this.terrain.heightAt(x, z));
-      this.stage.scene.add(this.clouds.mesh);
-    }
+    this.raiseClouds(centre);
     const shade = await w.shade([...this.sun]);
     if (this.disposed || w !== this.weather || f !== w.coarseField) return;
     this.dressed = true;
@@ -240,6 +235,23 @@ export class World implements Ground {
       // Once more when the finer pictures have arrived.
       setTimeout(() => { if (!this.disposed && w === this.weather && f === w.coarseField) void this.mirror!.set(f, shade); }, 9000);
     }
+  }
+
+  private centre = { x: 0, z: 0 };
+  /** Clouds stand on top of the thermals. */
+  private raiseClouds(centre: { x: number; z: number }) {
+    this.centre = centre;
+    this.clouds?.dispose();
+    this.clouds = null;
+    if (!this.cond.clouds) return;
+    this.clouds = new Clouds(this.weather, centre, this.cond.base, this.stage.quality.clouds, hashString(this.site.id), (x, z) => this.terrain.heightAt(x, z));
+    this.stage.scene.add(this.clouds.mesh);
+  }
+
+  /** The thermals of friends who fly in the same air. */
+  adopt(list: Thermal[]) {
+    this.weather.adopt(list);
+    if (this.clouds) this.raiseClouds(this.centre);
   }
 
   /** On long flights the weather comes along. */
@@ -291,6 +303,7 @@ export class World implements Ground {
     stage.glare.clear = (this.clouds ? this.clouds.sunThrough(eye) : 1) * (1 - deep);
     stage.glare.update(dt, stage.camera);
     if (!stage.covered || (this.missing < 3 && !stage.building)) stage.volume?.render(this.clouds, stage.camera, { x: this.breeze[0], z: this.breeze[2] }, dt, stage.renderer.domElement.width, stage.pixels, stage.pace.target < 11);
+    else if (stage.volume) stage.volume.mesh.visible = false; // its last picture was made for another view
     if (this.terrain.rootsReady) { this.props.update(dt, stage.camera.position); this.crowd.update(dt, stage.camera.position, this.showTraffic, player ?? eye); }
     if (this.terrain.rootsReady && this.weather.ready) {
       this.weather.windAt(eye.x, eye.y, eye.z, this.breeze, false);
@@ -384,6 +397,7 @@ export class World implements Ground {
     shared.uFog.value.z = 0;
     this.stage.sky.under = 0;
     shared.uGliderShade.value = 0;
+    shared.uLainGeo.value.w = 0;
   }
 }
 
