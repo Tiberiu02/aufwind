@@ -156,7 +156,7 @@ export class App {
     this.sound.varioOn = s.vario;
     this.input.assist = s.relaxed;
     this.labels.enabled = s.labels;
-    for (const e of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(e, () => { if (this.mode !== 'paused') this.sound.start(); }, { passive: true });
+    for (const e of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(e, () => { if (this.mode !== 'paused' && this.mode !== 'photo') this.sound.start(); }, { passive: true });
     document.addEventListener('visibilitychange', () => { if (document.hidden) { this.sound.suspend(); if (this.mode === 'flying' && this.session?.phase === 'fly') this.pause(); else this.input.release(); } else if (this.mode !== 'paused' && this.mode !== 'photo') this.sound.again(); });
 
     const q = new URLSearchParams(location.search), today = q.has('day') ? dailyFor(new Date()) : null, site = today?.site ?? this.store.site(q.get('site') ?? s.site);
@@ -905,7 +905,7 @@ export class App {
       v.renderShadow(stage.renderer, stage.camera, Math.max(world.heightAt(g.pos[0], g.pos[2]), world.cond.fog && g.pos[1] > world.cond.fog ? world.cond.fog : -1e9));
       const inside = world.clouds?.inside ?? 0;
       this.white.style.opacity = mode === 'menu' || this.photo ? '0' : String((0.96 * inside).toFixed(3));
-      if (!still && this.sound.audible) this.sound.update(dt, this.ears.hear(dt, world, s, stage.camera, { steps: v.pilot.steps, head: this.rig.mode === 'pilot' && !film, vario: mode !== 'menu', presence: mode === 'menu' ? 0.4 : mode === 'loading' ? 0.6 : mode === 'replay' && !this.replay?.playing ? 0 : 1 }));
+      if (!still && this.sound.audible) this.sound.update(dt, this.ears.hear(dt, world, s, stage.camera, { steps: v.pilot.steps, vario: mode !== 'menu', presence: mode === 'menu' ? 0.4 : mode === 'loading' ? 0.6 : mode === 'replay' && !this.replay?.playing ? 0 : 1 }));
     } else {
       this.sound.update(dt, null);
       this.shiftView(dt);
