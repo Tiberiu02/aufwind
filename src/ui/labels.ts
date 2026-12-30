@@ -59,11 +59,13 @@ export class Labels {
    */
   update(dt: number, cam: THREE.PerspectiveCamera, W: number, H: number, clear?: { x: number; y: number; z: number; r: number }, left = 0, right = 0, covered: [number, number, number, number][] = []) {
     const { canvas: c, g, world } = this;
+    // An empty sheet over the whole picture would cost time all the same.
+    if (!world || !this.enabled || left >= W) { if (!c.hidden) c.hidden = true; return; }
+    if (c.hidden) c.hidden = false;
     const pr = Math.min(2, devicePixelRatio || 1);
     if (c.width !== Math.round(W * pr) || c.height !== Math.round(H * pr)) { c.width = Math.round(W * pr); c.height = Math.round(H * pr); }
     g.setTransform(pr, 0, 0, pr, 0, 0);
     g.clearRect(0, 0, W, H);
-    if (!world || !this.enabled) return;
     const src = world.scenery.labels;
     for (; this.known < src.length; this.known++) {
       const l = src[this.known];
