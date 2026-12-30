@@ -258,15 +258,21 @@ export class Session {
 
   /**
    * Relaxed flying: with both brakes held near the ground, feed them in the way a good pilot
-   * does, just enough to stop the sink without climbing away again.
+   * does: round out so that the sink fades with the height, hold the wing just above the ground
+   * while it slows down, and sit down when the speed is gone.
    */
   private easeFlare(inp: PilotInput, dt: number): PilotInput {
-    const m = Math.min(inp.brakeL, inp.brakeR);
-    if (m < 0.3 || this.agl > 8 || this.flightTime < 4) { this.flare = Math.min(m, 0.3); return inp; }
-    const sink = -0.12 - 0.3 * Math.max(0, this.agl - 0.4); // wanted vertical speed, gentler the lower
-    this.flare = clamp(this.flare + clamp((sink - this.g.vel[1]) * 3.2, -2.2, 1.7) * dt, 0.12, m);
+    const m = Math.min(inp.brakeL, inp.brakeR), g = this.g;
+    if (m < 0.3 || this.agl > 8 || this.flightTime < 4) { this.flare = m; return inp; }
+    const v = g.vel, gs = Math.hypot(v[0], v[2]) + 0.01, k = 5 / gs, x = g.pos[0] + v[0] * k, z = g.pos[2] + v[2] * k;
+    const rise = clamp((this.ground.heightAt(x, z) - this.ground.heightAt(g.pos[0], g.pos[2])) / 5, 0, 0.4) * gs; // uphill the ground comes up as well
+    const hold = lerp(-0.5, 0.3, smoothstep(0.6, 0.8, (g.airspeed * 3.6) / g.spec.trimSpeed));
+    const sink = rise - (this.agl - hold) * 0.5; // wanted vertical speed
+    // The brakes set the load on the wing, and the load changes the vertical speed.
+    const load = 1 + clamp((sink - v[1]) * 0.3, -0.25, 0.45);
+    this.flare = clamp(this.flare + clamp((load - g.gLoad) * 5, -0.25, 2.4) * dt, 0.15, Math.min(1, m * 1.5));
     const e = this.eased;
-    e.brakeL = this.flare + inp.brakeL - m; e.brakeR = this.flare + inp.brakeR - m; e.shift = inp.shift; e.bar = 0; e.ears = 0;
+    e.brakeL = Math.min(1, this.flare + inp.brakeL - m); e.brakeR = Math.min(1, this.flare + inp.brakeR - m); e.shift = inp.shift; e.bar = 0; e.ears = 0;
     return e;
   }
 

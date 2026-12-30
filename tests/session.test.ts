@@ -68,19 +68,39 @@ describe('a hop that comes down at the launch again', () => {
 
 describe('landing', () => {
   const flat = ground(() => 500);
-  const approach = (flareAt: number) => {
-    const s = new Session(WINGS[1], air(1.5), flat, geo, { lat: 46.7, lon: 7.8, heading: 0 }, { lat: 46.7, lon: 7.8 });
+  const approach = (flareAt: number, wing = WINGS[1], fps = 60) => {
+    const s = new Session(wing, air(1.5), flat, geo, { lat: 46.7, lon: 7.8, heading: 0 }, { lat: 46.7, lon: 7.8 });
     s.assist = true;
     s.startAirborne(0, 525, 0, 0);
     s.flightTime = 30;
-    for (let i = 0; i < 60 * 60 && !s.over; i++) { const f = s.phase !== 'fly' || s.agl < flareAt ? 1 : 0; s.update(1 / 60, { ...hands, brakeL: f, brakeR: f }); }
-    return s;
+    let letUp = 0, last = 0;
+    for (let i = 0; i < 60 * fps && !s.over; i++) {
+      const f = s.phase !== 'fly' || s.agl < flareAt ? 1 : 0;
+      s.update(1 / fps, { ...hands, brakeL: f, brakeR: f });
+      if (s.phase === 'fly') { letUp += Math.max(0, last - s.g.brakeL); last = s.g.brakeL; }
+    }
+    return Object.assign(s, { letUp });
   };
   it('a flare at two and a half metres is soft', () => {
     const s = approach(2.5);
     expect(s.phase).toBe('landed');
     expect(s.stats.touchVs).toBeLessThan(1.3);
     expect(s.stats.touchGs).toBeLessThan(6);
+  });
+  it('relaxed, both hands down anywhere between one and six metres lands softly and slowly, with one steady pull', () => {
+    for (const wing of WINGS) for (const from of [1, 1.5, 2.5, 4, 6]) {
+      const s = approach(from, wing), what = `${wing.name} from ${from} m`;
+      expect(s.phase, what).toBe('landed');
+      expect(s.stats.touchVs, what).toBeLessThan(0.9);
+      expect(s.stats.touchGs, what).toBeLessThan((wing.trimSpeed / 3.6) * 0.72);
+      expect(s.letUp, what).toBeLessThan(0.35);
+    }
+  });
+  it('lands the same at 30 and at 144 pictures a second', () => {
+    const a = approach(2.5, WINGS[1], 30), b = approach(2.5, WINGS[1], 144);
+    expect(Math.abs(a.stats.touchVs - b.stats.touchVs)).toBeLessThan(0.1);
+    expect(Math.abs(a.stats.touchGs - b.stats.touchGs)).toBeLessThan(0.3);
+    expect(Math.abs(a.g.pos[2] - b.g.pos[2])).toBeLessThan(1.5);
   });
   it('without a flare the pilot still walks away, but faster', () => {
     const s = approach(0);
