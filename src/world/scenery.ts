@@ -88,9 +88,8 @@ export class Scenery {
   private url = '';
   private nextId = 1;
   private frame = 0;
-  private near: Solid[] = [];
-  private nearX = 1e9;
-  private nearZ = 1e9;
+  /** What stands around the last few places that were asked about: glider and cameras ask in turns. */
+  private near: { x: number; z: number; until: number; all: Solid[] }[] = [];
   private readonly cables: Cable[] = [];
   private readonly cableKeys = new Set<string>();
   private readonly cableGroup = new THREE.Group();
@@ -118,7 +117,7 @@ export class Scenery {
     };
     if (swiss && q.survey) {
       this.real = new Surveyed(geo, terrain, q.survey, this.houseMat, shadows, free, (x, z) => this.houseAt(x, z));
-      this.real.onChange = (x0, z0, x1, z1) => { for (const t of this.tiles.values()) if (t.houses && t.ox < x1 && t.oz < z1 && t.ox + t.size > x0 && t.oz + t.size > z0) this.makeWay(t); this.nearX = 1e9; };
+      this.real.onChange = (x0, z0, x1, z1) => { for (const t of this.tiles.values()) if (t.houses && t.ox < x1 && t.oz < z1 && t.ox + t.size > x0 && t.oz + t.size > z0) this.makeWay(t); this.near.length = 0; };
       this.group.add(this.real.group);
     }
     this.group.add(this.cableGroup);
@@ -318,7 +317,7 @@ export class Scenery {
     t.caster.userData = { x: t.ox + t.size / 2, z: t.oz + t.size / 2, r: t.size * 0.71 };
     this.shadows.scene.add(t.caster);
     this.shadows.touch();
-    this.nearX = 1e9;
+    this.near.length = 0;
   }
 
   private takeHouses(t: Tile) {
@@ -496,24 +495,31 @@ export class Scenery {
   // ------------------------------------------------------------------ collisions
 
   private gather(x: number, z: number) {
-    this.near.length = 0;
-    this.nearX = x; this.nearZ = z;
-    const R = 54;
-    this.forest?.each(x, z, R, (tx, ty, tz, h, r) => { if (h > 3) this.near.push({ x: tx, z: tz, y0: ty, y1: ty + h * 0.93, r: Math.min(r * 0.72, h * 0.3) + 0.2, tree: true, hl: 0, hw: 0, a: 0 }); });
+    const R = 54, all: Solid[] = [];
+    this.forest?.each(x, z, R, (tx, ty, tz, h, r) => { if (h > 3) all.push({ x: tx, z: tz, y0: ty, y1: ty + h * 0.93, r: Math.min(r * 0.72, h * 0.3) + 0.2, tree: true, hl: 0, hw: 0, a: 0 }); });
     for (const t of this.tiles.values()) {
       if (!t.houses || !t.data || x < t.ox - 60 || z < t.oz - 60 || x > t.ox + t.size + 60 || z > t.oz + t.size + 60) continue;
       const H = t.data!.houses;
       for (let i = 0; i < H.length; i += 6) if (Math.abs(H[i] - x) < R + 30 && Math.abs(H[i + 1] - z) < R + 30) {
         const y = this.terrain.heightAt(H[i], H[i + 1]);
-        this.near.push({ x: H[i], z: H[i + 1], y0: y - 2, y1: y + Math.max(3, H[i + 5]), r: 0, tree: false, hl: H[i + 2], hw: H[i + 3], a: H[i + 4] });
+        all.push({ x: H[i], z: H[i + 1], y0: y - 2, y1: y + Math.max(3, H[i + 5]), r: 0, tree: false, hl: H[i + 2], hw: H[i + 3], a: H[i + 4] });
       }
     }
-    this.real?.each(x, z, R, (cx, cz, hl, hw, a, y0, y1) => this.near.push({ x: cx, z: cz, y0: y0 - 2, y1, r: 0, tree: false, hl, hw, a }));
+    this.real?.each(x, z, R, (cx, cz, hl, hw, a, y0, y1) => all.push({ x: cx, z: cz, y0: y0 - 2, y1, r: 0, tree: false, hl, hw, a }));
+    if (this.near.length > 9) this.near.pop();
+    this.near.unshift({ x, z, until: this.time + 6, all });
+    return all;
+  }
+  private around(x: number, z: number) {
+    const i = this.near.findIndex((n) => Math.hypot(x - n.x, z - n.z) < 32);
+    if (i < 0) return this.gather(x, z);
+    const n = this.near[i];
+    if (n.until < this.time) { this.near.splice(i, 1); return this.gather(x, z); } // more may have arrived
+    return n.all;
   }
 
   obstacle(x: number, y: number, z: number, r: number): 'tree' | 'house' | 'line' | null {
-    if (Math.hypot(x - this.nearX, z - this.nearZ) > 32) this.gather(x, z);
-    for (const o of this.near) {
+    for (const o of this.around(x, z)) {
       if (y > o.y1 || y < o.y0 - 1) continue;
       const dx = x - o.x, dz = z - o.z;
       if (o.tree) {
