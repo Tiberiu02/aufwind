@@ -100,7 +100,7 @@ export class Props {
   private readonly mat = solidMaterial({ side: THREE.DoubleSide });
   private cows: THREE.InstancedMesh | null = null;
   private cast: (() => void) | null = null;
-  private readonly spots: { x: number; z: number; a: number; s: number; near: { x: number; z: number } }[] = [];
+  private readonly spots: { x: number; z: number; a: number; s: number; near: { x: number; z: number }; out?: boolean }[] = [];
   private timer = 0;
   private time = 0;
 
@@ -151,8 +151,10 @@ export class Props {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), yaw = new THREE.Quaternion();
     let n = 0;
     for (const s of this.spots) {
+      s.out = false;
       if (!s.s || Math.hypot(s.x - cam.x, s.z - cam.z) > 900) continue;
       if (world.season.bare > 0.5 || (world.season.amount > 0.3 && t.heightAt(s.x, s.z) > world.season.line - 250)) continue; // in the barn
+      s.out = true;
       const nrm = t.normalAt(s.x, s.z, 1.5);
       q.setFromUnitVectors(up, nrm).multiply(yaw.setFromAxisAngle(up, s.a));
       m.compose(new THREE.Vector3(s.x, t.heightAt(s.x, s.z) - 0.03, s.z), q, new THREE.Vector3(s.s, s.s, s.s));
@@ -162,6 +164,11 @@ export class Props {
     this.cows!.count = n;
     this.cows!.instanceMatrix.needsUpdate = true;
     this.cast?.();
+  }
+
+  /** The six nearest cows on the pasture. */
+  grazing(x: number, z: number, reach: number) {
+    return this.spots.map((s, id) => ({ x: s.x, z: s.z, id, d: s.out ? Math.hypot(s.x - x, s.z - z) : Infinity })).filter((s) => s.d < reach).sort((a, b) => a.d - b.d).slice(0, 6);
   }
 
   update(dt: number, cam: THREE.Vector3) {

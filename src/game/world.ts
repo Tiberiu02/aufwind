@@ -153,7 +153,8 @@ export class World implements Ground {
     water.uWind.value.set(-Math.sin(c.windDir * DEG), Math.cos(c.windDir * DEG), Math.max(1.5, c.windSpeed / 3.6), c.base);
   }
 
-  private steeple: { x: number; z: number } | null = null;
+  /** The nearest village, if its bells can be heard. */
+  steeple: { x: number; z: number } | null = null;
   private steepleTimer = 0;
   /** How well one hears the church of the nearest village, 0..1; only where villages have church bells. */
   village(x: number, z: number, agl: number): number {

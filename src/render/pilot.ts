@@ -148,6 +148,8 @@ export class PilotView {
   /** 0 seated, 1 upright. */
   private upright = 0;
   private stride = 0;
+  /** Footfalls so far, for the ear. */
+  steps = 0;
   private lean = 0;
   private headYaw = 0;
   private headPitch = 0;
@@ -273,6 +275,7 @@ export class PilotView {
 
     // ---- legs
     this.stride += speed * dt * 1.65;
+    this.steps = Math.floor(this.stride / Math.PI);
     const hip = new V(), foot = new V();
     for (let i = 0; i < 2; i++) {
       const s = i ? 1 : -1, n = i ? 'R' : 'L';
