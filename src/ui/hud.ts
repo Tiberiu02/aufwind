@@ -326,7 +326,7 @@ export class Hud {
         const w = Math.round(r.width * pr), hh = Math.round(r.height * pr);
         if (this.bigCanvas.width !== w || this.bigCanvas.height !== hh) { this.bigCanvas.width = w; this.bigCanvas.height = hh; }
         const span = Math.max(3500, Math.hypot(g.pos[0] - s.target.x, g.pos[2] - s.target.z) * 1.35);
-        this.map.draw(this.bigCanvas.getContext('2d')!, w, hh, (g.pos[0] + s.target.x) / 2, (g.pos[2] + s.target.z) / 2, (span / Math.min(w, hh)) * this.bigScale, m, pr);
+        this.map.draw(this.bigCanvas.getContext('2d')!, w, hh, (g.pos[0] + s.target.x) / 2, (g.pos[2] + s.target.z) / 2, (span / Math.min(w, hh)) * this.bigScale, m, pr, pr < 1.5 ? 1 : 0);
       }
     }
   }

@@ -238,12 +238,12 @@ export class Picker {
     const g = c.getContext('2d')!;
     g.setTransform(pr, 0, 0, pr, 0, 0);
     g.fillStyle = '#0d1f33'; g.fillRect(0, 0, W, H);
-    const map = this.light = this.m < 75; // close enough for contour lines
+    const map = this.m < 75, mid = this.x > CH[0] && this.x < CH[2] && this.y > CH[1] && this.y < CH[3] && this.m < 700; // close enough for contour lines; on the national map
+    this.light = map || mid;
     this.layer(g, IMAGERY.sentinel.url, 13, 0);
     if (map) this.contours(g);
     if (this.m < 700) this.layer(g, SWISS, 16, 8, CH);
     const X = (lon: number) => (mercX(lon) - this.x) / this.m + W / 2, Y = (lat: number) => (mercY(lat) - this.y) / this.m + H / 2;
-    const mid = this.x > CH[0] && this.x < CH[2] && this.y > CH[1] && this.y < CH[3] && this.m < 700;
     if (!mid) this.labels(g, X, Y);
     const dot = (x: number, y: number, r: number, f: string, s: string) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = f; g.fill(); g.lineWidth = 2; g.strokeStyle = s; g.stroke(); };
     for (const s of SITES) { const x = X(s.launch.lon), y = Y(s.launch.lat); if (x > -20 && y > -20 && x < W + 20 && y < H + 20) { dot(x, y, 5, '#f5c400', '#000'); if (this.m < 1500) this.text(g, s.name, x + 9, y, 13, 'left'); } }

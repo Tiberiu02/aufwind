@@ -563,7 +563,7 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
   const xs = [...s.track.map((p) => p.x), s.target.x, s.launchPos.x], zs = [...s.track.map((p) => p.z), s.target.z, s.launchPos.z];
   const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
   const mpp = Math.max((x1 - x0) / 700, (z1 - z0) / 400, 0.8);
-  const paint = () => mv.draw(map.getContext('2d')!, 860, 520, (x0 + x1) / 2, (z0 + z1) / 2, mpp, { x: s.g.pos[0], z: s.g.pos[2], course: s.heading, track: s.track, target: s.target, launch: s.launchPos, line: far?.route }, 1.6);
+  const paint = () => mv.draw(map.getContext('2d')!, 860, 520, (x0 + x1) / 2, (z0 + z1) / 2, mpp, { x: s.g.pos[0], z: s.g.pos[2], course: s.heading, track: s.track, target: s.target, launch: s.launchPos, line: far?.route }, 2.2);
   paint();
   let n = 0;
   const tm = setInterval(() => { paint(); if (++n > 14) clearInterval(tm); }, 400);
