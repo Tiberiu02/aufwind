@@ -143,6 +143,9 @@ export function writeNews(n: News): string {
   return JSON.stringify({ v: VERSION, ...n });
 }
 
+/** Written by a newer or an older game? */
+export const foreign = (text: string) => { const v = /^\{"v":(\d{1,4})\b/.exec(text); return !!v && Number(v[1]) !== VERSION; };
+
 export function readNews(text: string): News | null {
   let m: unknown;
   try { m = JSON.parse(text); } catch { return null; }

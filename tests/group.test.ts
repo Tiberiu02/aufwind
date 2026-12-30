@@ -6,7 +6,7 @@ import { invite, newCode, open, packWeather, readInvite, seal, secrets, unpackWe
 import { NostrSignal, kindOf, note, type Note } from '../src/net/nostr';
 import { MOST, Room, newId, type RoomEvents } from '../src/net/room';
 import { Track, pose } from '../src/net/track';
-import { cleanName, mergeThermals, newer, readMoment, readNews, writeMoment, writeNews, type About, type Moment } from '../src/net/wire';
+import { cleanName, foreign, mergeThermals, newer, readMoment, readNews, writeMoment, writeNews, type About, type Moment } from '../src/net/wire';
 import type { Thermal } from '../src/sim/weather';
 import { Peer, Post, PostEnd } from './paper';
 
@@ -100,6 +100,7 @@ describe('what friends write', () => {
     expect(readNews(writeNews({ k: 'air', air: { ...air, site: '../x?y' } }))).toBeNull();
     expect(readNews(writeNews({ k: 'air', air: { ...air, cond: 'x' } }))).toBeNull();
     for (const t of ['', 'null', '[]', '{', '{"v":1}', '{"v":1,"k":"about"}', '{"v":1,"k":"thermals","rev":1,"rect":[0,0,1,1],"list":[[1]]}', '7']) expect(readNews(t)).toBeNull();
+    expect(foreign(writeNews({ k: 'call' }))).toBe(false); expect(foreign('{"v":2,"k":"hologram"}')).toBe(true); expect(foreign('rubbish')).toBe(false);
     expect(newer({ ...air, rev: 2 }, air)).toBe(true);
     expect(newer({ ...air, by: '0000000000000000' }, air)).toBe(true);
     expect(newer(air, air)).toBe(false);

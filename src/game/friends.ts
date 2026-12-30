@@ -6,7 +6,7 @@ import { NostrSignal } from '../net/nostr';
 import { Kind, Room, newId } from '../net/room';
 import { LocalSignal } from '../net/signal';
 import { Track } from '../net/track';
-import { cleanName, mergeThermals, momentOf, newer, readMoment, readNews, writeMoment, writeNews, type About, type Air, type Moment, type News, type Rect, type Result } from '../net/wire';
+import { cleanName, foreign, mergeThermals, momentOf, newer, readMoment, readNews, writeMoment, writeNews, type About, type Air, type Moment, type News, type Rect, type Result } from '../net/wire';
 import { GliderView } from '../render/gliderView';
 import { solidMaterial } from '../render/objects';
 import { lin } from '../render/sdf';
@@ -69,6 +69,8 @@ export class Friends {
   /** The last flight here, for the others and the report. */
   best: Result | null = null;
   full = false;
+  /** Somebody plays another version of the game. */
+  stranger = false;
   /** Came by a link. */
   guest = false;
   private rank = NEW;
@@ -264,6 +266,7 @@ export class Friends {
 
   private heard(id: string, text: string) {
     const f = this.list.get(id), n = readNews(text), { app } = this;
+    if (f && !n && foreign(text)) { this.stranger = true; this.party.refresh(); }
     if (!f || !n) return;
     if (n.k === 'about') {
       const before = f.about;
