@@ -60,6 +60,8 @@ interface Tile {
   buffers: WebGLBuffer[];
   /** Ground resolution the trees were last set on. */
   res: number;
+  /** How far the trees have come into view, 0..1. */
+  shown: number;
   used: number;
 }
 
@@ -74,6 +76,7 @@ export class Forest {
   private readonly nearSets: { mesh: THREE.Mesh; pos: Float32Array; tint: Uint8Array; more: Uint8Array; n: number }[] = [];
   private readonly nearAt = new THREE.Vector3(1e9, 0, 0);
   private nearDirty = true;
+  private squeeze = 1;
   private readonly cap: number;
   /** Counts up whenever trees appear, move or go. */
   version = 0;
@@ -144,7 +147,7 @@ export class Forest {
     this.seen.sort((p, q) => p.d - q.d);
     let last: Tile | null = null;
     for (const k of this.seen) {
-      if (k.tile !== last) { last = k.tile; gl.uniform3f(base, last.ox - c.x, -c.y, last.oz - c.z); }
+      if (k.tile !== last) { last = k.tile; gl.uniform4f(base, last.ox - c.x, -c.y, last.oz - c.z, last.shown); }
       gl.bindVertexArray(k.part.vao);
       gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0, k.show);
       this.drawn += k.show;
@@ -174,8 +177,11 @@ export class Forest {
     t.state = r.pos.length ? 'arrived' : 'empty';
   }
 
-  /** @param map cover of level 14 tiles, null while they are not there yet, and their roads */
-  update(cam: THREE.Vector3, map: MapOf) {
+  /**
+   * @param map cover of level 14 tiles, null while they are not there yet, and their roads
+   * @param seen the viewer can see the woods, so new trees come into view gently
+   */
+  update(dt: number, cam: THREE.Vector3, map: MapOf, seen: boolean) {
     const f = this.frame++;
     if (this.flora.update(this.renderer)) { this.shadows?.touch(); if (f % 10 === 0) this.choose(cam, map); return; }
     if (f % 10 === 0) this.choose(cam, map);
@@ -189,11 +195,12 @@ export class Forest {
       if (p < best) { best = p; work = t; }
     }
     if (work) {
-      if (work.state === 'arrived') this.plant(work); else this.seat(work);
+      if (work.state === 'arrived') { this.plant(work); work.shown = seen ? 0 : 1; } else this.seat(work);
       this.version++;
       this.nearDirty = true;
       this.shadows?.touch();
     }
+    for (const t of this.tiles.values()) if (t.shown < 1 && t.state === 'planted') { t.shown = seen ? Math.min(1, t.shown + dt / 1.4) : 1; if (this.distance(t, cam) < this.q.near * 1.2) this.nearDirty = true; }
     if (f % 6 === 0) this.thin(cam);
     this.closeUp(cam);
   }
@@ -234,7 +241,7 @@ export class Forest {
 
   private load(x: number, y: number, big: Uint8Array, map: MapOf) {
     const { geo, terrain } = this, o = geo.tileOrigin(Z, x, y), size = geo.tileSize(Z), key = `${x}/${y}`;
-    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size, data: null, chunks: [], buffers: [], res: Infinity, used: this.frame };
+    const t: Tile = { key, state: 'loading', x, y, ox: o.x, oz: o.z, size, data: null, chunks: [], buffers: [], res: Infinity, shown: 1, used: this.frame };
     this.tiles.set(key, t);
     const n = COVER_N / 4, cover = new Uint8Array(n * n), cx = (x & 3) * n, cy = (y & 3) * n;
     for (let j = 0; j < n; j++) cover.set(big.subarray((cy + j) * COVER_N + cx, (cy + j) * COVER_N + cx + n), j * n);
@@ -316,11 +323,12 @@ export class Forest {
 
   /** Collect the trees close enough to be drawn as full models. */
   private closeUp(cam: THREE.Vector3) {
-    const R = this.q.near, u = this.flora.farMaterial.uniforms.uNearAt.value as THREE.Vector4;
-    if (!this.nearDirty && this.nearAt.distanceTo(cam) < Math.max(3, R * 0.06)) return;
+    const R = this.q.near * this.squeeze, step = Math.max(3, R * 0.06);
+    if (!this.nearDirty && this.nearAt.distanceTo(cam) < step) return;
     this.nearDirty = false;
     this.nearAt.copy(cam);
-    u.set(cam.x, cam.y, cam.z, R);
+    this.flora.near.value.set(R, step, R * 0.16);
+    let over = 0, most = 0;
     for (const s of this.nearSets) s.n = 0;
     const m = this.nearSets[0].mesh.position;
     m.set(Math.round(cam.x), 0, Math.round(cam.z));
@@ -334,13 +342,17 @@ export class Forest {
           if (Math.abs(x - cam.x) > R * 1.15 || Math.abs(z - cam.z) > R * 1.15 || pos[o + 3] <= 0) continue;
           if (Math.hypot(x - cam.x, pos[o + 1] - cam.y, z - cam.z) >= R * (0.85 + 0.3 * rnd)) continue;
           const s = this.nearSets[more[o + 2]];
-          if (s.n >= this.cap) continue;
+          if (s.n >= this.cap) { over++; continue; }
           const k = s.n++ * 4;
+          most = Math.max(most, s.n);
           s.pos[k] = x - m.x; s.pos[k + 1] = pos[o + 1]; s.pos[k + 2] = z - m.z; s.pos[k + 3] = pos[o + 3];
-          for (let q = 0; q < 4; q++) { s.tint[k + q] = tint[o + q]; s.more[k + q] = more[o + q]; }
+          for (let q = 0; q < 4; q++) { s.tint[k + q] = tint[o + q]; s.more[k + q] = q < 3 ? more[o + q] : t.shown * 255; }
         }
       }
     }
+    // a thicket holds more than there is room for: models reach less far, rather than leave gaps
+    if (over) { this.squeeze *= Math.sqrt(this.cap / (this.cap + over)) * 0.96; this.nearDirty = true; this.closeUp(cam); return; }
+    if (this.squeeze < 1 && most < this.cap * 0.8) this.squeeze = Math.min(1, this.squeeze * 1.05);
     for (const s of this.nearSets) {
       const g = s.mesh.geometry as THREE.InstancedBufferGeometry;
       s.mesh.position.copy(m);
