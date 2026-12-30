@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { DEG, clamp, damp, wrapPi } from '../core/math';
 import { Sound } from '../audio/audio';
+import { Ears } from '../audio/ears';
 import { GliderView } from '../render/gliderView';
 import { Smoke } from '../render/smoke';
 import { Stage, guessQuality, type QualityName } from '../render/stage';
@@ -48,6 +49,7 @@ export class App {
   readonly input: Input;
   readonly rig: CameraRig;
   readonly sound = new Sound();
+  private readonly ears = new Ears();
   readonly hud: Hud;
   readonly menu: Menu;
   readonly labels: Labels;
@@ -151,7 +153,7 @@ export class App {
     this.input.assist = s.relaxed;
     this.labels.enabled = s.labels;
     for (const e of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(e, () => { if (this.mode !== 'paused') this.sound.start(); }, { passive: true });
-    document.addEventListener('visibilitychange', () => { if (document.hidden) { this.sound.suspend(); if (this.mode === 'flying' && this.session?.phase === 'fly') this.pause(); } });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { this.sound.suspend(); if (this.mode === 'flying' && this.session?.phase === 'fly') this.pause(); } else if (this.mode !== 'paused' && this.mode !== 'photo') this.sound.again(); });
 
     const q = new URLSearchParams(location.search), today = q.has('day') ? dailyFor(new Date()) : null, site = today?.site ?? this.store.site(q.get('site') ?? s.site);
     if (today) this.menu.pickDay(false); else this.menu.pick(site, false);
@@ -287,20 +289,42 @@ export class App {
     this.rig.set(airborne ? 'orbit' : store.settings.camera);
     s.onEvent = (e) => {
       if (this.mode === 'menu') return;
-      if (e === 'inflate') this.sound.event('inflate');
-      else if (e === 'touchdown') { this.sound.event('touchdown'); navigator.vibrate?.(35); }
+      if (e === 'touchdown') { this.thump(s); navigator.vibrate?.(35); }
       else if (e === 'landed') { const w = this.world, n = w.crowd.near(s.g.pos[0], s.g.pos[2], 120); if (n && s.stats.toTarget < 15) { w.crowd.cheer(); this.sound.applause(n); } }
-      else if (e === 'crash') { this.sound.event(s.phase === 'water' ? 'water' : 'crash'); navigator.vibrate?.([90, 40, 140]); }
-      else if (e === 'collapse') { this.sound.event('collapse'); navigator.vibrate?.([40, 30, 40]); this.hud.say('Collapse! Hands up, keep your course, let it reopen', 3.5); }
-      else if (e === 'reopen') this.sound.event('reopen');
+      else if (e === 'crash') { this.thump(s); navigator.vibrate?.([90, 40, 140]); }
+      else if (e === 'collapse') { this.sound.event('collapse', ...this.folded(s)); navigator.vibrate?.([40, 30, 40]); this.hud.say('Collapse! Hands up, keep your course, let it reopen', 3.5); }
+      else if (e === 'reopen') this.sound.event('reopen', ...this.folded(s));
       else if (e === 'stall') this.hud.say('Stalled. Raise both hands and wait for the wing to surge', 3.5);
     };
     return s;
   }
 
+  /** The end of the flight as it sounds. */
+  private thump(s: Session) {
+    const p = s.phase;
+    this.sound.event(p === 'water' ? 'water' : p === 'tree' ? 'branches' : p === 'crashed' || p === 'line' ? 'crash' : 'touchdown', s.stats.touchVs);
+  }
+
+  /** The film has the same bumps as the flight. */
+  private retell(s: Session, t: number) {
+    const was = this.told, now = (this.told = { t, phase: s.phase, folded: s.g.collapsed > 0.12 });
+    if (t <= was.t || t > was.t + 1 || was.phase !== 'fly') return;
+    if (now.phase !== 'fly') this.thump(s);
+    else if (now.folded !== was.folded) this.sound.event(now.folded ? 'collapse' : 'reopen', ...this.folded(s));
+  }
+  private told = { t: 0, phase: 'ready' as Session['phase'], folded: false };
+
+  /** How much of the wing is folded, for the ear, and on which side. */
+  private folded(s: Session): [number, number] {
+    let l = 0, r = 0;
+    s.g.infl.forEach((v, i, a) => { if (i < a.length / 2) l += 1 - v; else r += 1 - v; });
+    return [clamp(0.45 + 1.4 * s.g.collapsed, 0.45, 1.2), (0.6 * (r - l)) / (l + r + 0.1)];
+  }
+
   private readonly overGround = (x: number, z: number) => this.world.heightAt(x, z);
 
   private dropFlight() {
+    this.sound.cut();
     if (this.view) { this.stage.scene.remove(this.view.group); this.view.dispose(); }
     this.view = null;
     this.session = null;
@@ -443,7 +467,8 @@ export class App {
     this.photoFrom = this.mode === 'replay' ? 'replay' : 'flying';
     if (this.replay) { this.replay.playing = false; this.replay.root.hidden = true; }
     if (this.ghost) this.ghost.mesh.visible = false;
-    if (this.mode === 'flying') { this.input.enabled = false; this.input.release(); this.sound.suspend(); }
+    if (this.mode === 'flying') { this.input.enabled = false; this.input.release(); }
+    this.sound.suspend();
     this.dialog?.close();
     this.dialog = null;
     this.mode = 'photo';
@@ -458,7 +483,7 @@ export class App {
   private endPhoto() {
     this.photo?.dispose();
     this.photo = null;
-    if (this.photoFrom === 'replay' && this.replay) { this.mode = 'replay'; this.replay.root.hidden = false; this.replay.film.cut(); return; }
+    if (this.photoFrom === 'replay' && this.replay) { this.mode = 'replay'; this.replay.root.hidden = false; this.replay.film.cut(); this.sound.start(); return; }
     this.hud.root.hidden = false;
     this.labels.enabled = this.store.settings.labels;
     for (const o of [this.rings, this.task]) if (o) o.group.visible = true;
@@ -483,7 +508,6 @@ export class App {
     this.mode = 'menu';
     this.input.enabled = false;
     this.hud.hide();
-    this.sound.suspend();
     this.white.style.opacity = '0';
     this.menu.show(true);
     if (this.lighten()) this.open(this.world.site); else this.demo();
@@ -643,6 +667,7 @@ export class App {
     if (this.rivals) this.rivals.mesh.visible = false;
     v.setFirstPerson(false);
     this.smoke?.clear();
+    s.g.att.fill(1); // not recorded: a stall at the end must not be heard all through the film
     this.sound.start();
     this.replay = new Replay(this.ui, this.rec, s, (x, z) => this.world.heightAt(x, z), (x, y, z) => this.world.obstacle(x, y, z, 1.5) !== null, {
       view: (m) => { if (m !== 'film') this.rig.set(m); else v.setFirstPerson(false); },
@@ -846,7 +871,7 @@ export class App {
       const v = this.view, g = s.g;
       const pose = s.phase === 'fly' ? (s.agl < 9 && s.flightTime > 6 ? 'stand' : s.flightTime < 1.6 ? 'run' : 'fly') : s.phase === 'crashed' || s.phase === 'tree' ? 'fallen' : s.runSpeed > 0.3 ? 'run' : 'stand';
       const still = mode === 'paused' || mode === 'photo';
-      if (mode === 'replay' && this.replay) { this.replay.update(dt); this.smoke?.replay(this.replay.t, this.rec, s, world.weather); }
+      if (mode === 'replay' && this.replay) { this.replay.update(dt); this.retell(s, this.replay.t); this.smoke?.replay(this.replay.t, this.rec, s, world.weather); }
       if (!still) v.update(this.time, dt, pose, s.runSpeed, s.rough, s.canopyPitch, s.inflation, s.footY, undefined, s.canopyPitch > 0.7 ? s.layRoll : 0, this.overGround);
       const film = mode === 'replay' && this.replay?.view === 'film' ? this.replay : null;
       if (this.photo) this.photo.apply(dt); else if (film) film.film.update(dt, film.t, film.pace, s, stage.camera); else this.rig.update(still ? 0 : dt, s, v, mode === 'flying' ? steps : mode === 'replay' && this.replay ? this.replay.pace : 1);
@@ -859,11 +884,9 @@ export class App {
       v.renderShadow(stage.renderer, stage.camera, Math.max(world.heightAt(g.pos[0], g.pos[2]), world.cond.fog && g.pos[1] > world.cond.fog ? world.cond.fog : -1e9));
       const inside = world.clouds?.inside ?? 0;
       this.white.style.opacity = mode === 'menu' || this.photo ? '0' : String((0.96 * inside).toFixed(3));
-      if (!still) this.sound.update(dt, {
-        airspeed: g.airspeed, vario: s.vario, flying: s.phase === 'fly' && mode !== 'menu', running: s.runSpeed, rough: s.rough, agl: s.agl, altitude: g.pos[1],
-        coastal: !!world.site.coastal, falls: world.falls.roar(g.pos[0], g.pos[1], g.pos[2]), cows: !!world.site.cows && world.season.bare < 0.5 && world.season.line > world.site.launch.altitude + 150, forest: world.site.flora !== 'shrub', village: world.village(g.pos[0], g.pos[2], s.agl), collapsed: g.collapsed, brake: Math.min(g.brakeL, g.brakeR),
-      });
+      if (!still && this.sound.audible) this.sound.update(dt, this.ears.hear(dt, world, s, stage.camera, { steps: v.pilot.steps, head: this.rig.mode === 'pilot' && !film, vario: mode !== 'menu', presence: mode === 'menu' ? 0.4 : mode === 'loading' ? 0.6 : mode === 'replay' && !this.replay?.playing ? 0 : 1 }));
     } else {
+      this.sound.update(dt, null);
       this.shiftView(dt);
       stage.camera.updateMatrixWorld();
       const c = stage.camera.position;

@@ -291,6 +291,21 @@ export class Roads {
     }
   }
 
+  /** How loud the traffic is at a point `over` metres above the ground, 0..1, and on which side of a listener whose right hand points to rx, rz. */
+  noise(x: number, z: number, over: number, rx: number, rz: number, out: { level: number; pan: number }) {
+    let sum = 0, side = 0;
+    if (over < 400) for (const m of this.movers) {
+      if (m.gone || m.line.flags & Way.Tunnel) continue;
+      if (m.trail) { if (m.trail.length < 3) continue; this.q.x = m.trail[0]; this.q.z = m.trail[2]; } else this.at(m.line, m.s, this.q);
+      const dx = this.q.x - x, dz = this.q.z - z, d2 = dx * dx + dz * dz + over * over;
+      if (d2 > 360000) continue;
+      const w = (m.trail ? 5 : m.shape === CAR ? 1 : 2) * (m.v / 14) ** 3 / (1 + d2 / 400);
+      sum += w; side += (w * (dx * rx + dz * rz)) / (Math.sqrt(d2) + 2);
+    }
+    out.level = Math.min(1, Math.sqrt(sum));
+    out.pan = sum ? side / sum : 0;
+  }
+
   update(dt: number, cam: THREE.Vector3) {
     const R = this.o.reach;
     if ((this.think -= dt) <= 0 && this.tiles.size) {
