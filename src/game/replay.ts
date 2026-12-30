@@ -208,7 +208,7 @@ export class Film {
   update(dt: number, t: number, pace: number, s: Session, cam: THREE.PerspectiveCamera) {
     const { subject, aim, a } = this;
     let q = this.shot;
-    const fresh = !q || t > q.until || t < q.from || this.lost > 0.6;
+    const fresh = !q || t > q.until || t < q.from || (this.lost > 0.6 && pace > 0);
     if (!q || fresh) {
       q = this.shot = this.next && Math.abs(t - this.next.from) < 0.2 * pace ? this.next : this.choose(t, pace || 1, s.phase === 'fly');
       this.next = null;
