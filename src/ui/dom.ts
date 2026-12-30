@@ -23,6 +23,24 @@ export function svg(path: string, size = 22, extra = ''): HTMLElement {
   return s;
 }
 
+/**
+ * A button for the time in the air. Browsers make a click only of a lone finger, so with a thumb on a brake
+ * the other hand could not press anything: here a tap counts by itself.
+ */
+export function press(e: HTMLElement, act: () => void) {
+  let id = -1, x = 0, y = 0;
+  e.addEventListener('pointerdown', (p) => { if (p.pointerType !== 'mouse') { id = p.pointerId; x = p.clientX; y = p.clientY; } });
+  e.addEventListener('pointercancel', () => { id = -1; });
+  e.addEventListener('pointerup', (p) => {
+    if (p.pointerId !== id) return;
+    id = -1;
+    if (Math.hypot(p.clientX - x, p.clientY - y) < 14) act();
+  });
+  e.addEventListener('touchend', (t) => { if (t.cancelable) t.preventDefault(); }); // no click after it, which would land on whatever has opened
+  e.addEventListener('click', act);
+  return e;
+}
+
 export const ICON = {
   pause: '<path d="M8 5v14M16 5v14"/>',
   camera: '<path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.6"/>',
