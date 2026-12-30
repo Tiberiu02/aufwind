@@ -54,6 +54,14 @@ export class Recorder {
     return this.count > 1 && this.data[this.find(clamp(t, 0, this.length)) * SIZE + 22] === 3;
   }
 
+  /** When the feet left the ground and when they came back to it, seconds after the start. */
+  get moments() {
+    let up = -1, down = -1;
+    const at = (i: number) => this.data[i * SIZE] - this.data[0], air = (i: number) => this.data[i * SIZE + 22] === 3;
+    for (let i = 1; i < this.count; i++) if (air(i) !== air(i - 1)) { if (!air(i)) down = at(i); else if (up < 0) up = at(i); }
+    return { up, down };
+  }
+
   smokeAt(t: number) {
     return this.smoked && this.count > 0 && this.data[this.find(clamp(t, 0, this.length)) * SIZE + 26] > 0.5;
   }
@@ -106,6 +114,7 @@ export class Film {
   private readonly room: Room;
   private readonly lens = new Spring(4);
   private last = '';
+  private moments: { up: number; down: number } | null = null;
   private clock = 0;
   private lost = 0;
   private check = 0;
@@ -141,16 +150,20 @@ export class Film {
   }
 
   private choose(t: number, speed: number, flying: boolean): Shot {
-    const { R, rec, a } = this, secs = (flying ? 6 + R() * 4 : 5) * clamp(speed, 0.5, 3);
+    const { R, rec, a } = this, pace = clamp(speed, 0.5, 3), { up, down } = (this.moments ??= rec.moments);
+    // take-off and landing are seen whole, by somebody who stands beside
+    const key = [up, down].find((k) => k > t && k - t < 7 * pace);
+    let secs = key ? key - t + 3.5 * pace : (flying ? 6 + R() * 4 : 5) * pace;
+    if (!key && down > t && t + secs > down - 5 * pace) secs = Math.max(3 * pace, down - 5 * pace - t);
     for (let n = 0; n < 16; n++) {
-      const u = R(), kind: Shot['kind'] = !flying ? (u < 0.6 ? 'by' : 'front') : u < 0.36 ? 'by' : u < 0.52 ? 'side' : u < 0.64 ? 'front' : u < 0.76 ? 'above' : u < 0.9 ? 'tele' : 'behind';
-      if (kind === this.last && n < 8) continue;
+      const u = R(), kind: Shot['kind'] = key && n < 12 ? 'by' : !flying ? (u < 0.6 ? 'by' : 'front') : u < 0.36 ? 'by' : u < 0.52 ? 'side' : u < 0.64 ? 'front' : u < 0.76 ? 'above' : u < 0.9 ? 'tele' : 'behind';
+      if (kind === this.last && n < 8 && !key) continue;
       const side = R() < 0.5 ? -1 : 1, shot: Shot = { kind, side, from: t, until: t + secs, spot: new THREE.Vector3(), phase: R() * 6.28 };
       if (kind === 'by' || kind === 'tele') {
         // stand where the glider will come past
-        const mid = rec.place(t + secs * 0.5, new THREE.Vector3()), next = rec.place(t + secs * 0.5 + 0.6, a), c = Math.atan2(next.x - mid.x, -(next.z - mid.z));
-        const off = kind === 'by' ? (flying ? 15 + R() * 22 : 8) : 80 + R() * 130;
-        shot.spot.set(mid.x + Math.cos(c) * off * side, mid.y + (kind === 'by' ? (flying ? -5 + R() * 10 : 0.4) : -18 + R() * 50), mid.z + Math.sin(c) * off * side);
+        const when = key && kind === 'by' ? key : t + secs * 0.5, mid = rec.place(when, new THREE.Vector3()), next = rec.place(when + 0.6, a), c = Math.atan2(next.x - mid.x, -(next.z - mid.z));
+        const off = kind === 'by' ? (key ? 9 + R() * 7 : flying ? 15 + R() * 22 : 8) : 80 + R() * 130;
+        shot.spot.set(mid.x + Math.cos(c) * off * side, mid.y + (kind === 'by' ? (flying && !key ? -5 + R() * 10 : 0.4) : -18 + R() * 50), mid.z + Math.sin(c) * off * side);
         const g = this.heightAt(shot.spot.x, shot.spot.z) + 1.7;
         if (shot.spot.y < g) shot.spot.y = g;
         if (kind === 'by' && shot.spot.y > mid.y + 28) continue;
