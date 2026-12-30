@@ -804,7 +804,7 @@ export class App {
   private act(a: Action) {
     const s = this.store.settings;
     if (a === 'pause' && this.uncovered()) return; // Escape first closes what lies on top
-    if (this.ui.querySelector('.veil:not(.gone) :is(.settings, .credits, .logbook, .lost)')) return; // and keys do nothing below it
+    if (this.ui.querySelector('.veil:not(.gone) :is(.settings, .credits, .logbook, .party, .lost)')) return; // and keys do nothing below it
     if (a === 'mute') { this.sound.muted = !this.sound.muted; this.hud.setMuted(this.sound.muted); if (this.mode === 'flying') this.hud.say(this.sound.muted ? 'Sound off' : 'Sound on', 1.4); return; }
     if (a === 'labels') { s.labels = !s.labels; this.labels.enabled = s.labels && !this.curtain.up; this.store.save(); if (this.mode === 'flying') this.hud.say(s.labels ? 'Names of peaks and places' : 'No names', 1.4); return; }
     if (this.mode === 'photo') { if (a === 'photo' || a === 'pause') this.endPhoto(); return; }
