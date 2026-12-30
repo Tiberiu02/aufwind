@@ -5,16 +5,19 @@
  */
 import * as THREE from 'three';
 
+/** Several times faster than Math.hypot, which guards against overflows that cannot happen here. */
+const len = (x: number, y: number, z: number) => Math.sqrt(x * x + y * y + z * z);
+
 export type V3 = [number, number, number];
 export type Sdf = (x: number, y: number, z: number) => number;
 /** Colour with gloss in the fourth channel, all 0..1. */
 export type Paint = (x: number, y: number, z: number, n: V3) => [number, number, number, number];
 
-export const ball = (c: V3, r: number): Sdf => (x, y, z) => Math.hypot(x - c[0], y - c[1], z - c[2]) - r;
+export const ball = (c: V3, r: number): Sdf => (x, y, z) => len(x - c[0], y - c[1], z - c[2]) - r;
 
 export const ellipsoid = (c: V3, r: V3): Sdf => (x, y, z) => {
   const px = (x - c[0]) / r[0], py = (y - c[1]) / r[1], pz = (z - c[2]) / r[2];
-  const k0 = Math.hypot(px, py, pz), k1 = Math.hypot(px / r[0], py / r[1], pz / r[2]);
+  const k0 = len(px, py, pz), k1 = len(px / r[0], py / r[1], pz / r[2]);
   return k1 < 1e-9 ? -Math.min(...r) : (k0 * (k0 - 1)) / k1;
 };
 
@@ -24,13 +27,13 @@ export const limb = (a: V3, b: V3, ra: number, rb: number): Sdf => {
   return (x, y, z) => {
     const px = x - a[0], py = y - a[1], pz = z - a[2];
     const h = Math.min(1, Math.max(0, (px * ba[0] + py * ba[1] + pz * ba[2]) / l2));
-    return Math.hypot(px - ba[0] * h, py - ba[1] * h, pz - ba[2] * h) - (ra + (rb - ra) * h);
+    return len(px - ba[0] * h, py - ba[1] * h, pz - ba[2] * h) - (ra + (rb - ra) * h);
   };
 };
 
 export const box = (c: V3, h: V3, r = 0): Sdf => (x, y, z) => {
   const qx = Math.abs(x - c[0]) - h[0] + r, qy = Math.abs(y - c[1]) - h[1] + r, qz = Math.abs(z - c[2]) - h[2] + r;
-  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qy, qz), 0) - r;
+  return len(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qy, qz), 0) - r;
 };
 
 export const union = (k: number, ...f: Sdf[]): Sdf => (x, y, z) => {
@@ -54,15 +57,20 @@ export function mesh(f: Sdf, min: V3, max: V3, res: number, paint: Paint): THREE
   const nx = Math.ceil((max[0] - min[0]) / res) + 1, ny = Math.ceil((max[1] - min[1]) / res) + 1, nz = Math.ceil((max[2] - min[2]) / res) + 1;
   const v = new Float32Array(nx * ny * nz);
   const at = (i: number, j: number, k: number) => (k * ny + j) * nx + i;
-  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) v[at(i, j, k)] = f(min[0] + i * res, min[1] + j * res, min[2] + k * res);
+  // Blocks of four cells a side: where the middle is far from the surface the rest need not be asked.
+  const B = 4, far = 1.8 * Math.sqrt(3) * res * (B - 1) / 2;
+  for (let K = 0; K < nz; K += B) for (let J = 0; J < ny; J += B) for (let I = 0; I < nx; I += B) {
+    const mid = f(min[0] + (I + (B - 1) / 2) * res, min[1] + (J + (B - 1) / 2) * res, min[2] + (K + (B - 1) / 2) * res), skip = Math.abs(mid) > far;
+    for (let k = K; k < Math.min(nz, K + B); k++) for (let j = J; j < Math.min(ny, J + B); j++) for (let i = I; i < Math.min(nx, I + B); i++) v[at(i, j, k)] = skip ? mid : f(min[0] + i * res, min[1] + j * res, min[2] + k * res);
+  }
   const id = new Int32Array(nx * ny * nz).fill(-1);
   const pos: number[] = [], nor: number[] = [], col: number[] = [], idx: number[] = [];
   const E = [[0, 1], [0, 2], [0, 4], [1, 3], [1, 5], [2, 3], [2, 6], [3, 7], [4, 5], [4, 6], [5, 7], [6, 7]];
   for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
-    const c = [v[at(i, j, k)], v[at(i + 1, j, k)], v[at(i, j + 1, k)], v[at(i + 1, j + 1, k)], v[at(i, j, k + 1)], v[at(i + 1, j, k + 1)], v[at(i, j + 1, k + 1)], v[at(i + 1, j + 1, k + 1)]];
-    let neg = 0;
-    for (const d of c) if (d < 0) neg++;
+    const o = at(i, j, k), oy = o + nx, oz = o + nx * ny, oyz = oz + nx;
+    const neg = +(v[o] < 0) + +(v[o + 1] < 0) + +(v[oy] < 0) + +(v[oy + 1] < 0) + +(v[oz] < 0) + +(v[oz + 1] < 0) + +(v[oyz] < 0) + +(v[oyz + 1] < 0);
     if (neg === 0 || neg === 8) continue;
+    const c = [v[o], v[o + 1], v[oy], v[oy + 1], v[oz], v[oz + 1], v[oyz], v[oyz + 1]];
     let x = 0, y = 0, z = 0, n = 0;
     for (const [a, b] of E) {
       if (c[a] < 0 === c[b] < 0) continue;
@@ -75,7 +83,7 @@ export function mesh(f: Sdf, min: V3, max: V3, res: number, paint: Paint): THREE
     const px = min[0] + (i + x / n) * res, py = min[1] + (j + y / n) * res, pz = min[2] + (k + z / n) * res;
     const e = res * 0.35;
     const gx = f(px + e, py, pz) - f(px - e, py, pz), gy = f(px, py + e, pz) - f(px, py - e, pz), gz = f(px, py, pz + e) - f(px, py, pz - e);
-    const l = 1 / (Math.hypot(gx, gy, gz) || 1);
+    const l = 1 / (len(gx, gy, gz) || 1);
     const nn: V3 = [gx * l, gy * l, gz * l];
     id[at(i, j, k)] = pos.length / 3;
     pos.push(px, py, pz);

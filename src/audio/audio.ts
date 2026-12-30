@@ -202,6 +202,16 @@ export class Sound {
     s.start(t, Math.random() * 2, len + 0.02);
   }
 
+  /** A few people clap, each at their own pace, and tire. */
+  applause(people: number) {
+    if (!this.ctx || this.ctx.state !== 'running' || this.muted) return;
+    for (let p = 0; p < Math.min(6, people + 1); p++) {
+      const pace = 0.19 + 0.07 * Math.random(), f = 1000 + 700 * Math.random(), n = 14 + Math.floor(Math.random() * 9);
+      let t = 0.25 + Math.random() * 0.5;
+      for (let i = 0; i < n; i++, t += pace * (0.92 + 0.16 * Math.random())) this.burst(0.05, f * (0.93 + 0.14 * Math.random()), 0.3 * Math.min(1, (n - i) / 6), 'bandpass', t);
+    }
+  }
+
   private bell(f: number, g: number, pan: number, at: number) {
     const c = this.ctx!, t = c.currentTime + at, p = c.createStereoPanner(), a = c.createGain();
     p.pan.value = pan;

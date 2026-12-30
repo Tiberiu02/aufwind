@@ -46,7 +46,7 @@ export class World implements Ground {
   readonly sun: [number, number, number] = [0, 1, 0];
   clouds: Clouds | null = null;
   readonly props: Props;
-  private readonly crowd: Crowd;
+  readonly crowd: Crowd;
   readonly traffic: Traffic;
   private readonly grass: Grass | null;
   private readonly breeze = new Float64Array(3);
@@ -270,7 +270,7 @@ export class World implements Ground {
     stage.glare.clear = (this.clouds ? this.clouds.sunThrough(eye) : 1) * (1 - deep);
     stage.glare.update(dt, stage.camera);
     stage.volume?.render(this.clouds, stage.camera, { x: this.breeze[0], z: this.breeze[2] }, dt, stage.renderer.domElement.width, stage.pixels, stage.pace.target < 11);
-    if (this.terrain.rootsReady) { this.props.update(dt, stage.camera.position); this.crowd.update(dt, stage.camera.position, this.showTraffic); }
+    if (this.terrain.rootsReady) { this.props.update(dt, stage.camera.position); this.crowd.update(dt, stage.camera.position, this.showTraffic, player ?? eye); }
     if (this.terrain.rootsReady && this.weather.ready) {
       this.weather.windAt(eye.x, eye.y, eye.z, this.breeze, false);
       this.weather.windAt(this.ground.x, this.ground.y + 12, this.ground.z, this.draught, false);

@@ -7,12 +7,13 @@ import { ball, box, ellipsoid, limb, lin, merge, mesh, union, type Sdf, type V3 
 
 interface Clothes { jacket: string; trousers: string; head: string; helmet: boolean }
 
-/** A person about 1.78 m tall, facing -z. pose 0: arms down, 1: hands on the hips, 2: shading the eyes, 3: harness on the back. */
-function person(pose: 0 | 1 | 2 | 3, c: Clothes): THREE.BufferGeometry {
+/** A person about 1.78 m tall, facing -z. pose 0: arms down, 1: hands on the hips, 2: shading the eyes, 3: harness on the back, 4: arms up. */
+function person(pose: 0 | 1 | 2 | 3 | 4, c: Clothes): THREE.BufferGeometry {
   const L: Sdf[] = [], arm = (s: number, elbow: V3, hand: V3) => L.push(limb([s * 0.2, 1.4, 0], elbow, 0.06, 0.05), limb(elbow, hand, 0.048, 0.036), ball(hand, 0.045));
   const down = (s: number) => arm(s, [s * 0.27, 1.13, 0.03], [s * 0.26, 0.87, -0.05]);
   if (pose === 1) { arm(-1, [-0.42, 1.16, 0.07], [-0.19, 1.0, -0.06]); arm(1, [0.42, 1.16, 0.07], [0.19, 1.0, -0.06]); }
   else if (pose === 2) { down(-1); arm(1, [0.36, 1.38, -0.2], [0.09, 1.71, -0.16]); }
+  else if (pose === 4) { arm(-1, [-0.38, 1.58, 0], [-0.31, 1.86, -0.04]); arm(1, [0.36, 1.6, -0.02], [0.27, 1.88, -0.06]); }
   else { down(-1); down(1); }
   const body = union(0.05,
     limb([-0.09, 0.95, 0], [-0.13, 0.1, 0.02], 0.095, 0.058), limb([0.09, 0.95, 0], [0.14, 0.1, -0.01], 0.095, 0.058),
@@ -20,10 +21,12 @@ function person(pose: 0 | 1 | 2 | 3, c: Clothes): THREE.BufferGeometry {
     ellipsoid([0, 1.0, 0], [0.17, 0.16, 0.13]), ellipsoid([0, 1.22, 0], [0.19, 0.27, 0.125]), ellipsoid([0, 1.41, 0.01], [0.215, 0.075, 0.095]), ...L);
   const head = union(0.03, limb([0, 1.45, 0.01], [0, 1.58, 0], 0.06, 0.055), ellipsoid([0, 1.665, -0.01], c.helmet ? [0.125, 0.14, 0.145] : [0.088, 0.118, 0.103]));
   const f = pose === 3 ? union(0.02, body, head, box([0, 1.17, 0.27], [0.21, 0.36, 0.17], 0.1)) : union(0.02, body, head);
-  const jacket = lin(c.jacket), trousers = lin(c.trousers), top = lin(c.head), skin = lin('#c98f6e'), dark = lin('#23252a'), hands = L.length ? 0.06 : 0;
-  return mesh(f, [-0.55, -0.02, -0.4], [0.55, 1.86, 0.56], 0.045, (x, y, z) => {
-    const p: V3 = y < 0.13 ? dark : y > 1.53 ? (z < -0.045 && y < 1.7 && Math.abs(x) < 0.075 ? skin : top) : pose === 3 && z > 0.11 ? dark : Math.min(...L.filter((_, i) => i % 3 === 2).map((h) => h(x, y, z))) < hands * 0.2 ? skin : y < 0.98 && Math.abs(x) < 0.235 ? trousers : jacket;
-    return [p[0], p[1], p[2], c.helmet && y > 1.56 ? 0.4 : 0.04];
+  const jacket = lin(c.jacket), trousers = lin(c.trousers), top = lin(c.head), skin = lin('#c98f6e'), dark = lin('#23252a');
+  return mesh(f, [-0.55, -0.02, -0.4], [0.55, pose === 4 ? 1.98 : 1.86, 0.56], 0.045, (x, y, z) => {
+    const reach = Math.min(L[0](x, y, z), L[1](x, y, z), L[3](x, y, z), L[4](x, y, z)), hand = Math.min(L[2](x, y, z), L[5](x, y, z)) < 0.012;
+    const face = z < -0.045 && y < 1.7 && Math.abs(x) < 0.075, skull = y > 1.53 && Math.abs(x) < 0.16 && head(x, y, z) < reach;
+    const p: V3 = y < 0.13 ? dark : hand ? skin : skull ? (face ? skin : top) : y > 1.4 && Math.abs(x) < 0.07 && z < 0.05 && head(x, y, z) < 0.02 && y > 1.47 ? skin : pose === 3 && z > 0.11 ? dark : y < 0.98 && Math.abs(x) < 0.235 ? trousers : jacket;
+    return [p[0], p[1], p[2], c.helmet && p === top ? 0.4 : 0.04];
   });
 }
 
@@ -72,9 +75,12 @@ const PEOPLE: [0 | 1 | 2 | 3, Clothes][] = [
   [2, { jacket: '#5d7a62', trousers: '#39435a', head: '#2a1d14', helmet: false }],
   [0, { jacket: '#86667f', trousers: '#6a6e75', head: '#a77b3e', helmet: false }],
 ];
+const WING = PEOPLE.length;
+/** From this one on they are onlookers: they turn after you, and have a second shape with their arms up. */
+const ONLOOKER = 2;
 let models: { people: THREE.BufferGeometry[]; wing: THREE.BufferGeometry } | null = null;
 
-interface Spot { x: number; z: number; heading: number; kind: number; lift: number }
+interface Spot { x: number; z: number; heading: number; kind: number; lift: number; turning?: boolean }
 
 export class Crowd {
   readonly group = new THREE.Group();
@@ -83,18 +89,20 @@ export class Crowd {
   private readonly spots: Spot[] = [];
   private readonly found = [false, false];
   private timer = 0;
+  private time = 0;
+  private joy = 0;
 
   constructor(private readonly world: World) {
-    models ??= { people: PEOPLE.map(([p, c]) => person(p, c)), wing: laidOut() };
+    models ??= { people: [...PEOPLE.map(([p, c]) => person(p, c)), ...PEOPLE.slice(ONLOOKER).map(([, c]) => person(4, c))], wing: laidOut() };
     const mat = solidMaterial({ instanced: true, side: THREE.DoubleSide }), R = rng(world.site.id.length * 77 + 5), white = lin('#ffffff');
-    this.meshes = [...models.people, models.wing].map((g, i) => {
+    this.meshes = [...models.people.slice(0, WING), models.wing, ...models.people.slice(WING)].map((g, i) => {
       const own = g.clone(), n = 8, t = new Float32Array(n * 4);
-      for (let k = 0; k < n; k++) { const v = 0.75 + 0.45 * R(), c = i < PEOPLE.length ? white.map((x) => x * v) : lin(WINGS[(k * 3 + Math.floor(R() * 2)) % WINGS.length]); t.set([...c, 1], k * 4); }
+      for (let k = 0; k < n; k++) { const v = 0.75 + 0.45 * R(), c = i !== WING ? white.map((x) => x * v) : lin(WINGS[(k * 3 + Math.floor(R() * 2)) % WINGS.length]); t.set([...c, 1], k * 4); }
       own.setAttribute('aTint', new THREE.InstancedBufferAttribute(t, 4));
       const m = new THREE.InstancedMesh(own, mat, n);
       m.count = 0; m.frustumCulled = false;
       this.group.add(m);
-      if (i < PEOPLE.length) this.casters.push(world.shadows.cast(m));
+      if (i !== WING) this.casters.push(world.shadows.cast(m));
       return m;
     });
   }
@@ -129,7 +137,7 @@ export class Crowd {
   /** Does a wing lie here? Nothing grows through it. */
   covers(x: number, z: number) {
     for (const s of this.spots) {
-      if (s.kind !== PEOPLE.length) continue;
+      if (s.kind !== WING) continue;
       const dx = x - s.x, dz = z - s.z, f = Math.sin(s.heading), g = -Math.cos(s.heading), side = dx * -g + dz * f, back = -(dx * f + dz * g);
       if (Math.abs(side) < 5.3 && Math.abs(back - 5.6 + 1.5 * (side / 5.1) ** 2) < 1.5) return true;
     }
@@ -150,7 +158,7 @@ export class Crowd {
         const lift = this.bulge(cx, cz, turn);
         if (lift > 0.3) continue;
         taken.push({ x: cx, z: cz });
-        put(x, z, turn, PEOPLE.length, lift);
+        put(x, z, turn, WING, lift);
         // the pilot waits in front of it, or sorts lines, looking back at the cloth
         put(x + fx * 0.35, z + fz * 0.35, turn + (R() < 0.45 ? Math.PI : 0) + (R() - 0.5) * 0.9, wings % 2);
         wings++;
@@ -163,13 +171,33 @@ export class Crowd {
     }
   }
 
-  update(dt: number, cam: THREE.Vector3, show: boolean) {
+  /** How many onlookers stand within `reach` of a point. */
+  near(x: number, z: number, reach: number) {
+    return this.group.visible ? this.spots.filter((s) => s.kind >= ONLOOKER && s.kind !== WING && Math.hypot(s.x - x, s.z - z) < reach).length : 0;
+  }
+
+  /** Arms up and a few hops. */
+  cheer() { this.joy = 5; }
+
+  update(dt: number, cam: THREE.Vector3, show: boolean, pilot: { x: number; z: number }) {
+    this.time += dt;
+    this.joy = Math.max(0, this.joy - dt);
     if (this.group.visible !== show) { this.group.visible = show; this.timer = 0; if (!show) { for (const m of this.meshes) m.count = 0; for (const c of this.casters) c(); this.world.shadows.touch(); } }
     this.timer -= dt;
-    if (!show || this.timer > 0) return;
-    this.timer = 1.3;
+    if (!show) return;
+    let moving = this.joy > 0;
+    for (const s of this.spots) {
+      if (s.kind < ONLOOKER || s.kind === WING) continue;
+      const dx = pilot.x - s.x, dz = pilot.z - s.z, d = Math.hypot(dx, dz);
+      if (d > 260 || d < 1) continue;
+      const off = ((Math.atan2(dx, -dz) - s.heading + 9 * Math.PI) % (2 * Math.PI)) - Math.PI;
+      if (Math.abs(off) > (s.turning ? 0.05 : 0.45)) { s.turning = true; s.heading += clamp(off, -1.5 * dt, 1.5 * dt); moving = true; } else s.turning = false;
+    }
+    const due = this.timer <= 0;
+    if (!due && !moving) return;
     const { world: w } = this, t = w.terrain;
-    [w.launch, w.landing].forEach((p, i) => {
+    if (due) this.timer = 1.3;
+    if (due) [w.launch, w.landing].forEach((p, i) => {
       if (this.found[i] || t.resolutionAt(p.x, p.z) > 1.6 || Math.hypot(cam.x - p.x, cam.z - p.z) > 900) return;
       this.found[i] = true;
       this.settle(i as 0 | 1);
@@ -180,18 +208,20 @@ export class Crowd {
       turn.setFromAxisAngle(up, -s.heading);
       q.copy(turn);
       let y = t.heightAt(s.x, s.z) - 0.02;
-      if (s.kind === PEOPLE.length) {
+      const glad = this.joy > 0 && s.kind >= ONLOOKER && s.kind !== WING && Math.hypot(s.x - pilot.x, s.z - pilot.z) < 120, k = glad ? s.kind - ONLOOKER + WING + 1 : s.kind;
+      if (glad) y += 0.2 * Math.max(0, Math.sin(this.time * (8 + (s.kind % 3)) + s.x)) * Math.min(1, this.joy);
+      if (s.kind === WING) {
         // the plane of the cloth touches the ground at its middle
         const dx = Math.sin(s.heading) * 5, dz = -Math.cos(s.heading) * 5, N = t.normalAt(s.x - dx, s.z - dz, 4);
         y = t.heightAt(s.x - dx, s.z - dz) - (N.x * dx + N.z * dz) / N.y + s.lift;
         q.setFromUnitVectors(up, N).multiply(turn);
       }
       m.compose(new THREE.Vector3(s.x, y, s.z), q, one);
-      if (n[s.kind] < 8) this.meshes[s.kind].setMatrixAt(n[s.kind]++, m);
+      if (n[k] < 8) this.meshes[k].setMatrixAt(n[k]++, m);
     }
     this.meshes.forEach((o, i) => { o.count = n[i]; o.instanceMatrix.needsUpdate = true; });
     for (const c of this.casters) c();
-    if (n.reduce((a, b) => a + b, 0) !== before) this.world.shadows.touch();
+    if (n.reduce((a, b) => a + b, 0) !== before || (moving && due)) this.world.shadows.touch();
   }
 
   dispose() {

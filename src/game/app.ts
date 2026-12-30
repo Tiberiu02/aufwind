@@ -223,6 +223,7 @@ export class App {
       if (this.mode === 'menu') return;
       if (e === 'inflate') this.sound.event('inflate');
       else if (e === 'touchdown') { this.sound.event('touchdown'); navigator.vibrate?.(35); }
+      else if (e === 'landed') { const w = this.world, n = w.crowd.near(s.g.pos[0], s.g.pos[2], 120); if (n && s.stats.toTarget < 15) { w.crowd.cheer(); this.sound.applause(n); } }
       else if (e === 'crash') { this.sound.event(s.phase === 'water' ? 'water' : 'crash'); navigator.vibrate?.([90, 40, 140]); }
       else if (e === 'collapse') { this.sound.event('collapse'); navigator.vibrate?.([40, 30, 40]); this.hud.say('Collapse! Hands up, keep your course, let it reopen', 3.5); }
       else if (e === 'reopen') this.sound.event('reopen');
