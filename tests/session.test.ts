@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEG, airDensity, wrapPi } from '../src/core/math';
+import { HANG } from '../src/render/canopy';
 import { Session, type Ground, type PilotInput } from '../src/game/session';
 import type { Weather } from '../src/sim/weather';
 import { WINGS } from '../src/sim/wings';
@@ -123,5 +124,21 @@ describe('landing', () => {
     const s = approach(0);
     expect(s.phase).toBe('landed');
     expect(s.stats.touchGs).toBeGreaterThan(7);
+  });
+
+  it('comes to rest where it belongs: afloat in water, on the ground in front of a wall, up in a tree', () => {
+    for (const [what, y] of [['water', -1.12], ['house', 0], ['tree', 3]] as const) {
+      const g: Ground = { heightAt: () => 500, isWater: () => what === 'water', obstacle: (_x, h, z) => (what !== 'water' && z < -60 && h < 507 ? what : null) };
+      const s = new Session(WINGS[1], air(1.5), g, geo, { lat: 46.7, lon: 7.8, heading: 0 }, { lat: 46.7, lon: 7.8 });
+      s.startAirborne(0, 512, 0, 0);
+      s.flightTime = 30;
+      let last = s.g.pos[1], jump = 0;
+      for (let i = 0; i < 60 * 30; i++) { s.update(1 / 60, hands); jump = Math.max(jump, Math.abs(s.g.pos[1] - last)); last = s.g.pos[1]; }
+      expect(s.phase).toBe(what === 'house' ? 'crashed' : what);
+      expect(jump, what).toBeLessThan(0.12); // never moved about in one go
+      const feet = s.g.pos[1] + s.g.pilotY + HANG + s.footY - 500;
+      if (what === 'tree') expect(feet).toBeGreaterThan(y); else expect(Math.abs(feet - y), what).toBeLessThan(0.1);
+      if (what === 'house') expect(s.g.pos[2]).toBeGreaterThan(-61);
+    }
   });
 });

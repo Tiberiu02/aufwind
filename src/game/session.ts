@@ -334,10 +334,15 @@ export class Session {
     this.stats.touchVs ||= Math.max(0, -g.vel[1]);
     this.stats.touchGs ||= Math.hypot(g.vel[0], g.vel[2]);
     this.stats.toTarget = Math.hypot(g.pos[0] - this.target.x, g.pos[2] - this.target.z);
-    this.feet.x = g.pos[0]; this.feet.z = g.pos[2];
-    this.feet.y = p === 'tree' || p === 'line' ? g.pos[1] - this.bodyHeight : this.ground.heightAt(g.pos[0], g.pos[2]);
+    const f = this.feet, floor = this.ground.heightAt(g.pos[0], g.pos[2]);
+    f.x = g.pos[0]; f.z = g.pos[2];
+    f.y = p === 'tree' || p === 'line' ? g.pos[1] - this.bodyHeight : Math.max(floor, g.pos[1] - this.bodyHeight);
     this.heading = g.heading;
     this.runSpeed = 0;
+    // Slides on over the grass or into the water; a wall throws the pilot back, and down it goes.
+    const k = p === 'crashed' || p === 'water' ? (f.y > floor + 1 ? -0.25 : 1) : 0;
+    this.slip.x = g.vel[0] * k; this.slip.z = g.vel[2] * k;
+    this.vy = 0;
     this.enter(p);
     this.onEvent('crash');
   }
@@ -469,11 +474,20 @@ export class Session {
 
   /** After the flight the canopy sinks to the ground. */
   private collapseOnGround(dt: number) {
-    const t = this.phase === 'landed' ? this.layAngle() : this.layAngle() * 0.92;
-    this.canopyPitch = approach(this.canopyPitch, t, dt * 1.3);
+    const caught = this.phase === 'tree' || this.phase === 'line'; // the cloth stays up in the branches
+    const t = caught ? 0.62 : this.phase === 'landed' ? this.layAngle() : this.layAngle() * 0.92;
+    this.canopyPitch = approach(this.canopyPitch, t, dt * lerp(0.35, 1.6, clamp01(Math.abs(this.canopyPitch) * 1.5)));
     this.inflation = damp(this.inflation, 0.12, 1.3, dt);
     this.runSpeed = 0;
-    if (this.phase === 'landed' || this.phase === 'crashed') this.feet.y = damp(this.feet.y, this.ground.heightAt(this.feet.x, this.feet.z), 6, dt); // finer terrain may still arrive
+    const f = this.feet, k = dt / (1 + 1.75 * dt);
+    if (!this.ground.obstacle(f.x + this.slip.x * k, f.y + 0.8, f.z + this.slip.z * k, 0.4)) { f.x += this.slip.x * k; f.z += this.slip.z * k; }
+    this.slip.x = damp(this.slip.x, 0, 3.5, dt); this.slip.z = damp(this.slip.z, 0, 3.5, dt);
+    if (!caught) {
+      const water = this.phase === 'water', floor = this.ground.heightAt(f.x, f.z) - (water ? 1.12 - 0.04 * Math.sin(this.time * 1.8) : 0); // the harness floats
+      this.vy = Math.max(-6, this.vy - G * dt);
+      if (water || f.y < floor + 0.3) { f.y = damp(f.y, floor, water ? 3 : 6, dt); this.vy = 0; } else f.y = Math.max(floor, f.y + this.vy * dt); // finer terrain may still arrive
+    }
+    this.dip = damp(this.dip, this.phase === 'crashed' ? 0.4 : 0, 5, dt); // down on the knees
     this.g.vel.fill(0);
     this.g.w.fill(0);
     this.g.setAttitude(this.heading, damp(this.g.pitch, 0, 3, dt), damp(this.g.bank, 0, 3, dt));
@@ -528,8 +542,8 @@ export class Session {
 
   /** Feet level relative to the hang point, for planting the legs. Worked out from the ground, so that it holds in a replay as well. */
   get footY() {
-    if (this.phase === 'fly' || this.phase === 'tree' || this.phase === 'line') return -STAND;
+    if (this.phase === 'fly' || this.phase === 'tree' || this.phase === 'line' || this.phase === 'water') return -STAND;
     const p = this.g.pos;
-    return clamp(this.ground.heightAt(p[0], p[2]) - (p[1] + this.g.pilotY + HANG), -STAND, 0.34 - STAND);
+    return clamp(this.ground.heightAt(p[0], p[2]) - (p[1] + this.g.pilotY + HANG), -STAND, 0.4 - STAND);
   }
 }
