@@ -541,7 +541,7 @@ export class Weather {
     }
     // What goes up comes down: gentle sink between the thermals, with weak bubbles in it.
     const top = this.cond.base + 100;
-    if (heat > 0) lift += (1.1 * noise3((x - this.drift.x) / 140, y / 190 + this.t / 150, (z - this.drift.z) / 140) - 0.32) * heat * smoothstep(60, 400, agl) * (1 - smoothstep(top - 300, top, y));
+    if (heat > 0) lift += ((player ? 1.1 * noise3((x - this.drift.x) / 140, y / 190 + this.t / 150, (z - this.drift.z) / 140) : 0) - 0.32) * heat * smoothstep(60, 400, agl) * (1 - smoothstep(top - 300, top, y));
     out[1] += lift;
     return out;
   }

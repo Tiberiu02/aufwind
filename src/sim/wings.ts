@@ -73,7 +73,7 @@ export const WINGS: WingSpec[] = [
     blurb: 'You and a passenger. Heavy, stable, and it needs a committed run.',
     area: 41, aspect: 5.3, cells: 48, wingMass: 7.6, payload: 182, tandem: true,
     trimSpeed: 39.5, trimGlide: 9.3, topSpeed: 49, topGlide: 7.0,
-    collapseMargin: 11, reinflate: 0.8, brakeGain: 1.05, shiftGain: 1.35, turnDamping: 0.42,
+    collapseMargin: 11, reinflate: 0.8, brakeGain: 1.05, shiftGain: 1.2, turnDamping: 0.68,
     colors: { top: '#e63946', accent: '#f1faee', accent2: '#1d3557', bottom: '#ffe3e3' },
   },
 ];
