@@ -218,7 +218,7 @@ export class Menu {
     for (const [b, made] of this.presets) { const on = (Object.keys({ ...made, ...this.cond }) as (keyof Conditions)[]).every((k) => made[k] === this.cond[k]); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
     const c = this.cond, u = this.units;
     const s = this.site, w = seasonAt({ lat: s.launch.lat, snow: s.snow }, c.dayOfYear), snow = w.amount > 0.5 && w.line < s.launch.altitude + 900 ? `, snow from ${u.altText(Math.round(w.line / 50) * 50)}` : '';
-    if (this.sum) this.sum.textContent = `${dateText(c.dayOfYear)}, ${clock(c.time)}, wind ${compass(c.windDir)} ${u.speed(c.windSpeed / 3.6)} ${u.speedUnit}, ${thermalWord(c.thermals)}, ${c.fog ? `fog up to ${u.altText(c.fog)}` : `cloud base ${u.altText(c.base)}`}${snow}`;
+    if (this.sum) this.sum.textContent = `${dateText(c.dayOfYear)}, ${clock(c.time)}, ${c.windSpeed ? `wind ${compass(c.windDir)} ${u.speed(c.windSpeed / 3.6)} ${u.speedUnit}` : 'no wind'}, ${thermalWord(c.thermals)}, ${c.fog ? `fog up to ${u.altText(c.fog)}` : `cloud base ${u.altText(c.base)}`}${snow}`;
   }
 
   /** Sheet for the flight of the day: nothing to choose, just go. */

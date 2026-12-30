@@ -469,7 +469,7 @@ select { font: inherit; padding: 6px 10px; border: 2px solid var(--ink); backgro
 .title .count { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; margin-top: 6px; font-size: 13.5px; }
 .title .count span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .title .count i { width: 15px; height: 15px; border-width: 2px; }
-.score { position: absolute; left: calc(16px + var(--safe-l)); top: calc(52px + var(--safe-t)); display: grid; background: var(--plate); color: var(--ink); padding: 8px 14px 7px; border-radius: 3px; box-shadow: var(--shadow); }
+.score { position: absolute; left: calc(16px + var(--safe-l)); top: calc(52px + var(--safe-t)); display: grid; background: var(--plate); color: var(--ink); padding: 8px 14px 7px; border-radius: 3px; box-shadow: var(--shadow); animation: appear .2s; }
 .score b { font: 700 25px/1.05 'B612', 'Verdana', sans-serif; }
 .score span { font-size: 13px; line-height: 1.3; }
 .feats { position: absolute; left: 50%; top: max(21%, calc(204px + var(--safe-t))); transform: translateX(-50%); display: grid; justify-items: center; gap: 2px; pointer-events: none; }
