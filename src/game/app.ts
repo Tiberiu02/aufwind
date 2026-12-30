@@ -14,6 +14,7 @@ import { Picker } from '../ui/picker';
 import { Menu, creditsPanel, pausePanel, reportPanel, resultText, settingsPanel } from '../ui/panels';
 import { Autopilot } from './autopilot';
 import { dailyFor, streak } from './daily';
+import { decodeDuel, encodeDuel, type Course } from './duel';
 import { painted, liveryById } from './liveries';
 import { scout, siteKey } from './anywhere';
 import { Judge, MEDALS, challengesFor, medalFor, raceLevels, type Challenge, type ChallengeId, type Medal } from './challenges';
@@ -63,6 +64,8 @@ export class App {
   private smoke: Smoke | null = null;
   private ghost: Ghost | null = null;
   private writer: GhostWriter | null = null;
+  /** The finished course of this flight, to send to a friend. */
+  private done: { course: Course; time: number; hits: number; path: string } | null = null;
   private lastReport: (() => void) | null = null;
   private judge = new Judge();
   private challenges: Challenge[] = [];
@@ -108,6 +111,7 @@ export class App {
       credits: () => creditsPanel(ui),
     });
     addEventListener('pointermove', () => this.replay?.stir(), { passive: true });
+    addEventListener('hashchange', () => location.reload()); // another friend's link in the same tab
     this.input.onLook = (x, y) => this.rig.look(x, y);
     this.input.onZoom = (d) => this.rig.scroll(d);
     this.input.onAction = (a) => this.act(a);
@@ -120,20 +124,23 @@ export class App {
 
     const q = new URLSearchParams(location.search), today = q.has('day') ? dailyFor(new Date()) : null, site = today?.site ?? this.store.site(q.get('site') ?? s.site);
     if (today) this.menu.pickDay(false); else this.menu.pick(site, false);
+    const duel = /^#vs=([\w-]+)$/.exec(location.hash), rival = duel && !q.has('at') ? decodeDuel(duel[1]) : null;
+    if (rival) this.menu.pickDuel(site, rival, false);
     this.open(site);
     // a launch somebody has shared
     const at = /^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(q.get('at') ?? '');
-    if (at) void this.find({ lat: clamp(Number(at[1]), -84, 84), lon: clamp(Number(at[2]), -180, 180) });
+    if (at) void this.find({ lat: clamp(Number(at[1]), -84, 84), lon: clamp(Number(at[2]), -180, 180) }).then((s) => { const d = s && duel ? decodeDuel(duel[1]) : null; if (s && d) this.menu.pickDuel(s, d); });
     requestAnimationFrame(this.frame);
   }
 
   private async find(p: { lat: number; lon: number }) {
     const known = this.store.spots.find((s) => s.id === siteKey(p));
-    if (known) { this.menu.addOwn(known); return; }
+    if (known) { this.menu.addOwn(known); return known; }
     this.menu.setStatus('Looking for the launch in the link');
     const r = await scout(p, true).catch(() => null);
-    if (r?.ok) this.menu.addOwn(r.site);
-    else this.menu.setStatus(r ? r.why : 'The launch in the link could not be loaded.');
+    if (r?.ok) { this.menu.addOwn(r.site); return r.site; }
+    this.menu.setStatus(r ? r.why : 'The launch in the link could not be loaded.');
+    return null;
   }
 
   /** What the map shows besides the track: other pilots, race course, lift, and official landing fields nearby. */
@@ -154,7 +161,7 @@ export class App {
     if (this.world) this.world.dispose();
     this.store.settings.site = site.id;
     this.store.save();
-    history.replaceState(null, '', this.menu.day ? '?day' : site.own ? `?at=${site.launch.lat.toFixed(5)},${site.launch.lon.toFixed(5)}` : `?site=${site.id}`); // so that the address can be shared
+    history.replaceState(null, '', this.menu.day ? '?day' : this.menu.duel ? location.search + location.hash : site.own ? `?at=${site.launch.lat.toFixed(5)},${site.launch.lon.toFixed(5)}` : `?site=${site.id}`); // so that the address can be shared
     this.world = new World(this.stage, site, cond);
     this.world.showLift = false;
     this.world.showTraffic = this.store.settings.traffic;
@@ -171,7 +178,7 @@ export class App {
   /** The glider to fly: today's for the flight of the day, otherwise the chosen one, in the chosen colours. */
   private get wing() {
     const s = this.store.settings;
-    return painted(this.menu.day?.wing ?? wingById(s.wing), s.livery, this.store.points);
+    return painted(this.menu.day?.wing ?? wingById(this.menu.duel?.wing ?? s.wing), s.livery, this.store.points);
   }
 
   private newFlight(airborne: boolean) {
@@ -258,10 +265,11 @@ export class App {
     this.judge = new Judge();
     this.rec = new Recorder();
     if (this.task || this.rings) {
-      const w = this.world, o = { x: w.launch.x, y: w.site.launch.altitude, z: w.launch.z }, best = this.store.ghost(w.site.id, this.task ? 'race' : 'rings');
+      const w = this.world, o = { x: w.launch.x, y: w.site.launch.altitude, z: w.launch.z }, course = this.task ? 'race' : 'rings', rival = this.menu.duel, best = rival?.course === course ? rival : this.store.ghost(w.site.id, course);
       this.writer = new GhostWriter(o);
       if (best) { this.ghost = new Ghost(best.path, o); this.stage.scene.add(this.ghost.mesh); }
     }
+    this.done = null;
     this.won = [];
     this.challenges = challengesFor(this.world.site);
     if (this.task) this.challenges.find((c) => c.id === 'race')!.levels = raceLevels(this.task.length);
@@ -346,7 +354,7 @@ export class App {
       const e = r.update(dt, s), n = r.rings.length;
       if (e === 'hit') { this.sound.event({ ring: r.chain - 1 }); navigator.vibrate?.(20); if (r.chain > 2) hud.feat(`${r.chain} in a row`); }
       else if (e === 'missed') { this.sound.event('missed'); hud.feat('Missed'); }
-      if (e && r.finished && this.writer && this.store.keepGhost(this.world.site.id, 'rings', s.flightTime, r.hits, this.writer.text)) this.writer = null;
+      if (e && r.finished) this.finish('rings', s.flightTime, r.hits);
       if (e && r.finished) hud.say(`${r.hits} of ${n} rings. Now land safely`, 5);
       if (r.next && s.phase === 'fly') { const d = Math.hypot(r.next.x - s.g.pos[0], r.next.z - s.g.pos[2]); hud.goal = { x: r.next.x, z: r.next.z, name: `ring ${r.index + 1}`, left: d }; }
     }
@@ -364,6 +372,29 @@ export class App {
     if (r) this.check('rings', r.hits, `${r.hits} of ${r.rings.length}`);
     if (race?.finish) this.check('race', race.finish, duration(race.finish));
     if (s.phase === 'landed') this.check('spot', st.toTarget, `${st.toTarget.toFixed(1)} m from the middle`);
+  }
+
+  /** The end of a course: keep the way if it is the best one so far, and have it ready for a friend. */
+  private finish(course: Course, time: number, hits: number) {
+    if (!this.writer) return;
+    const path = this.writer.text;
+    this.writer = null;
+    this.done = { course, time, hits, path };
+    this.store.keepGhost(this.world.site.id, course, time, hits, path);
+  }
+
+  /** How this flight compares with the one in the link, and a link to fly against this one. */
+  private duelReport() {
+    const d = this.done, r = this.menu.duel, w = this.world;
+    let line = '';
+    if (r && d && r.course === d.course) {
+      const lead = d.hits - r.hits, gap = Math.abs(d.time - r.time), clock = gap < 60 ? `${gap.toFixed(1)} s` : duration(gap);
+      line = lead ? `${lead > 0 ? 'You win' : 'Not this time'}: ${d.hits} rings against ${r.hits}.` : `${d.time < r.time ? 'You win' : 'Not this time'}, by ${clock}.`;
+    } else if (r) line = 'You did not finish the course.';
+    if (!d) return line ? { line, text: null } : null;
+    const c = this.challenges.find((x) => x.id === d.course)!, q = w.site.own ? `?at=${w.site.launch.lat.toFixed(5)},${w.site.launch.lon.toFixed(5)}` : `?site=${w.site.id}`;
+    const link = `${location.origin}${location.pathname}${q}#vs=${encodeDuel({ ...d, wing: this.session!.wing.id, cond: w.cond })}`;
+    return { line, text: `Fly against me: ${c.name.toLowerCase()} at ${w.site.name}, ${d.course === 'rings' ? `${d.hits} rings in ` : ''}${duration(d.time)}\n${link}` };
   }
 
   private check(id: ChallengeId, value: number, text: string) {
@@ -407,7 +438,7 @@ export class App {
     const slope = w.terrain.normalAt(s.g.pos[0], s.g.pos[2], 12);
     const steep = Math.acos(clamp(slope.y, 0, 1)) / DEG;
     const relaunch = s.phase === 'landed' && steep > 9 && steep < 38 ? () => this.relaunch(Math.atan2(slope.x, -slope.z)) : null;
-    const data = { session: s, world: w, broke, race: this.task?.finish ?? null, rings: this.rings?.ready ? ([this.rings.hits, this.rings.rings.length] as [number, number]) : null, won: this.won, low: this.judge.low, tricks: this.judge.points, day: this.dayReport() };
+    const data = { session: s, world: w, broke, race: this.task?.finish ?? null, rings: this.rings?.ready ? ([this.rings.hits, this.rings.rings.length] as [number, number]) : null, won: this.won, low: this.judge.low, tricks: this.judge.points, day: this.dayReport(), duel: this.duelReport() };
     const show = () => (this.dialog = reportPanel(this.ui, data, this.units, {
       watch: this.rec.length > 8 ? () => this.watch() : null,
       again: () => { this.dialog = null; this.restart(); },
@@ -580,7 +611,7 @@ export class App {
       const t = this.task, hit = t?.update(s);
       if (t && hit) {
         this.sound.event('goal');
-        if (t.finish !== null && this.writer) { this.store.keepGhost(this.world.site.id, 'race', t.finish, 0, this.writer.text); this.writer = null; }
+        if (t.finish !== null) this.finish('race', t.finish, 0);
         this.hud.say(t.finish !== null ? `Goal! ${duration(t.finish)}. Now land safely` : `${hit[0].toUpperCase()}${hit.slice(1)} reached. Next: ${t.next.name}`, 4);
       }
       this.hud.goal = t && t.finish === null ? { ...t.next, left: t.remaining(s.g.pos[0], s.g.pos[2]) } : null;

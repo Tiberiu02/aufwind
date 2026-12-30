@@ -128,12 +128,12 @@ export class Store {
 
   /** The best flight over a course, to fly against. Better: more rings, then less time. */
   ghost(site: string, course: 'race' | 'rings'): { time: number; hits: number; path: string } | null {
-    try { return JSON.parse(localStorage.getItem(`aufwind.ghost.${site}.${course}`) ?? 'null') as never; } catch { return null; }
+    try { return JSON.parse(localStorage.getItem(`aufwind.way.${site}.${course}`) ?? 'null') as never; } catch { return null; }
   }
   keepGhost(site: string, course: 'race' | 'rings', time: number, hits: number, path: string): boolean {
     const old = this.ghost(site, course);
     if (old && (hits < old.hits || (hits === old.hits && time >= old.time))) return false;
-    write(`aufwind.ghost.${site}.${course}`, { time, hits, path });
+    write(`aufwind.way.${site}.${course}`, { time, hits, path });
     return true;
   }
 

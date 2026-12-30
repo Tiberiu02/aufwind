@@ -1,6 +1,7 @@
 /** Signpost menu, site sheet, pause, settings and the flight report. */
 import { clamp } from '../core/math';
 import { dailyFor, streak, type Daily } from '../game/daily';
+import type { Duel } from '../game/duel';
 import { fetchLive } from '../game/live';
 import { LIVERIES } from '../game/liveries';
 import { MEDALS, challengesFor, type Challenge, type Medal } from '../game/challenges';
@@ -47,6 +48,8 @@ export class Menu {
   private readonly mine: HTMLElement;
   /** The flight of the day, while it is chosen. */
   day: Daily | null = null;
+  /** A friend's flight to beat, while it is chosen. */
+  duel: Duel | null = null;
   private site: Site = SITES[0];
   private cond: Conditions = defaultConditions(SITES[0]);
   private profile: HTMLCanvasElement | null = null;
@@ -101,9 +104,9 @@ export class Menu {
   }
 
   pick(site: Site, tell = true) {
-    const changed = site !== this.site || !!this.day;
+    const changed = site !== this.site || !!this.day || !!this.duel;
     this.site = site;
-    this.day = null;
+    this.day = this.duel = null;
     if (changed || !tell) this.cond = defaultConditions(site);
     this.mark();
     this.render();
@@ -114,11 +117,23 @@ export class Menu {
     const d = dailyFor(new Date());
     if (tell && this.day?.key === d.key) return;
     this.day = d;
+    this.duel = null;
     this.site = d.site;
     this.cond = { ...d.cond };
     this.mark();
     this.render();
     if (tell) this.hooks.select(d.site);
+  }
+
+  pickDuel(site: Site, d: Duel, tell = true) {
+    this.day = null;
+    this.duel = d;
+    this.site = site;
+    this.cond = { ...d.cond };
+    this.mark();
+    this.render();
+    this.root.classList.add('open');
+    if (tell) this.hooks.weather({ ...this.cond });
   }
 
   private mark() {
@@ -197,8 +212,33 @@ export class Menu {
         this.status));
   }
 
+  /** Sheet for a friend's challenge. */
+  private renderDuel(d: Duel) {
+    const s = this.site, u = this.units, w = WINGS.find((x) => x.id === d.wing)!, what = d.course === 'rings' ? `${d.hits} rings in ${duration(d.time)}` : `the race in ${duration(d.time)}`;
+    this.profile = h('canvas', { class: 'profile', width: 760, height: 190, role: 'img', 'aria-label': `Terrain between ${s.launch.name} and ${s.landing.name}` });
+    this.sum = h('p', { class: 'sum' });
+    this.summary();
+    this.medals();
+    this.status = h('p', { class: 'status' });
+    this.sheet.replaceChildren(
+      h('button', { class: 'tool back', 'aria-label': 'Back to the list', onclick: () => this.root.classList.remove('open') }, svg(ICON.back)),
+      h('div', { class: 'body' },
+        h('header', {}, h('h2', {}, 'Beat this flight'), h('p', {}, `${s.name}${where(s) ? `, ${where(s)}` : ''}`)),
+        h('p', { class: 'blurb' }, `A friend flew ${what}. Their glider comes along as a pale ghost, in the same weather and with the same wing.`),
+        h('dl', { class: 'facts day' },
+          h('div', {}, h('dt', {}, 'To beat'), h('dd', {}, d.course === 'rings' ? `${d.hits} rings, ${duration(d.time)}` : duration(d.time), h('small', {}, d.course === 'rings' ? 'More rings win; with the same number the faster flight.' : 'Around two turnpoints to the landing field.'))),
+          h('div', {}, h('dt', {}, 'Weather'), h('dd', {}, h('small', {}, this.sum))),
+          h('div', {}, h('dt', {}, 'Glider'), h('dd', {}, w.name, h('small', {}, w.blurb)))),
+        h('figure', {}, this.profile, h('figcaption', {}, `Launch ${u.altText(s.launch.altitude)}, landing ${s.landing.name} ${u.altText(s.landing.altitude)}`))),
+      h('footer', {},
+        h('button', { class: 'go', onclick: () => this.hooks.fly(d.course) }, 'Fly'),
+        h('button', { class: 'plain', onclick: () => this.pick(s) }, 'Fly here without it'),
+        this.status));
+  }
+
   private render() {
     if (this.day) { this.renderDay(this.day); return; }
+    if (this.duel) { this.renderDuel(this.duel); return; }
     const { site: s, units: u, store } = this, set = store.settings, c = this.cond, b = store.best(s.id);
     const drop = s.launch.altitude - s.landing.altitude;
     this.profile = h('canvas', { class: 'profile', width: 760, height: 190, role: 'img', 'aria-label': `Terrain between ${s.launch.name} and ${s.landing.name}` });
@@ -339,7 +379,7 @@ export class Menu {
     hs.forEach((y, i) => { const t = e0 + ((e1 - e0) * i) / n; if (i) g.lineTo(X(t), Y(y)); else g.moveTo(X(t), Y(y)); });
     g.strokeStyle = '#000'; g.lineWidth = 2.5; g.stroke();
     // straight glide with the chosen wing
-    const w = this.day?.wing ?? WINGS.find((q) => q.id === this.store.settings.wing)!, yl = y0 - L / w.trimGlide, stop = yl < lo ? (y0 - lo) / (y0 - yl) : 1;
+    const w = this.day?.wing ?? WINGS.find((q) => q.id === (this.duel?.wing ?? this.store.settings.wing))!, yl = y0 - L / w.trimGlide, stop = yl < lo ? (y0 - lo) / (y0 - yl) : 1;
     g.beginPath(); g.moveTo(X(0), Y(y0 + 2)); g.lineTo(X(stop), Y(Math.max(lo, yl)));
     g.setLineDash([11, 8]); g.strokeStyle = '#d52b1e'; g.lineWidth = 3; g.stroke(); g.setLineDash([]);
     g.font = '400 19px "Istok Web", sans-serif'; g.fillStyle = '#000';
@@ -445,6 +485,8 @@ export interface Report {
   low: number;
   tricks: number;
   day: { text: string; line: string; streak: number } | null;
+  /** The outcome against a friend's flight, and a text with a link to fly against this one. */
+  duel: { line: string; text: string | null } | null;
 }
 
 export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks: { again(): void; watch: (() => void) | null; menu(): void; save(): void; relaunch: (() => void) | null }) {
@@ -477,6 +519,7 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
   const d = dialog(parent, 'report',
     h('header', {}, h('h2', {}, title), h('p', {}, text)),
     r.day ? h('p', { class: 'today-line' }, h('b', {}, 'Flight of the day '), r.day.line, r.day.streak > 1 ? ` ${r.day.streak} days in a row.` : '', ' ', h('button', { class: 'plain', onclick: (e: Event) => void share(r.day!.text, e.currentTarget as HTMLButtonElement) }, 'Share')) : null,
+    r.duel ? h('p', { class: 'today-line duel' }, r.duel.line ? h('b', {}, `${r.duel.line} `) : null, r.duel.text ? h('button', { class: 'plain', onclick: (e: Event) => void share(r.duel!.text!, e.currentTarget as HTMLButtonElement) }, r.duel.line ? 'Send yours back' : 'Challenge a friend with this flight') : null) : null,
     r.won.length ? h('ul', { class: 'wins' }, ...r.won.map((w) => h('li', {}, h('i', { class: `medal m${w.medal}` }), h('b', {}, w.challenge.name), h('span', {}, `${MEDALS[w.medal]}, ${resultText(w.challenge, w.value, u)}`), w.medal === 1 || w.medal === 2 ? h('small', {}, `${MEDALS[w.medal + 1].toLowerCase()} ${w.challenge.less ? 'within' : 'from'} ${resultText(w.challenge, w.challenge.levels[w.medal], u)}`) : null))) : null,
     h('dl', { class: 'facts' },
       row('Airtime', duration(st.duration), r.broke.includes('duration')),
@@ -505,7 +548,7 @@ export function reportPanel(parent: HTMLElement, r: Report, units: Units, hooks:
 async function share(text: string, b: HTMLButtonElement) {
   try {
     if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ text });
-    else { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Share'), 2000); }
+    else { await navigator.clipboard.writeText(text); const was = b.textContent; b.textContent = 'Copied, now paste it to a friend'; setTimeout(() => (b.textContent = was), 2600); }
   } catch { /* closed without sharing */ }
 }
 
