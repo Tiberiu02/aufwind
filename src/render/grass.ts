@@ -72,7 +72,8 @@ void main() {
   }
   vec3 v = normalize(vRel);
   float through = pow(max(dot(v, uSunDir), 0.0), 3.0) * 0.5; // light shining through the blades
-  vec3 c = vC * (uSunLight * (0.25 + 0.75 * max(uSunDir.y, 0.0) + through * vec3(0.70, 1.0, 0.35)) * sun + uAmbient);
+  float low = smoothstep(-0.05, 0.30, uSunDir.y); // under a low sun the blades stand in each other's shade
+  vec3 c = vC * (uSunLight * ((0.25 + through * vec3(0.70, 1.0, 0.35)) * low + 0.75 * max(uSunDir.y, 0.0)) * sun + uAmbient);
   fragColor = vec4(finish(c * vExt + vIns), 1.0);
 }
 `;
@@ -163,7 +164,8 @@ void main() {
   float through = pow(max(dot(v, uSunDir), 0.0), 3.0) * 0.6;
   // the texture brings light and dark, the place brings the colour
   float l = dot(t.rgb, vec3(0.3, 0.6, 0.1)) * 9.0;
-  vec3 c = vC * mix(0.62, 1.32, clamp(l, 0.0, 1.4) * 0.72) * (uSunLight * (0.22 + 0.78 * max(uSunDir.y, 0.0) + through * vec3(0.70, 1.0, 0.35)) * sun * mix(0.6, 1.0, vY) + uAmbient * mix(0.55, 1.0, vY));
+  float low = smoothstep(-0.05, 0.30, uSunDir.y);
+  vec3 c = vC * mix(0.62, 1.32, clamp(l, 0.0, 1.4) * 0.72) * (uSunLight * ((0.22 + through * vec3(0.70, 1.0, 0.35)) * low + 0.78 * max(uSunDir.y, 0.0)) * sun * mix(0.6, 1.0, vY) + uAmbient * mix(0.55, 1.0, vY));
   fragColor = vec4(finish(c * vExt + vIns), a);
 }
 `;
