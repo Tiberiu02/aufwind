@@ -177,15 +177,15 @@ export class Picker {
     const row = (name: string, sub: string, p: LatLon) => h('li', {}, h('button', { type: 'button', onclick: () => go(p) }, h('b', {}, name), h('span', {}, sub)));
     const like = q.toLowerCase(), peaks = SITES.flatMap((s) => [...s.peaks.map((k) => ({ name: k.name, sub: `${this.units.altText(k.ele)}, ${s.country}`, lat: k.lat, lon: k.lon })), { name: s.name, sub: `${s.place}, ${s.country}`, lat: s.launch.lat, lon: s.launch.lon }]).filter((k) => k.name.toLowerCase().includes(like)).slice(0, 4);
     const own = peaks.map((k) => row(k.name, k.sub, k));
-    this.found.replaceChildren(...own, h('li', { class: 'wait' }, 'Searching'));
+    this.found.replaceChildren(...own, h('li', { class: 'say' }, 'Searching'));
     try {
       const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=8&language=en&format=json`);
       if (!r.ok) throw new Error(String(r.status));
       const l = ((await r.json()) as { results?: Place[] }).results ?? [];
       const rows = l.map((p) => row(p.name, [p.elevation ? this.units.altText(p.elevation) : '', p.admin1, p.country].filter(Boolean).join(', '), { lat: p.latitude, lon: p.longitude }));
-      this.found.replaceChildren(...own, ...rows, ...(own.length + rows.length ? [] : [h('li', { class: 'wait' }, 'Nothing found. Move the map there by hand.')]));
+      this.found.replaceChildren(...own, ...rows, ...(own.length + rows.length ? [] : [h('li', { class: 'say' }, 'Nothing found. Move the map there by hand.')]));
     } catch {
-      this.found.replaceChildren(...own, h('li', { class: 'wait' }, own.length ? 'The search service does not answer.' : 'The search service does not answer. Move the map there by hand, or type coordinates.'));
+      this.found.replaceChildren(...own, h('li', { class: 'say' }, own.length ? 'The search service does not answer.' : 'The search service does not answer. Move the map there by hand, or type coordinates.'));
     }
   }
 

@@ -19,7 +19,7 @@ import { ICON, alone, calm, clock, compass, duration, h, svg } from './dom';
 import { MapView, climbColor } from './map';
 
 /** What the colours of the signs mean. */
-const LEVELS = ['Relaxed', 'Some experience', 'Demanding'];
+const LEVELS = ['Relaxed', 'Moderate', 'Demanding'];
 /** Place and country, as far as they are known. */
 const where = (s: Site) => [s.place, s.country].filter(Boolean).join(', ');
 
@@ -364,15 +364,15 @@ export class Menu {
         weather, wings,
         h('label', { class: 'fold switch' }, h('span', { class: 'lb' }, 'Real air'), h('span', { class: 'sum' }, 'Collapses, stalls and full turbulence'), real),
         records.length ? h('p', { class: 'log' }, h('b', {}, 'Your logbook here '), records.join(', ')) : null,
+        s.own ? h('div', { class: 'foot log' }, h('b', {}, 'Your launch'), h('button', { class: 'plain', onclick: (e: Event) => void share(`Fly with me from ${s.name}: ${location.origin}${location.pathname}?at=${s.launch.lat.toFixed(5)},${s.launch.lon.toFixed(5)}`, e.currentTarget as HTMLButtonElement) }, 'Send it to a friend'), h('button', { class: 'plain', onclick: () => this.removeOwn(s) }, 'Remove it')) : null,
       ),
       h('footer', {},
         h('button', { class: 'go', onclick: () => this.hooks.fly('free') }, 'Fly'),
-        h('button', { class: `plain ${set.taught ? '' : 'first'}`, onclick: () => this.hooks.fly('lesson') }, 'First flight lesson'),
-        h('button', { class: 'plain', onclick: () => this.hooks.fly('rings') }, 'Rings'),
-        h('button', { class: 'plain', onclick: () => this.hooks.fly('race') }, 'Race'),
-        this.hooks.group() ? null : h('button', { class: 'plain', onclick: () => this.hooks.friends() }, 'Fly with friends'),
-        s.own ? h('button', { class: 'plain', onclick: (e: Event) => void share(`Fly with me from ${s.name}: ${location.origin}${location.pathname}?at=${s.launch.lat.toFixed(5)},${s.launch.lon.toFixed(5)}`, e.currentTarget as HTMLButtonElement) }, 'Send to a friend') : null,
-        s.own ? h('button', { class: 'plain', onclick: () => this.removeOwn(s) }, 'Remove this launch') : null,
+        // who has never landed is offered the lesson; rings and race are in the list of medals
+        h('button', { class: `plain ${set.taught ? '' : 'first'}`, onclick: () => this.hooks.fly('lesson') }, set.taught ? 'Lesson' : 'First flight lesson'),
+        set.taught ? h('button', { class: 'plain', onclick: () => this.hooks.fly('rings') }, 'Rings') : null,
+        set.taught ? h('button', { class: 'plain', onclick: () => this.hooks.fly('race') }, 'Race') : null,
+        this.hooks.group() ? null : h('button', { class: 'plain', onclick: () => this.hooks.friends() }, 'With friends'),
         this.status));
   }
 
